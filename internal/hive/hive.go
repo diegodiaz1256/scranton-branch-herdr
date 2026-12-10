@@ -99,6 +99,9 @@ type Office struct {
 	// What hires asked by the orchestrator inherit from it.
 	Model string `json:"model,omitempty"`
 	Auto  bool   `json:"auto,omitempty"`
+	// StallSeconds: how long the floor may sit quiet with work open before
+	// the office nudges (0: 60s; negative: never). SB_STALL_SECS overrides.
+	StallSeconds int `json:"stallSeconds,omitempty"`
 }
 
 func (h *Hive) Office() Office {

@@ -28,6 +28,9 @@ type Message struct {
 	NeedsHuman    bool   `json:"needs_human"`
 	CreatedAt     string `json:"created_at"`
 	AgentIDHint   string `json:"agent_id_hint,omitempty"`
+	// Cc: members who also get the message (set by the router: a reply's
+	// written recipient when it was rerouted, and god for a completion).
+	Cc []string `json:"cc,omitempty"`
 }
 
 var acts = map[string]bool{"request": true, "inform": true, "propose": true, "query": true, "agree": true, "refuse": true, "done": true}
@@ -98,11 +101,11 @@ func (h *Hive) Normalize(partial map[string]any, from string) Message {
 	if m.Conversation == "" {
 		m.Conversation = "conv-" + randHex(3)
 	}
-	if m.To == "" {
-		m.To = "god"
-	}
 	if r := str("in_reply_to"); r != "" {
 		m.InReplyTo = &r
+	}
+	if m.To == "" && m.InReplyTo == nil {
+		m.To = "god" // a reply's recipient is found by the router
 	}
 	if hops, ok := partial["hops"].(float64); ok {
 		m.Hops = max(0, min(int(hops), HopCap))
@@ -163,6 +166,16 @@ func (h *Hive) Send(partial map[string]any, from string, live map[string]bool) M
 // broadcast → every live member but the sender, unknown → bounced to god.
 func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 	god := h.Office().Orchestrator
+	if !h.enforceReply(&m, god) {
+		// An answer to an answer ("done" to a "done") is how two agents
+		// loop forever: file both, deliver nothing.
+		h.MarkDone(m.From, []string{*m.InReplyTo})
+		h.Log(map[string]any{"kind": "drop", "reason": "answer-to-answer", "id": m.ID, "from": m.From, "act": m.Act, "in_reply_to": *m.InReplyTo})
+		return nil
+	}
+	if m.To == "" {
+		m.To = "god"
+	}
 	resolve := func(to string) string {
 		if to == "god" || to == "human" {
 			return god
@@ -178,6 +191,11 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 		}
 	} else if t := resolve(m.To); t != m.From {
 		targets = []string{t}
+	}
+	for _, c := range m.Cc {
+		if t := resolve(c); t != m.From && !contains(targets, t) {
+			targets = append(targets, t)
+		}
 	}
 	var delivered []string
 	for _, t := range targets {
@@ -201,8 +219,96 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 			delivered = append(delivered, god)
 		}
 	}
-	h.Log(map[string]any{"kind": "msg", "id": m.ID, "from": m.From, "to": m.To, "act": m.Act, "subject": m.Subject, "delivered": delivered})
+	entry := map[string]any{"kind": "msg", "id": m.ID, "from": m.From, "to": m.To, "act": m.Act, "subject": m.Subject, "delivered": delivered}
+	if m.InReplyTo != nil {
+		entry["in_reply_to"] = *m.InReplyTo
+	}
+	if len(m.Cc) > 0 {
+		entry["cc"] = m.Cc
+	}
+	h.Log(entry)
 	return delivered
+}
+
+// enforceReply makes routing, not the model, decide where a reply goes
+// (real-Claude E2E: a worker reported completion to a peer and god waited
+// forever):
+//   - a message with in_reply_to goes to the sender of the message it
+//     answers, whatever "to" the model wrote; a different written recipient
+//     still gets a copy, and the rewrite is logged;
+//   - a completion (done / refuse, or an inform that answers something)
+//     between workers also reaches god, who assigned the work;
+//   - a terminal answer (done / refuse / inform) to a terminal message is
+//     not delivered (false): nothing answers an answer.
+func (h *Hive) enforceReply(m *Message, god string) bool {
+	if m.InReplyTo == nil || !SafeMsgID.MatchString(*m.InReplyTo) {
+		return true
+	}
+	orig, ok := h.Received(m.From, *m.InReplyTo)
+	if !ok || orig.From == "" {
+		return true
+	}
+	if Terminal(orig.Act) && Terminal(m.Act) {
+		return false
+	}
+	if orig.From == "system" {
+		return true
+	}
+	want := orig.From
+	if m.To != want {
+		wrote := m.To
+		h.Log(map[string]any{"kind": "reply-rerouted", "id": m.ID, "from": m.From, "wrote": wrote, "to": want, "in_reply_to": *m.InReplyTo})
+		m.To = want
+		if wrote != "" && wrote != "broadcast" && wrote != m.From && (wrote == "god" || wrote == "human" || h.isMember(wrote)) {
+			m.Cc = appendUniq(m.Cc, wrote)
+		}
+	}
+	godish := func(s string) bool { return s == god || s == "god" || s == "human" }
+	if Terminal(m.Act) && !godish(m.From) && !godish(want) {
+		m.Cc = appendUniq(m.Cc, "god")
+	}
+	return true
+}
+
+// Terminal acts close a thread: nobody answers them.
+func Terminal(act string) bool { return act == "done" || act == "refuse" || act == "inform" }
+
+// Received finds a message an agent got (unread or filed) by id.
+func (h *Hive) Received(agent, id string) (Message, bool) {
+	var m Message
+	if !SafeMsgID.MatchString(id) || !NameRe.MatchString(agent) {
+		return m, false
+	}
+	for _, p := range []string{filepath.Join(h.AgentDir(agent), "inbox", id+".json"), filepath.Join(h.AgentDir(agent), "inbox", ".done", id+".json")} {
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &m) == nil {
+			return m, true
+		}
+	}
+	return m, false
+}
+
+func (h *Hive) isMember(name string) bool {
+	if !NameRe.MatchString(name) {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(h.AgentDir(name), "inbox"))
+	return err == nil && st.IsDir()
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniq(xs []string, s string) []string {
+	if contains(xs, s) {
+		return xs
+	}
+	return append(xs, s)
 }
 
 type outFile struct {
@@ -397,9 +503,10 @@ func NudgeText(dir string, msgs []Message) string {
 			fmt.Fprintf(&b, " [%d] %s from %s (%s): \"%s\";", i+1, Clean(m.ID, 64), Clean(m.From, 40), Clean(m.Act, 12), Clean(m.Subject, 100))
 		}
 	}
-	fmt.Fprintf(&b, " Read them in %s, act on what is pending there in that order, and move handled ones to inbox/.done/. "+
-		"When two messages are about the same thing, the later one wins; a cancel never reverts work that is already finished or approved without asking its sender first. "+
-		"Your inbox directory is authoritative: if a named id is already in inbox/.done/ you handled it earlier. Act autonomously; only message god if you genuinely need a decision.",
+	fmt.Fprintf(&b, " (full text: hive_inbox, or the files in %s). Handle them in that order. "+
+		"Do one step per message, then answer it with hive_reply(in_reply_to=<its id>, act=\"done\" or \"refuse\"). "+
+		"If two messages are about the same thing, the later one wins; a cancel never reverts work that is already finished or approved without asking its sender first. "+
+		"A message already in inbox/.done/ was handled earlier.",
 		filepath.Join(dir, "inbox"))
 	return b.String()
 }

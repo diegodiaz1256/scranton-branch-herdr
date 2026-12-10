@@ -43,19 +43,59 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 	role, _ := h.Role(self)
 	isGod := role != nil && (role.Orchestrator || h.Office().Orchestrator == self)
 	tools := []mcp.Tool{
-		{Name: "hive_send", Description: "Send a hive message to another agent (or god / human / broadcast). Only request, query and propose expect a reply; inform and done are terminal.",
-			InputSchema: mcp.Obj([]string{"to", "subject"}, map[string]any{
-				"to": mcp.Str("agent name, god, human or broadcast"), "act": map[string]any{"type": "string", "enum": []string{"request", "inform", "propose", "query", "agree", "refuse", "done"}},
-				"subject": mcp.Str("one-line summary"), "body": mcp.Str("the details"), "conversation": mcp.Str("thread id to carry (optional)"), "in_reply_to": mcp.Str("message id you answer (optional)")}),
+		{Name: "hive_reply", Description: "Answer a message from your inbox. The answer goes to whoever sent it (a done/refuse also reaches god) and the message is filed. Use this to finish every request.",
+			InputSchema: mcp.Obj([]string{"in_reply_to", "body"}, map[string]any{
+				"in_reply_to": mcp.Str("id of the message you answer"),
+				"act":         map[string]any{"type": "string", "enum": []string{"done", "refuse", "inform", "agree", "query"}, "description": "done (default): finished; refuse: cannot, say why; inform: progress; query: you need an answer first"},
+				"body":        mcp.Str("the result in 1-3 lines"), "subject": mcp.Str("one line (optional)")}),
 			Handler: func(a map[string]any) (string, error) {
-				if str(a, "to") == "" {
-					return "", errors.New("to is required")
+				id := str(a, "in_reply_to")
+				orig, ok := h.Received(self, id)
+				if !ok {
+					return "", fmt.Errorf("no message %q in your inbox; check hive_inbox for the id", id)
 				}
+				if orig.From == "system" || hive.Terminal(orig.Act) {
+					h.MarkDone(self, []string{id})
+					return "That message is an answer or a notice (" + orig.Act + "): it needs no reply. Filed it.", nil
+				}
+				act := str(a, "act")
+				if act == "" {
+					act = "done"
+				}
+				subj := str(a, "subject")
+				if subj == "" {
+					subj = act + ": " + orig.Subject
+				}
+				partial := map[string]any{"to": orig.From, "act": act, "subject": subj, "body": str(a, "body"), "in_reply_to": id, "conversation": orig.Conversation}
+				f, err := h.WriteOutbox(self, partial)
+				if err != nil {
+					return "", err
+				}
+				if act == "done" || act == "refuse" {
+					h.MarkDone(self, []string{id})
+				}
+				return "Reply to " + orig.From + " queued as " + f + "." + route(), nil
+			}},
+		{Name: "hive_send", Description: "Send a new hive message (to answer one, use hive_reply). to: an agent name, god, human or broadcast. request/query/propose expect a reply; inform and done do not.",
+			InputSchema: mcp.Obj([]string{"subject"}, map[string]any{
+				"in_reply_to": mcp.Str("id of the message you answer; then 'to' may be left out (it goes to that message's sender)"),
+				"to":          mcp.Str("agent name, god, human or broadcast"), "act": map[string]any{"type": "string", "enum": []string{"request", "inform", "propose", "query", "agree", "refuse", "done"}},
+				"subject": mcp.Str("one-line summary"), "body": mcp.Str("the details"), "conversation": mcp.Str("thread id to carry (optional)")}),
+			Handler: func(a map[string]any) (string, error) {
 				partial := map[string]any{}
 				for _, k := range []string{"to", "act", "subject", "body", "conversation", "in_reply_to"} {
 					if v := str(a, k); v != "" {
 						partial[k] = v
 					}
+				}
+				if r := str(a, "in_reply_to"); r != "" {
+					orig, ok := h.Received(self, r)
+					if !ok {
+						return "", fmt.Errorf("no message %q in your inbox; check hive_inbox for the id", r)
+					}
+					partial["to"] = orig.From // routing enforces it anyway
+				} else if str(a, "to") == "" {
+					return "", errors.New("to is required (or in_reply_to, to answer a message)")
 				}
 				f, err := h.WriteOutbox(self, partial)
 				if err != nil {

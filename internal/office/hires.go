@@ -37,7 +37,9 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 		}
 		var names []string
 		for _, e := range ents {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			// A claimed file (.claimed-x.json) is another router's work in
+			// progress, not a new request (real-Claude E2E: it was hired again).
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") && !strings.HasPrefix(e.Name(), ".") {
 				names = append(names, e.Name())
 			}
 		}

@@ -17,6 +17,14 @@ import (
 
 func registerHiveCmds() {
 	register("route", "one router pass: outboxes to inboxes, wake idle agents (herdr [[events]] hook)", cmdRoute)
+	register("stall", "internal: the stall watcher the router starts when the floor goes quiet with work open", func([]string) error {
+		c, h, err := openHive()
+		if err != nil {
+			return err
+		}
+		office.RunStallSleeper(c, h, 30*time.Minute)
+		return nil
+	})
 	register("send", "send a hive message (from the human by default)", cmdSend)
 	register("inbox", "list an agent's unread mail", cmdInbox)
 	register("watch", "route on every agent state change (only without the plugin's event hook)", cmdWatch)

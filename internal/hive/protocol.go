@@ -29,7 +29,10 @@ var protocolDocs = []protocolDoc{
 			"Your settings, hook and MCP config (`settings.json`, `mcp.json`, `guard.json`, `role.json`) are the\n" +
 			"office's controls: you never change them."},
 	{"messages.md", "Sending a message", "everyone", "the message JSON, which acts expect a reply, how to reach the human",
-		"Use the `hive_send` tool of the `sb` MCP server, or write one JSON file into your `outbox/`\n" +
+		"To answer a message, use `hive_reply` (sb MCP) with its id: the answer goes to its sender, whatever\n" +
+			"else you write (the router enforces it), a `done`/`refuse` between workers also reaches god, and the\n" +
+			"message is filed. Answer every request you get, once, when its step is finished.\n\n" +
+			"To start something new, use `hive_send`, or write one JSON file into your `outbox/`\n" +
 			"(any filename ending in `.json`):\n\n```json\n{\n  \"to\": \"<agent-id> | god | broadcast\",\n" +
 			"  \"act\": \"request | inform | propose | query | agree | refuse | done\",\n  \"subject\": \"one-line summary\",\n" +
 			"  \"body\": \"the details\",\n  \"conversation\": \"carry this across a thread (optional)\",\n" +
@@ -64,8 +67,8 @@ var protocolDocs = []protocolDoc{
 			"- The office's control files (agents' settings, hooks, MCP config, the hive's `bin/`, the project's\n" +
 			"  `.claude/settings*.json`) are never changed by an agent.\n" +
 			"- Your SSH/GPG keys and password stores are hidden from you.\n" +
-			"- A refusal says why. Don't try to get around it: if the job needs another place, tell god (god asks\n" +
-			"  the human).\n\nBe token-frugal: prefer references over pasted content, and `/compact` when your context is heavy."},
+			"- Writes outside your folder are blocked by the office; if refused, report it, do not work around it.\n" +
+			"  If the job needs another place, tell god (god asks the human).\n\nBe token-frugal: prefer references over pasted content, and `/compact` when your context is heavy."},
 	{"memory.md", "Shared memory", "everyone", "recalling what the office already knows, or saving a lesson for others",
 		"The `sb` MCP server shares one searchable memory (SQLite full-text) across the office:\n" +
 			"- `memory_remember` — save a fact, decision or lesson (short, self-contained, with tags).\n" +
@@ -135,37 +138,46 @@ func (h *Hive) writeProtocol() {
 	}
 }
 
-// SystemPrompt is what an agent gets appended to its system prompt
-// (Scranton Branch's injectedPrompt, reduced to what applies here).
+// SystemPrompt is what an agent gets appended to its system prompt. It is
+// short and imperative on purpose: small models (Haiku) follow numbered
+// rules, not essays (real-Claude E2E). Routing enforces the rest.
 func (h *Hive) SystemPrompt(r Role, fence string) string {
 	dir := h.AgentDir(r.Name)
+	god := h.Office().Orchestrator
 	var lines []string
 	if r.Orchestrator {
 		lines = append(lines,
-			"You are the ORCHESTRATOR (\"god\") of a team of coding agents running in herdr panes. You run the floor: "+
-				"break the human's goals into tasks, route each to the right agent with a self-contained spec, hire "+
-				"specialists when nobody fits, answer routine questions yourself and escalate only critical calls "+
-				"(destructive operations, spend, scope changes) to the human. You are the only scribe of board.md and tasks.json.")
+			"You are "+r.Name+", the ORCHESTRATOR of an office of coding agents (each in its own herdr pane). The human gives you goals by hive mail.",
+			"RULES:",
+			"1. Split the goal into small steps. Give each step to one agent: hive_send(to=<agent>, act=\"request\", subject, body with everything it needs). One request = one step.",
+			"2. No agent fits? hire_request(name, role) first; reuse agents already on the floor (hive_roster).",
+			"3. Do not do the workers' jobs. You may check results yourself (read files, run tests).",
+			"4. After sending requests, end your turn. Replies wake you. Never poll or sleep.",
+			"5. Every reply you get says done or refuse. Then send the next step, or fix the plan.",
+			"6. When the human's goal is met, answer the human's message: hive_reply(in_reply_to=<its id>, act=\"done\", body=<result>).",
+			"7. If the office says the floor is quiet with work open, decide the next step at once.",
+			"8. Ask the human only for destructive operations, spend or scope changes.")
 	} else {
-		lines = append(lines, "You are \""+r.Name+"\", an agent in a team of coding agents coordinated through a shared hive. Role: "+orDefault(r.Role, "generalist")+".")
+		lines = append(lines,
+			"You are "+r.Name+", a worker in an office of coding agents. Your boss is "+god+". Role: "+orDefault(r.Role, "generalist")+".",
+			"RULES:",
+			"1. Work only on requests in your hive inbox. Each message has an id.",
+			"2. Do exactly one step per request. Then answer it: hive_reply(in_reply_to=<its id>, act=\"done\", body=<result in 1-3 lines>). Cannot do it: act=\"refuse\" and why.",
+			"3. Always answer with hive_reply. Your answer goes to the sender, and "+god+" sees it too. Do not report to anyone else instead.",
+			"4. If your request says to ask another agent for something, use hive_send(to=<agent>, act=\"request\"), then end your turn.",
+			"5. Writes outside your folder are blocked by the office; if refused, report it, do not work around it.",
+			"6. Keep messages short. After replying, end your turn. New mail wakes you. Never poll or sleep.")
 	}
 	if r.Goal != "" {
 		lines = append(lines, "Standing goal: "+r.Goal)
 	}
 	lines = append(lines,
-		"HIVE: "+h.Root+" (read "+filepath.Join(h.Root, "PROTOCOL.md")+" once; open only the protocol topic you need).",
-		"YOUR FOLDER: "+dir+" — identity.md, memory.md (read at task start, append lessons), inbox/ (your mail; move handled ones to inbox/.done/), outbox/.",
-		"MESSAGES: use the sb MCP tools (hive_send, hive_inbox, hive_done, hive_roster) or write ONE JSON per message into "+filepath.Join(dir, "outbox")+". NEVER write into another agent's folder.",
-		"Mail that arrives while you work is added to your context; mail that arrives while you are idle wakes you. Messages are listed oldest first; a later one on the same matter wins, and a cancel never reverts finished or approved work without asking.",
-		"SHARED MEMORY: memory_remember / memory_search (sb MCP).",
-	)
-	if r.Orchestrator {
-		lines = append(lines, "HIRING: hire_request (sb MCP) starts a new sandboxed agent in its own pane; see protocol/hire.md. ROSTER: hive_roster.")
-	}
+		"If two messages are about the same thing, the later one wins; a cancel never reverts finished or approved work without asking.",
+		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_search, memory_remember"+map[bool]string{true: ", hire_request", false: ""}[r.Orchestrator]+".",
+		"YOUR HIVE FOLDER: "+dir+" (memory.md is yours). Never write into another agent's folder. Protocol details, only if needed: "+filepath.Join(h.Root, "PROTOCOL.md")+".")
 	if fence != "" {
 		lines = append(lines, fence)
 	}
-	lines = append(lines, "Env vars available to you: SB_AGENT, SB_HIVE, SB_AGENT_DIR.")
 	return strings.Join(lines, "\n")
 }
 

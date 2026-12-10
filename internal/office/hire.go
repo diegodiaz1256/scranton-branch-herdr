@@ -399,7 +399,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	if err := hive.WriteJSONAtomic(filepath.Join(dir, "guard.json"), gf); err != nil {
 		return nil, err
 	}
-	fence := fmt.Sprintf("FOLDERS: you write only in %s, your hive folder and the hive research/ folder (god also board.md and tasks.json); a tool guard refuses anything else, and an OS sandbox (%s) holds your shell. Reading elsewhere is fine. If the job needs another place, tell god.", cwd, mode)
+	fence := fmt.Sprintf("FOLDERS: you may write only in %s, your hive folder and %s (god also board.md and tasks.json). Reading elsewhere is fine. A tool guard and an OS sandbox (%s) enforce this.", cwd, filepath.Join(h.Root, "research"), mode)
 	prompt := oneLine(h.SystemPrompt(role, fence))
 
 	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}

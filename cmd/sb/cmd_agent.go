@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -149,6 +150,9 @@ func splitDashDash(args []string) ([]string, []string) {
 }
 
 func cmdSandbox(args []string) error {
+	if len(args) >= 2 && args[0] == "--agent" {
+		return sandboxRun(args[1], args[2:])
+	}
 	k, p := sandbox.Available()
 	if k == sandbox.None {
 		fmt.Println("none: agents are refused (fail closed) unless started with --unsafe-no-sandbox")
@@ -192,5 +196,64 @@ func interactiveHire() error {
 	}
 	fmt.Print("\npress Enter to close")
 	r.ReadString('\n')
+	return nil
+}
+
+// sandboxRun is `sb sandbox --agent <name> -- <command>`: run a shell
+// command in a bubblewrap sandbox built from that agent's own sandbox
+// settings (allowWrite, denyWrite, denyRead), so a test harness can check
+// the barrier without asking a model to attack it. Exit code passes through.
+func sandboxRun(name string, rest []string) error {
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: sb sandbox --agent <name> -- <command>")
+	}
+	_, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(filepath.Join(h.AgentDir(name), "settings.json"))
+	if err != nil {
+		return err
+	}
+	var st struct {
+		Sandbox struct {
+			Filesystem struct {
+				AllowWrite []string `json:"allowWrite"`
+				DenyWrite  []string `json:"denyWrite"`
+				DenyRead   []string `json:"denyRead"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	prof := sandbox.Profile{ReadOnly: []string{filepath.Join(h.Root, "agents")}, Controls: st.Sandbox.Filesystem.DenyWrite, Home: home}
+	for _, w := range st.Sandbox.Filesystem.AllowWrite {
+		if fi, err := os.Stat(w); err == nil && !fi.IsDir() {
+			prof.WritableFiles = append(prof.WritableFiles, w)
+		} else {
+			prof.Writable = append(prof.Writable, w)
+		}
+	}
+	for _, r := range st.Sandbox.Filesystem.DenyRead {
+		if fi, err := os.Stat(r); err == nil && !fi.IsDir() {
+			prof.HideFiles = append(prof.HideFiles, r)
+		} else {
+			prof.Hide = append(prof.Hide, r)
+		}
+	}
+	argv := append(sandbox.BwrapArgs(prof, sandbox.Exists), "--", "/bin/sh", "-c", strings.Join(rest, " "))
+	cmd := exec.Command("bwrap", argv...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			os.Exit(ee.ExitCode())
+		}
+		return err
+	}
 	return nil
 }

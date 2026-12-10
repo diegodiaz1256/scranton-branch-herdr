@@ -82,5 +82,17 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			rep.Waiting = append(rep.Waiting, name)
 		}
 	}
+	// The floor went quiet: watch it for a stall (see stall.go).
+	if len(rep.Woken) == 0 && h.CanRoute() {
+		quiet := true
+		for _, name := range h.Members() {
+			if a, ok := live[name]; ok && a.Status != "idle" && a.Status != "done" {
+				quiet = false
+			}
+		}
+		if quiet {
+			ScheduleStall(h, HireBin)
+		}
+	}
 	return rep, nil
 }

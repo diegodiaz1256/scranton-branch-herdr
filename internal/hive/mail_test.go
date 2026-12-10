@@ -202,7 +202,7 @@ func TestAutoFileOnlyDoneRefuseAfterRouting(t *testing.T) {
 	}
 	// Not routed (no recipient can take it, no orchestrator): nothing is filed.
 	h2 := newHive(t, "jim")
-	id := h2.Send(map[string]any{"to": "jim"}, "human", nil).ID
+	id := h2.Send(map[string]any{"to": "jim", "act": "request"}, "human", nil).ID
 	writeOut(t, h2, "jim", "x.json", map[string]any{"to": "nobody", "act": "done", "in_reply_to": id}, time.Now())
 	h2.Route(nil)
 	if _, err := os.Stat(filepath.Join(h2.AgentDir("jim"), "inbox", id+".json")); err != nil {

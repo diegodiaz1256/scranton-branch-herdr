@@ -291,3 +291,20 @@ What broke, and the fixes:
 Haiku limits seen:
 - alice reported a change to bob instead of god, so god waited. A one-line human message unblocked it.
 - bob first refused a sanctioned probe on its own judgment. Good for safety, but the guard never saw the calls.
+
+### Revision 2: a weak model cannot stall the flow
+
+Routing and the office now enforce what the prompt used to ask for.
+
+- **Replies are routed, not addressed.**
+  - A message with `in_reply_to` goes to the sender of the message it answers, whatever `to` the model wrote. A different written recipient gets a copy, and the rewrite is logged (`reply-rerouted`).
+  - A completion (done / refuse / inform) between workers also reaches god.
+  - An answer to an answer (done to a done) is filed and never delivered (`drop: answer-to-answer`), so two agents cannot loop.
+- **`hive_reply(in_reply_to, act=done, body)`** is the easy path. It finds the sender and files the answered message. `hive_send` takes `in_reply_to` with `to` optional.
+- **Stall check (`internal/office/stall.go`).** It fires when every agent is idle or done, no mail is unread-and-unseen, and a request is still open for `SB_STALL_SECS` / `office.json stallSeconds` (default 60 s).
+  - Each idle owner of an unanswered request is nudged with that request.
+  - god is nudged with a short sanitized status (agents, each one's last message, open requests) when it owns open work or a worker ran out of nudges.
+  - There is no daemon. The router (herdr status events) starts `sb stall`, a short-lived sleeper held by a flock. It exits when the floor is busy, nothing is open, or the nudges are spent.
+  - Backoff is x1, x2, x4, with at most 3 nudges per owner per open set.
+- **Prompts are short numbered rules**: who the boss is, one step per request, always `hive_reply`, end the turn. The worker docs add: "writes outside your folder are blocked by the office; if refused, report it, do not work around it".
+- **`scripts/e2e-real.sh`** checks the guard and the sandbox from the harness: `sb hook claude` with each agent's env, and `sb sandbox --agent <name> -- <cmd>` (bubblewrap built from that agent's own sandbox settings). Models are never asked to attack the fence.
