@@ -1,0 +1,74 @@
+package office
+
+import (
+	"strconv"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+)
+
+// RouteReport says what one pass did.
+type RouteReport struct {
+	Delivered []string `json:"delivered"` // agents that got new mail
+	Woken     []string `json:"woken"`     // idle agents prompted with a nudge
+	Waiting   []string `json:"waiting"`   // agents with mail that are busy (their hook steers it in)
+}
+
+// RouteAndWake is one router pass, run outside every sandbox (herdr's
+// [[events]] hook on agent status changes, `sb watch`, or an unsandboxed
+// hook/MCP right after a send):
+//  1. drain outboxes into inboxes (hive.Route);
+//  2. for every hive agent with unread mail: an idle/done agent is woken
+//     with agent.prompt (herdr's safe submission; never typed into a busy
+//     pane); a working one gets its mail through its own hook (steer);
+//  3. the sidebar shows each agent's inbox backlog (pane.report_metadata).
+func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
+	var rep RouteReport
+	agents, err := c.Agents()
+	if err != nil {
+		// herdr unreachable: still route the files, wake nobody.
+		rep.Delivered = h.Route(nil)
+		return rep, err
+	}
+	live := map[string]herdr.Agent{}
+	liveSet := map[string]bool{}
+	for _, a := range agents {
+		if a.Name != "" {
+			live[a.Name] = a
+			liveSet[a.Name] = true
+		}
+	}
+	rep.Delivered = h.Route(liveSet)
+	for _, name := range h.Members() {
+		a, ok := live[name]
+		if !ok {
+			continue
+		}
+		pending := h.Pending(name)
+		tok := map[string]any{"sb_inbox": nil}
+		if len(pending) > 0 {
+			tok["sb_inbox"] = strconv.Itoa(len(pending))
+		}
+		_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": tok})
+		if len(pending) == 0 {
+			continue
+		}
+		switch a.Status {
+		case "idle", "done":
+			fresh := h.Unseen(name, "nudged", pending)
+			if len(fresh) == 0 {
+				continue // already woken for these; the inbox stays authoritative
+			}
+			if err := c.AgentPrompt(name, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
+				h.Log(map[string]any{"kind": "wake-failed", "agent": name, "error": err.Error()})
+				continue
+			}
+			h.MarkSeen(name, "nudged", fresh)
+			h.Log(map[string]any{"kind": "wake", "agent": name, "pending": len(pending)})
+			rep.Woken = append(rep.Woken, name)
+		default:
+			rep.Waiting = append(rep.Waiting, name)
+		}
+	}
+	return rep, nil
+}

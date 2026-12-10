@@ -1,0 +1,484 @@
+package hive
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Message is the hive's FIPA-lite message (HIVE.md §4), field for field
+// compatible with Scranton Branch's HiveMessage.
+type Message struct {
+	ID            string `json:"id"`
+	Conversation  string `json:"conversation"`
+	InReplyTo     *string `json:"in_reply_to"`
+	From          string `json:"from"`
+	To            string `json:"to"`
+	Act           string `json:"act"`
+	Subject       string `json:"subject"`
+	Body          string `json:"body"`
+	Hops          int    `json:"hops"`
+	RequiresReply bool   `json:"requires_reply"`
+	NeedsHuman    bool   `json:"needs_human"`
+	CreatedAt     string `json:"created_at"`
+	AgentIDHint   string `json:"agent_id_hint,omitempty"`
+}
+
+var acts = map[string]bool{"request": true, "inform": true, "propose": true, "query": true, "agree": true, "refuse": true, "done": true}
+
+// stampOf is a filesystem- and sort-safe timestamp: 2026-05-30T14-03-11-123Z.
+func stampOf(t time.Time) string {
+	return strings.NewReplacer(":", "-", ".", "-").Replace(t.UTC().Format("2006-01-02T15:04:05.000Z"))
+}
+
+// MintID returns a new message id from the hive's monotonic sequence:
+// strictly increasing across every sender (field report: order per sender
+// is guaranteed only if ids never go backwards, even when the clock does).
+// Format: <stamp>-<seq>, time-sortable like Scranton Branch's ids.
+func (h *Hive) MintID() string {
+	unlock := h.lock("seq")
+	defer unlock()
+	p := filepath.Join(h.Root, ".seq")
+	var last struct {
+		Ms  int64 `json:"ms"`
+		Seq int64 `json:"seq"`
+	}
+	if b, err := os.ReadFile(p); err == nil {
+		_ = json.Unmarshal(b, &last)
+	}
+	ms := time.Now().UnixMilli()
+	if ms <= last.Ms {
+		ms = last.Ms + 1
+	}
+	last.Ms, last.Seq = ms, last.Seq+1
+	b, _ := json.Marshal(last)
+	_ = WriteAtomic(p, b)
+	return fmt.Sprintf("%s-%06d", stampOf(time.UnixMilli(ms)), last.Seq%1000000)
+}
+
+// lock takes an exclusive flock on hive/.<name>.lock; it returns the unlock.
+func (h *Hive) lock(name string) func() {
+	f, err := os.OpenFile(filepath.Join(h.Root, "."+name+".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
+}
+
+// Normalize fills a partial message the way hive.ts normalize does. The
+// harness owns id, from and hops: an agent-chosen id travels as a hint.
+func (h *Hive) Normalize(partial map[string]any, from string) Message {
+	str := func(k string) string {
+		if s, ok := partial[k].(string); ok {
+			return s
+		}
+		return ""
+	}
+	act := str("act")
+	if !acts[act] {
+		act = "inform"
+	}
+	m := Message{
+		ID:           h.MintID(),
+		Conversation: str("conversation"),
+		From:         from,
+		To:           str("to"),
+		Act:          act,
+		Subject:      str("subject"),
+		Body:         messageBody(partial),
+		CreatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if m.Conversation == "" {
+		m.Conversation = "conv-" + randHex(3)
+	}
+	if m.To == "" {
+		m.To = "god"
+	}
+	if r := str("in_reply_to"); r != "" {
+		m.InReplyTo = &r
+	}
+	if hops, ok := partial["hops"].(float64); ok {
+		m.Hops = max(0, min(int(hops), HopCap))
+	}
+	if v, ok := partial["requires_reply"].(bool); ok {
+		m.RequiresReply = v
+	} else {
+		m.RequiresReply = act == "request" || act == "query" || act == "propose"
+	}
+	if v, ok := partial["needs_human"].(bool); ok {
+		m.NeedsHuman = v
+	}
+	if hint := strings.TrimSpace(str("id")); hint != "" {
+		if len(hint) > 128 {
+			hint = hint[:128]
+		}
+		m.AgentIDHint = hint
+	}
+	return m
+}
+
+// messageBody: body as text (a structured body is kept as JSON).
+func messageBody(p map[string]any) string {
+	switch b := p["body"].(type) {
+	case string:
+		return b
+	case nil:
+		if s, ok := p["text"].(string); ok {
+			return s
+		}
+		return ""
+	default:
+		j, _ := json.Marshal(b)
+		return string(j)
+	}
+}
+
+// Deliver writes msg atomically into a member's inbox.
+func (h *Hive) Deliver(m Message, to string) bool {
+	if !SafeMsgID.MatchString(m.ID) || !NameRe.MatchString(to) {
+		return false
+	}
+	inbox := filepath.Join(h.AgentDir(to), "inbox")
+	if st, err := os.Stat(inbox); err != nil || !st.IsDir() {
+		return false
+	}
+	return WriteJSONAtomic(filepath.Join(inbox, m.ID+".json"), m) == nil
+}
+
+// Send routes a message written by the harness or a human (from "human").
+func (h *Hive) Send(partial map[string]any, from string, live map[string]bool) Message {
+	m := h.Normalize(partial, from)
+	h.routeMessage(m, live)
+	return m
+}
+
+// routeMessage resolves recipients: god/human → the orchestrator,
+// broadcast → every live member but the sender, unknown → bounced to god.
+func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
+	god := h.Office().Orchestrator
+	resolve := func(to string) string {
+		if to == "god" || to == "human" {
+			return god
+		}
+		return to
+	}
+	var targets []string
+	if m.To == "broadcast" {
+		for _, a := range h.Members() {
+			if a != m.From && (live == nil || live[a]) {
+				targets = append(targets, a)
+			}
+		}
+	} else if t := resolve(m.To); t != m.From {
+		targets = []string{t}
+	}
+	var delivered []string
+	for _, t := range targets {
+		if h.Deliver(m, t) {
+			delivered = append(delivered, t)
+			continue
+		}
+		if t == god {
+			h.Log(map[string]any{"kind": "drop", "reason": "no-orchestrator", "from": m.From, "to": m.To, "id": m.ID})
+			continue
+		}
+		// Unknown recipient: bounce to god, who knows the floor.
+		b := m
+		b.Hops++
+		if b.Hops > HopCap {
+			h.Log(map[string]any{"kind": "drop", "reason": "hop-cap", "from": m.From, "to": m.To, "id": m.ID})
+			continue
+		}
+		b.Subject = fmt.Sprintf("[undeliverable — no agent %q on the floor; route it or tell the sender] %s", t, m.Subject)
+		if h.Deliver(b, god) {
+			delivered = append(delivered, god)
+		}
+	}
+	h.Log(map[string]any{"kind": "msg", "id": m.ID, "from": m.From, "to": m.To, "act": m.Act, "subject": m.Subject, "delivered": delivered})
+	return delivered
+}
+
+type outFile struct {
+	agent, path string
+	mtime        time.Time
+	name         string
+}
+
+// Route drains every outbox into inboxes (Scranton Branch routeOnce). Files
+// are taken oldest first (mtime, then name) across the whole hive, so the
+// order per sender is the order they were written; ids are minted from the
+// hive sequence in that order. Returns the agents that got mail.
+// live, when not nil, limits broadcast to live agents.
+func (h *Hive) Route(live map[string]bool) []string {
+	if !h.CanRoute() {
+		return nil // inside a sandbox: the router outside delivers
+	}
+	unlock := h.lock("route")
+	defer unlock()
+	var files []outFile
+	for _, a := range h.Members() {
+		dir := filepath.Join(h.AgentDir(a), "outbox")
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			files = append(files, outFile{a, filepath.Join(dir, e.Name()), info.ModTime(), e.Name()})
+		}
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		if !files[i].mtime.Equal(files[j].mtime) {
+			return files[i].mtime.Before(files[j].mtime)
+		}
+		return files[i].name < files[j].name
+	})
+	got := map[string]bool{}
+	for _, f := range files {
+		sent := filepath.Join(filepath.Dir(f.path), ".sent")
+		_ = os.MkdirAll(sent, 0o755)
+		raw, err := os.ReadFile(f.path)
+		if err != nil {
+			continue
+		}
+		var partial map[string]any
+		if err := json.Unmarshal(raw, &partial); err != nil {
+			repaired := repairLineBreaks(string(raw))
+			if json.Unmarshal([]byte(repaired), &partial) != nil {
+				h.Log(map[string]any{"kind": "drop", "reason": "malformed-json", "from": f.agent, "file": f.name})
+				_ = os.Rename(f.path, filepath.Join(sent, "bad-"+f.name))
+				continue
+			}
+			h.Log(map[string]any{"kind": "outbox-repair", "from": f.agent, "file": f.name})
+		}
+		if claimed, ok := partial["from"].(string); ok && claimed != f.agent {
+			h.Log(map[string]any{"kind": "outbox-from-replaced", "from": f.agent, "claimed": trunc(claimed, 128)})
+		}
+		m := h.Normalize(partial, f.agent)
+		for _, t := range h.routeMessage(m, live) {
+			got[t] = true
+		}
+		b, _ := json.MarshalIndent(m, "", "  ")
+		_ = os.WriteFile(filepath.Join(sent, f.name), b, 0o644)
+		_ = os.Remove(f.path)
+	}
+	out := make([]string, 0, len(got))
+	for a := range got {
+		out = append(out, a)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// repairLineBreaks escapes raw newlines inside JSON strings (agents writing
+// JSON by hand often leave literal line breaks in "body").
+func repairLineBreaks(s string) string {
+	var b strings.Builder
+	in, esc := false, false
+	for _, r := range s {
+		switch {
+		case esc:
+			esc = false
+		case r == '\\' && in:
+			esc = true
+		case r == '"':
+			in = !in
+		case in && r == '\n':
+			b.WriteString(`\n`)
+			continue
+		case in && r == '\r':
+			continue
+		case in && r == '\t':
+			b.WriteString(`\t`)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func trunc(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// Pending lists an agent's unread inbox messages, oldest first.
+func (h *Hive) Pending(name string) []Message {
+	dir := filepath.Join(h.AgentDir(name), "inbox")
+	ents, _ := os.ReadDir(dir)
+	var out []Message
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var m Message
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		if m.ID == "" {
+			m.ID = strings.TrimSuffix(e.Name(), ".json")
+		}
+		out = append(out, m)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// MarkDone moves inbox messages to inbox/.done (by id; "all" for every one).
+func (h *Hive) MarkDone(name string, ids []string) int {
+	dir := filepath.Join(h.AgentDir(name), "inbox")
+	_ = os.MkdirAll(filepath.Join(dir, ".done"), 0o755)
+	n := 0
+	all := len(ids) == 1 && ids[0] == "all"
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[strings.TrimSuffix(id, ".json")] = true
+	}
+	for _, m := range h.Pending(name) {
+		if all || want[m.ID] {
+			if os.Rename(filepath.Join(dir, m.ID+".json"), filepath.Join(dir, ".done", m.ID+".json")) == nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// WriteOutbox writes a message file into an agent's own outbox, with a
+// name that sorts in write order.
+func (h *Hive) WriteOutbox(name string, partial map[string]any) (string, error) {
+	dir := filepath.Join(h.AgentDir(name), "outbox")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	fn := stampOf(time.Now()) + "-" + strconv.FormatInt(time.Now().UnixNano()%1000000, 10) + "-" + randHex(2) + ".json"
+	return fn, WriteJSONAtomic(filepath.Join(dir, fn), partial)
+}
+
+const nudgeHead = "You have new hive inbox message(s)"
+
+// NudgeText is the wake/steer text (hiveNudge.ts inboxNudgeText), listing
+// the messages oldest first, with the field-report rules on order.
+func NudgeText(dir string, msgs []Message) string {
+	var b strings.Builder
+	b.WriteString(nudgeHead)
+	if len(msgs) > 0 {
+		b.WriteString(", oldest first:")
+		for i, m := range msgs {
+			if i == 8 {
+				fmt.Fprintf(&b, " … and %d more", len(msgs)-8)
+				break
+			}
+			fmt.Fprintf(&b, " [%d] %s from %s (%s): %q;", i+1, m.ID, m.From, m.Act, trunc(m.Subject, 100))
+		}
+	}
+	fmt.Fprintf(&b, " Read them in %s, act on what is pending there in that order, and move handled ones to inbox/.done/. "+
+		"When two messages are about the same thing, the later one wins; a cancel never reverts work that is already finished or approved without asking its sender first. "+
+		"Your inbox directory is authoritative: if a named id is already in inbox/.done/ you handled it earlier. Act autonomously; only message god if you genuinely need a decision.",
+		filepath.Join(dir, "inbox"))
+	return b.String()
+}
+
+// IsNudge reports whether text is a wake nudge.
+func IsNudge(text string) bool { return strings.HasPrefix(strings.TrimSpace(text), nudgeHead) }
+
+// CanRoute reports whether this process may write into other agents'
+// inboxes: false inside an agent's sandbox, where the router outside
+// (herdr's event hook or `sb watch`) does it instead. Nothing is left
+// behind by the probe.
+func (h *Hive) CanRoute() bool {
+	f, err := os.CreateTemp(filepath.Join(h.Root, "agents"), ".route-probe-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	f.Close()
+	return os.Remove(name) == nil
+}
+
+// idSet is a small persisted set of message ids (steered / nudged).
+type idSet struct {
+	IDs []string `json:"ids"`
+	At  string   `json:"at"`
+}
+
+func readIDSet(p string) map[string]bool {
+	var s idSet
+	if b, err := os.ReadFile(p); err == nil {
+		_ = json.Unmarshal(b, &s)
+	}
+	out := map[string]bool{}
+	for _, id := range s.IDs {
+		out[id] = true
+	}
+	return out
+}
+
+func addIDSet(p string, ids []string) {
+	old := readIDSet(p)
+	var s idSet
+	for id := range old {
+		s.IDs = append(s.IDs, id)
+	}
+	for _, id := range ids {
+		if !old[id] {
+			s.IDs = append(s.IDs, id)
+		}
+	}
+	sort.Strings(s.IDs)
+	if len(s.IDs) > 500 {
+		s.IDs = s.IDs[len(s.IDs)-500:]
+	}
+	s.At = time.Now().UTC().Format(time.RFC3339)
+	_ = WriteJSONAtomic(p, s)
+}
+
+// seenPath: where announced ids are kept ("steered": by the agent's own
+// hook, in its folder; "nudged": by the router, in hive/.wake).
+func (h *Hive) seenPath(name, kind string) string {
+	if kind == "steered" {
+		return filepath.Join(h.AgentDir(name), ".steered.json")
+	}
+	_ = os.MkdirAll(filepath.Join(h.Root, ".wake"), 0o755)
+	return filepath.Join(h.Root, ".wake", name+".json")
+}
+
+// Unseen returns the pending messages not yet announced through kind.
+func (h *Hive) Unseen(name, kind string, pending []Message) []Message {
+	seen := readIDSet(h.seenPath(name, kind))
+	var out []Message
+	for _, m := range pending {
+		if !seen[m.ID] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// MarkSeen records messages as announced through kind.
+func (h *Hive) MarkSeen(name, kind string, msgs []Message) {
+	if len(msgs) == 0 {
+		return
+	}
+	ids := make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+	}
+	addIDSet(h.seenPath(name, kind), ids)
+}

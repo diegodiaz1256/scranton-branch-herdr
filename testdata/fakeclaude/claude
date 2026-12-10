@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# Fake Claude Code for e2e tests: herdr recognises it (process name + screen),
+# it runs the hooks from --settings exactly like Claude Code (JSON on stdin),
+# and logs what happened to $HOME/fakeclaude-<SB_AGENT>.log.
+import json, os, subprocess, sys, time
+
+args = sys.argv[1:]
+log = open(os.path.expanduser('~/fakeclaude-%s.log' % os.environ.get('SB_AGENT', 'x')), 'a', buffering=1)
+log.write('ARGS %s\n' % json.dumps(args))
+settings = {}
+if '--settings' in args:
+    settings = json.load(open(args[args.index('--settings') + 1]))
+log.write('SANDBOX %s\n' % json.dumps(settings.get('sandbox')))
+
+def hook(event, extra):
+    out = []
+    for entry in settings.get('hooks', {}).get(event, []):
+        for h in entry.get('hooks', []):
+            payload = dict(hook_event_name=event, session_id='fake', cwd=os.getcwd(), **extra)
+            r = subprocess.run(h['command'], shell=True, input=json.dumps(payload), capture_output=True, text=True)
+            log.write('HOOK %s -> %s %s\n' % (event, r.stdout.strip(), r.stderr.strip()))
+            out.append(r.stdout.strip())
+    return out
+
+def draw(msg):
+    sys.stdout.write('\033[2J\033[H╭────────────────────────────────╮\n│ ✻ Welcome to Claude Code!      │\n╰────────────────────────────────╯\n\n')
+    sys.stdout.write(msg + '\n╭────────────────────────────────╮\n│ > \n╰────────────────────────────────╯\n  ? for shortcuts\n')
+    sys.stdout.flush()
+
+hook('SessionStart', {'source': 'startup'})
+draw('')
+for line in sys.stdin:
+    line = line.rstrip('\n')
+    log.write('PROMPT %s\n' % line)
+    sys.stdout.write('\033[2J\033[H> %s\n\n✽ Working… (2s · esc to interrupt)\n' % line[:60]); sys.stdout.flush()
+    hook('UserPromptSubmit', {'prompt': line})
+    time.sleep(2)
+    if line.startswith('TOOL '):
+        _, name, inp = line.split(' ', 2)
+        res = hook('PreToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
+        hook('PostToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
+    time.sleep(1)
+    hook('Stop', {'stop_hook_active': False})
+    draw('● done')

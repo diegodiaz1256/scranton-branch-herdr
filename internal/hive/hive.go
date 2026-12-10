@@ -1,0 +1,233 @@
+// Package hive is the on-disk multi-agent layer, compatible with Scranton
+// Branch's layout (HIVE.md):
+//
+//	hive/
+//	  PROTOCOL.md, protocol/*.md   agent-facing contract
+//	  office.json                  who the orchestrator is
+//	  board.md, tasks.json         shared plan (god is the scribe)
+//	  log.jsonl                    append-only event feed
+//	  research/                    deliverables
+//	  agents/<name>/
+//	    identity.md memory.md role.json guard.json settings.json mcp.json
+//	    inbox/ inbox/.done/ outbox/ outbox/.sent/
+//
+// Agent ids are herdr agent names ([a-z][a-z0-9_-]{0,31}); herdr's agent
+// list is the live roster. Each agent writes only in its own folder; the
+// router (outside every sandbox) moves outbox files into inboxes.
+package hive
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// NameRe is herdr's agent name rule.
+var NameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// SafeMsgID: a message id usable as a file name.
+var SafeMsgID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// HopCap: past this many bounces a message is dropped.
+const HopCap = 12
+
+// Hive is one hive directory.
+type Hive struct{ Root string }
+
+// DefaultRoot: SB_HIVE, else <state>/scranton-branch-herdr/<session>/hive
+// where state is SB_HOME, XDG_STATE_HOME or ~/.local/state.
+func DefaultRoot(session string) string {
+	if r := os.Getenv("SB_HIVE"); r != "" {
+		return r
+	}
+	base := os.Getenv("SB_HOME")
+	if base == "" {
+		st := os.Getenv("XDG_STATE_HOME")
+		if st == "" {
+			home, _ := os.UserHomeDir()
+			st = filepath.Join(home, ".local", "state")
+		}
+		base = filepath.Join(st, "scranton-branch-herdr")
+	}
+	if session == "" {
+		session = "default"
+	}
+	return filepath.Join(base, session, "hive")
+}
+
+// Open returns a hive at root, creating its skeleton.
+func Open(root string) (*Hive, error) {
+	h := &Hive{Root: root}
+	for _, d := range []string{"agents", "protocol", "research", "bin"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			return nil, err
+		}
+	}
+	seed := map[string]string{
+		"board.md":   "# Board\n\nThe shared plan. The orchestrator is its only scribe; others propose edits to it.\n",
+		"tasks.json": "[]\n",
+		"log.jsonl":  "",
+	}
+	for f, body := range seed {
+		p := filepath.Join(root, f)
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			_ = os.WriteFile(p, []byte(body), 0o644)
+		}
+	}
+	h.writeProtocol()
+	return h, nil
+}
+
+// AgentDir is agents/<name>.
+func (h *Hive) AgentDir(name string) string { return filepath.Join(h.Root, "agents", name) }
+
+// Office is hive/office.json.
+type Office struct {
+	Orchestrator string `json:"orchestrator"`
+}
+
+func (h *Hive) Office() Office {
+	var o Office
+	b, err := os.ReadFile(filepath.Join(h.Root, "office.json"))
+	if err == nil {
+		_ = json.Unmarshal(b, &o)
+	}
+	if o.Orchestrator == "" {
+		o.Orchestrator = "god"
+	}
+	return o
+}
+
+func (h *Hive) SetOffice(o Office) error {
+	return WriteJSONAtomic(filepath.Join(h.Root, "office.json"), o)
+}
+
+// Role is agents/<name>/role.json: what herdr cannot hold for an agent.
+type Role struct {
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"` // herdr agent kind: claude, codex...
+	Role         string   `json:"role"`
+	Goal         string   `json:"goal,omitempty"`
+	Cwd          string   `json:"cwd"`
+	Orchestrator bool     `json:"orchestrator,omitempty"`
+	Sandbox      string   `json:"sandbox"` // claude-native | bwrap | seatbelt | none
+	Auto         bool     `json:"auto,omitempty"`
+	Args         []string `json:"args,omitempty"`
+	CreatedAt    string   `json:"created_at"`
+}
+
+func (h *Hive) Role(name string) (*Role, error) {
+	b, err := os.ReadFile(filepath.Join(h.AgentDir(name), "role.json"))
+	if err != nil {
+		return nil, err
+	}
+	var r Role
+	return &r, json.Unmarshal(b, &r)
+}
+
+// Members lists hive agent names (folders with a role.json), sorted.
+func (h *Hive) Members() []string {
+	ents, _ := os.ReadDir(filepath.Join(h.Root, "agents"))
+	var out []string
+	for _, e := range ents {
+		if e.IsDir() && NameRe.MatchString(e.Name()) {
+			if _, err := os.Stat(filepath.Join(h.Root, "agents", e.Name(), "role.json")); err == nil {
+				out = append(out, e.Name())
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// EnsureAgent creates an agent's folder. Only the agent's own folder is
+// touched: never a placeholder in another agent's folder.
+func (h *Hive) EnsureAgent(r Role) error {
+	if !NameRe.MatchString(r.Name) {
+		return fmt.Errorf("agent name %q must match %s (herdr's rule)", r.Name, NameRe)
+	}
+	dir := h.AgentDir(r.Name)
+	for _, d := range []string{"inbox/.done", "outbox/.sent"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			return err
+		}
+	}
+	mem := filepath.Join(dir, "memory.md")
+	if _, err := os.Stat(mem); errors.Is(err, os.ErrNotExist) {
+		_ = os.WriteFile(mem, []byte("# Memory of "+r.Name+"\n\nRead at the start of a task; append what you learn.\n"), 0o644)
+	}
+	if r.CreatedAt == "" {
+		r.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if err := WriteJSONAtomic(filepath.Join(dir, "role.json"), r); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "identity.md"), []byte(identityMD(r)), 0o644)
+}
+
+func identityMD(r Role) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n", r.Name)
+	if r.Orchestrator {
+		b.WriteString("You are the ORCHESTRATOR (god) of this office.\n\n")
+	}
+	if r.Role != "" {
+		fmt.Fprintf(&b, "Role: %s\n\n", r.Role)
+	}
+	if r.Goal != "" {
+		fmt.Fprintf(&b, "Standing goal: %s\n\n", r.Goal)
+	}
+	fmt.Fprintf(&b, "Engine: %s. Works in: %s.\n", r.Kind, r.Cwd)
+	return b.String()
+}
+
+// Log appends one event to log.jsonl.
+func (h *Hive) Log(ev map[string]any) {
+	ev["ts"] = time.Now().UTC().Format(time.RFC3339Nano)
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(h.Root, "log.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
+}
+
+// WriteJSONAtomic writes v as indented JSON via temp file + rename.
+func WriteJSONAtomic(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteAtomic(path, append(b, '\n'))
+}
+
+// WriteAtomic writes data via temp file + rename in the same folder.
+func WriteAtomic(path string, data []byte) error {
+	tmp := fmt.Sprintf("%s.tmp-%s", path, randHex(4))
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
