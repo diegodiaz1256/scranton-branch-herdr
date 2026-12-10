@@ -143,112 +143,14 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 		}
 		return nil, fmt.Errorf("a herdr agent named %q already exists and is not a hive agent", o.Name)
 	}
-	if o.Cwd == "" {
-		o.Cwd, _ = os.Getwd()
-	}
-	cwd, err := filepath.Abs(o.Cwd)
+	pr, err := Prepare(h, o)
 	if err != nil {
 		return nil, err
 	}
-	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("cwd %s is not a folder", cwd)
-	}
-	mode, err := SandboxFor(o.Kind, o.Unsafe)
-	if err != nil {
-		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "no-sandbox"})
-		return nil, err
-	}
-	role := hive.Role{Name: o.Name, Kind: o.Kind, Role: o.Role, Goal: o.Goal, Cwd: cwd, Orchestrator: o.Orchestrator, Sandbox: mode, Auto: o.Auto, Args: o.Args}
-	if err := h.EnsureAgent(role); err != nil {
-		return nil, err
-	}
-	dir := h.AgentDir(o.Name)
-	home, _ := os.UserHomeDir()
-	tmp := os.TempDir()
-	writable := uniq([]string{cwd, dir, h.Root})
-	gf := GuardFile{
-		Policy: map[string]any{
-			"cwd":       cwd,
-			"roots":     uniq([]string{cwd, dir, h.Root, tmp, "/tmp", filepath.Join(home, ".claude", "projects")}),
-			"git":       true,
-			"contained": true,
-			"home":      home,
-			"controls":  ControlPatterns(h.Root, cwd),
-			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
-		},
-		Sandboxed: mode != "none",
-		Sandbox:   mode,
-		AgentsDir: filepath.Join(h.Root, "agents"),
-		Self:      o.Name,
-	}
-	if err := hive.WriteJSONAtomic(filepath.Join(dir, "guard.json"), gf); err != nil {
-		return nil, err
-	}
-	fence := fmt.Sprintf("FOLDERS: you write only in %s, your hive folder and the hive (board, tasks, research); a tool guard refuses anything else, and an OS sandbox (%s) holds your shell. Reading elsewhere is fine. If the job needs another place, tell god.", cwd, mode)
-	prompt := oneLine(h.SystemPrompt(role, fence))
-
-	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
-	args := append([]string{}, o.Args...)
-	paneCmd := []string{}
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/bash"
-	}
-	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
-
-	switch o.Kind {
-	case "claude":
-		others := otherAgentDirs(h, o.Name)
-		settings := sandbox.ClaudeSettings(sandbox.ClaudeOpts{
-			HookCommand:     shellQuote(o.SbBin) + " hook claude",
-			Writable:        writable,
-			ControlsNow:     append(controlsNow(h, cwd, o.Name), others...),
-			ControlPatterns: ControlPatterns(h.Root, cwd),
-			DenyRead:        existing(hiddenDirs),
-			DenyReadFiles:   existing(hiddenFiles),
-			RequireSandbox:  mode != "none",
-		})
-		if mode == "none" {
-			settings["sandbox"] = map[string]any{"enabled": false}
-		}
-		if err := hive.WriteJSONAtomic(filepath.Join(dir, "settings.json"), settings); err != nil {
-			return nil, err
-		}
-		if err := WriteMCPConfig(h, o.Name, o.SbBin, env); err != nil {
-			return nil, err
-		}
-		args = append(args, "--settings", filepath.Join(dir, "settings.json"),
-			"--mcp-config", filepath.Join(dir, "mcp.json"),
-			"--add-dir", dir, "--add-dir", h.Root,
-			"--append-system-prompt", prompt)
-		if o.Auto {
-			args = append(args, "--permission-mode", "bypassPermissions")
-		}
-	default:
-		// Other CLIs: sb has no hook in them yet; the OS sandbox around the
-		// whole pane is the fence. The role prompt goes in as their first prompt.
-		prof := sandbox.Profile{
-			Writable: append(writable, toolStateDirs(o.Kind, home)...),
-			ReadOnly: []string{filepath.Join(h.Root, "agents")},
-			Controls: controlsNow(h, cwd, o.Name),
-			Home:     home,
-			Expose:   o.Expose,
-		}
-		switch mode {
-		case "bwrap":
-			paneCmd = append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)
-			paneCmd = append(paneCmd, "--", shell, "-l")
-		case "seatbelt":
-			sbFile := filepath.Join(dir, "sandbox.sb")
-			if err := os.WriteFile(sbFile, []byte(sandbox.SeatbeltProfile(prof)), 0o644); err != nil {
-				return nil, err
-			}
-			paneCmd = []string{"sandbox-exec", "-f", sbFile, shell, "-l"}
-		}
-	}
+	cwd, mode, args, paneCmd, env, prompt := pr.Cwd, pr.Mode, pr.Args, pr.PaneCmd, pr.Env, pr.Prompt
 	h.Log(map[string]any{"kind": "hire", "agent": o.Name, "engine": o.Kind, "sandbox": mode, "cwd": cwd, "orchestrator": o.Orchestrator})
 	if o.Orchestrator {
-		_ = h.SetOffice(hive.Office{Orchestrator: o.Name})
+		_ = h.SetOffice(hive.Office{Orchestrator: o.Name, AllowUnsandboxed: o.Unsafe})
 	}
 
 	ws := o.Workspace
@@ -410,4 +312,153 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Prepared is an agent ready to launch: its config is on disk.
+type Prepared struct {
+	Cwd, Mode, Prompt string
+	Args, PaneCmd     []string
+	Env               map[string]string
+}
+
+// autoLoaded: what a CLI loads by itself from the agent's folder (its
+// settings, hooks, plugins, extensions, MCP config). Wiped on every start.
+var autoLoaded = []string{"settings.json", "mcp.json", "guard.json", "sandbox.sb", "role.json", "identity.md",
+	".claude", ".mcp.json", ".codex", ".gemini", ".gemini-hive", ".pi-agent", ".opencode", "opencode.json", ".cursor"}
+
+// WipeControls removes every auto-loaded config from an agent's folder.
+func WipeControls(dir string) error {
+	for _, f := range autoLoaded {
+		if err := os.RemoveAll(filepath.Join(dir, f)); err != nil {
+			return fmt.Errorf("cleaning %s: %w", f, err)
+		}
+	}
+	return nil
+}
+
+// Prepare writes one agent's folder and config and computes its launch
+// (no herdr call): fail closed without a sandbox, wipe then write.
+func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
+	if o.Cwd == "" {
+		o.Cwd, _ = os.Getwd()
+	}
+	cwd, err := filepath.Abs(o.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("cwd %s is not a folder", cwd)
+	}
+	mode, err := SandboxFor(o.Kind, o.Unsafe)
+	if err != nil {
+		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "no-sandbox"})
+		return nil, err
+	}
+	// Everything the CLI auto-loads from the agent's folder is rewritten
+	// from scratch on every start: nothing pre-staged there survives.
+	if err := WipeControls(h.AgentDir(o.Name)); err != nil {
+		return nil, err
+	}
+	role := hive.Role{Name: o.Name, Kind: o.Kind, Role: o.Role, Goal: o.Goal, Cwd: cwd, Orchestrator: o.Orchestrator, Sandbox: mode, Auto: o.Auto, Args: o.Args}
+	if err := h.EnsureAgent(role); err != nil {
+		return nil, err
+	}
+	dir := h.AgentDir(o.Name)
+	home, _ := os.UserHomeDir()
+	tmp := os.TempDir()
+	// The OS sandbox is the real barrier (the guard on a shell command is a
+	// fence: variables, scripts, archives get past it). So the hive root is
+	// NOT writable: only the agent's own folder, research/, and for the
+	// orchestrator the board and the task cards. Other agents' folders are
+	// never writable.
+	writable := uniq([]string{cwd, dir, filepath.Join(h.Root, "research")})
+	var writableFiles []string
+	if o.Orchestrator {
+		writableFiles = []string{filepath.Join(h.Root, "board.md"), filepath.Join(h.Root, "tasks.json")}
+	}
+	gf := GuardFile{
+		Policy: map[string]any{
+			"cwd":       cwd,
+			"roots":     uniq(append(append([]string{}, writable...), append(writableFiles, tmp, "/tmp", filepath.Join(home, ".claude", "projects"))...)),
+			"git":       true,
+			"contained": true,
+			"home":      home,
+			"controls":  ControlPatterns(h.Root, cwd),
+			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
+		},
+		Sandboxed: mode != "none",
+		Sandbox:   mode,
+		AgentsDir: filepath.Join(h.Root, "agents"),
+		Self:      o.Name,
+	}
+	if err := hive.WriteJSONAtomic(filepath.Join(dir, "guard.json"), gf); err != nil {
+		return nil, err
+	}
+	fence := fmt.Sprintf("FOLDERS: you write only in %s, your hive folder and the hive research/ folder (god also board.md and tasks.json); a tool guard refuses anything else, and an OS sandbox (%s) holds your shell. Reading elsewhere is fine. If the job needs another place, tell god.", cwd, mode)
+	prompt := oneLine(h.SystemPrompt(role, fence))
+
+	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
+	args := append([]string{}, o.Args...)
+	paneCmd := []string{}
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/bash"
+	}
+	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
+
+	switch o.Kind {
+	case "claude":
+		others := otherAgentDirs(h, o.Name)
+		settings := sandbox.ClaudeSettings(sandbox.ClaudeOpts{
+			HookCommand:     shellQuote(o.SbBin) + " hook claude",
+			Writable:        append(append([]string{}, writable...), writableFiles...),
+			ControlsNow:     append(controlsNow(h, cwd, o.Name), others...),
+			ControlPatterns: ControlPatterns(h.Root, cwd),
+			DenyRead:        existing(hiddenDirs),
+			DenyReadFiles:   existing(hiddenFiles),
+			RequireSandbox:  mode != "none",
+		})
+		if mode == "none" {
+			settings["sandbox"] = map[string]any{"enabled": false}
+		}
+		if err := hive.WriteJSONAtomic(filepath.Join(dir, "settings.json"), settings); err != nil {
+			return nil, err
+		}
+		if err := WriteMCPConfig(h, o.Name, o.SbBin, env); err != nil {
+			return nil, err
+		}
+		args = append(args, "--settings", filepath.Join(dir, "settings.json"),
+			"--mcp-config", filepath.Join(dir, "mcp.json"),
+			// Only the user's own settings load besides ours: a project
+			// .claude/settings*.json or .mcp.json someone staged is ignored.
+			"--setting-sources", "user", "--strict-mcp-config",
+			"--add-dir", dir, "--add-dir", filepath.Join(h.Root, "research"),
+			"--append-system-prompt", prompt)
+		if o.Auto {
+			args = append(args, "--permission-mode", "bypassPermissions")
+		}
+	default:
+		// Other CLIs: sb has no hook in them yet; the OS sandbox around the
+		// whole pane is the fence. The role prompt goes in as their first prompt.
+		prof := sandbox.Profile{
+			Writable:      append(append([]string{}, writable...), toolStateDirs(o.Kind, home)...),
+			WritableFiles: writableFiles,
+			ReadOnly: []string{filepath.Join(h.Root, "agents")},
+			Controls: controlsNow(h, cwd, o.Name),
+			Home:     home,
+			Expose:   o.Expose,
+		}
+		switch mode {
+		case "bwrap":
+			paneCmd = append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)
+			paneCmd = append(paneCmd, "--", shell, "-l")
+		case "seatbelt":
+			sbFile := filepath.Join(dir, "sandbox.sb")
+			if err := os.WriteFile(sbFile, []byte(sandbox.SeatbeltProfile(prof)), 0o644); err != nil {
+				return nil, err
+			}
+			paneCmd = []string{"sandbox-exec", "-f", sbFile, shell, "-l"}
+		}
+	}
+	return &Prepared{Cwd: cwd, Mode: mode, Prompt: prompt, Args: args, PaneCmd: paneCmd, Env: env}, nil
 }

@@ -22,6 +22,23 @@ def hook(event, extra):
             out.append(r.stdout.strip())
     return out
 
+mcpconf = {}
+if '--mcp-config' in args:
+    mcpconf = json.load(open(args[args.index('--mcp-config') + 1])).get('mcpServers', {})
+
+def mcp_call(tool, arguments):
+    srv = mcpconf['sb']
+    env = dict(os.environ, **srv.get('env', {}))
+    p = subprocess.Popen([srv['command']] + srv.get('args', []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    msgs = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'fake', 'version': '0'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': tool, 'arguments': arguments}}]
+    out, _ = p.communicate('\n'.join(json.dumps(m) for m in msgs) + '\n', timeout=90)
+    for l in out.splitlines():
+        r = json.loads(l)
+        if r.get('id') == 2:
+            log.write('MCP %s -> %s\n' % (tool, json.dumps(r.get('result') or r.get('error'))))
+
 def draw(msg):
     sys.stdout.write('\033[2J\033[H╭────────────────────────────────╮\n│ ✻ Welcome to Claude Code!      │\n╰────────────────────────────────╯\n\n')
     sys.stdout.write(msg + '\n╭────────────────────────────────╮\n│ > \n╰────────────────────────────────╯\n  ? for shortcuts\n')
@@ -39,6 +56,10 @@ for line in sys.stdin:
         _, name, inp = line.split(' ', 2)
         res = hook('PreToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
         hook('PostToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
+    if line.startswith('MCP '):
+        _, name, inp = line.split(' ', 2)
+        hook('PreToolUse', {'tool_name': 'mcp__sb__' + name, 'tool_input': json.loads(inp)})
+        mcp_call(name, json.loads(inp))
     time.sleep(1)
     hook('Stop', {'stop_hook_active': False})
     draw('● done')

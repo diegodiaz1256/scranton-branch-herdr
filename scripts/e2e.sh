@@ -47,4 +47,18 @@ check "busy agent: mail steered by its hook" "grep 'HOOK PostToolUse' $L | tail 
 printf '{"to":"god","act":"inform","subject":"API done","body":"done"}' > "$H/agents/jim/outbox/m1.json"
 P jim 'hello'; sleep 6
 check "outbox routed at Stop, god woken" "grep -q 'PROMPT You have new hive inbox.*API done' $SBTEST_HOME/fakeclaude-god.log"
+G=$SBTEST_HOME/fakeclaude-god.log
+P god 'MCP hire_request {"name":"pam","role":"tester"}'; sleep 3
+herdr --session sbtest agent wait god --timeout 90000 >/dev/null 2>&1
+check "orchestrator hires through MCP: one pane, one agent" "[ \$(herdr --session sbtest agent list | grep -o '\"name\":\"pam\"' | wc -l) -eq 1 ]"
+check "hire answered in god's inbox" "ls $H/agents/god/inbox | xargs -I{} cat $H/agents/god/inbox/{} | grep -q '\[hired\] pam'"
+P god 'MCP hive_send {"to":"pam","act":"request","subject":"write tests","body":"for the API"}'; sleep 6
+check "MCP send delivered and woke pam" "grep -q 'PROMPT You have new hive inbox.*write tests' $SBTEST_HOME/fakeclaude-pam.log"
+P pam 'MCP memory_remember {"text":"The API signs JWT with RS256","tags":"auth"}'; sleep 4
+P god 'MCP memory_search {"query":"jwt"}'; sleep 4
+check "shared memory: pam remembers, god finds it" "grep 'MCP memory_search' $G | grep -q RS256"
+P god 'MCP hive_roster {}'; sleep 4
+check "roster shows herdr state" "grep 'MCP hive_roster' $G | grep -q 'pam'"
+P jim 'MCP hire_request {"name":"rogue","role":"x"}'; sleep 4
+check "hire_request is not offered to workers" "grep 'MCP hire_request' $L | grep -q 'unknown tool'"
 exit $fail

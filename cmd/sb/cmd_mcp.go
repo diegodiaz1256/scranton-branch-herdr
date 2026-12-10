@@ -1,0 +1,206 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/mcp"
+	"scranton-branch-herdr/internal/memory"
+	"scranton-branch-herdr/internal/office"
+)
+
+func registerMCPCmds() {
+	register("mcp", "stdio MCP server for an agent: hive mail, roster, shared memory, hire requests", cmdMCP)
+}
+
+func str(a map[string]any, k string) string {
+	s, _ := a[k].(string)
+	return strings.TrimSpace(s)
+}
+
+// mcpServer builds the tools for one agent (SB_AGENT).
+func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
+	route := func() string {
+		if !h.CanRoute() {
+			return " The office router delivers it at your next state change."
+		}
+		rep, err := office.RouteAndWake(c, h)
+		if err != nil {
+			return " Delivered to the inbox (herdr did not answer, so nobody was woken)."
+		}
+		if len(rep.Woken) > 0 {
+			return " Delivered; woke " + strings.Join(rep.Woken, ", ") + "."
+		}
+		return " Delivered."
+	}
+	mem := func() (*memory.DB, error) { return memory.Open(memory.Path(h.Root)) }
+	role, _ := h.Role(self)
+	isGod := role != nil && (role.Orchestrator || h.Office().Orchestrator == self)
+	tools := []mcp.Tool{
+		{Name: "hive_send", Description: "Send a hive message to another agent (or god / human / broadcast). Only request, query and propose expect a reply; inform and done are terminal.",
+			InputSchema: mcp.Obj([]string{"to", "subject"}, map[string]any{
+				"to": mcp.Str("agent name, god, human or broadcast"), "act": map[string]any{"type": "string", "enum": []string{"request", "inform", "propose", "query", "agree", "refuse", "done"}},
+				"subject": mcp.Str("one-line summary"), "body": mcp.Str("the details"), "conversation": mcp.Str("thread id to carry (optional)"), "in_reply_to": mcp.Str("message id you answer (optional)")}),
+			Handler: func(a map[string]any) (string, error) {
+				if str(a, "to") == "" {
+					return "", errors.New("to is required")
+				}
+				partial := map[string]any{}
+				for _, k := range []string{"to", "act", "subject", "body", "conversation", "in_reply_to"} {
+					if v := str(a, k); v != "" {
+						partial[k] = v
+					}
+				}
+				f, err := h.WriteOutbox(self, partial)
+				if err != nil {
+					return "", err
+				}
+				return "Queued in your outbox as " + f + "." + route(), nil
+			}},
+		{Name: "hive_inbox", Description: "Your unread hive messages, oldest first (full bodies). Move handled ones with hive_done.",
+			InputSchema: mcp.Obj(nil, map[string]any{}),
+			Handler: func(map[string]any) (string, error) {
+				p := h.Pending(self)
+				if len(p) == 0 {
+					return "Inbox empty.", nil
+				}
+				b, _ := json.MarshalIndent(p, "", "  ")
+				return string(b), nil
+			}},
+		{Name: "hive_done", Description: "Move handled inbox messages to inbox/.done (ids, or [\"all\"]).",
+			InputSchema: mcp.Obj([]string{"ids"}, map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}),
+			Handler: func(a map[string]any) (string, error) {
+				var ids []string
+				if arr, ok := a["ids"].([]any); ok {
+					for _, x := range arr {
+						if s, ok := x.(string); ok {
+							ids = append(ids, s)
+						}
+					}
+				}
+				return fmt.Sprintf("Moved %d message(s) to inbox/.done.", h.MarkDone(self, ids)), nil
+			}},
+		{Name: "hive_roster", Description: "Every hive agent: herdr state (idle, working, blocked, done), engine, role, sandbox and unread mail.",
+			InputSchema: mcp.Obj(nil, map[string]any{}),
+			Handler: func(map[string]any) (string, error) { return rosterText(c, h), nil }},
+		{Name: "memory_remember", Description: "Save a fact, decision or lesson to the office's shared memory (short and self-contained).",
+			InputSchema: mcp.Obj([]string{"text"}, map[string]any{"text": mcp.Str("what to remember"), "tags": mcp.Str("comma-separated tags (optional)")}),
+			Handler: func(a map[string]any) (string, error) {
+				m, err := mem()
+				if err != nil {
+					return "", err
+				}
+				defer m.Close()
+				id, err := m.Remember(self, str(a, "text"), str(a, "tags"))
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Remembered as #%d.", id), nil
+			}},
+		{Name: "memory_search", Description: "Full-text search of the shared memory (words, \"phrases\", a OR b, prefix*). Empty query: the newest.",
+			InputSchema: mcp.Obj(nil, map[string]any{"query": mcp.Str("what to look for"), "limit": map[string]any{"type": "integer"}}),
+			Handler: func(a map[string]any) (string, error) {
+				m, err := mem()
+				if err != nil {
+					return "", err
+				}
+				defer m.Close()
+				lim := 10
+				if f, ok := a["limit"].(float64); ok {
+					lim = int(f)
+				}
+				items, err := m.Search(str(a, "query"), lim)
+				if err != nil {
+					return "", err
+				}
+				if len(items) == 0 {
+					return "No memories match.", nil
+				}
+				var b strings.Builder
+				for _, it := range items {
+					fmt.Fprintf(&b, "#%d %s (%s%s): %s\n", it.ID, it.Agent, it.Created[:10], tagSuffix(it.Tags), it.Text)
+				}
+				return b.String(), nil
+			}},
+	}
+	if isGod {
+		tools = append(tools, mcp.Tool{Name: "hire_request", Description: "Start a new sandboxed agent in its own herdr pane (orchestrator only). One request is one agent.",
+			InputSchema: mcp.Obj([]string{"name", "role"}, map[string]any{"name": mcp.Str("herdr agent name [a-z][a-z0-9_-]{0,31}"), "role": mcp.Str("one-line role"),
+				"goal": mcp.Str("standing goal (optional)"), "kind": mcp.Str("claude (default), codex, gemini, opencode, pi..."), "cwd": mcp.Str("absolute folder it works in (optional)")}),
+			Handler: func(a map[string]any) (string, error) {
+				name := str(a, "name")
+				if !hive.NameRe.MatchString(name) {
+					return "", fmt.Errorf("name %q must match [a-z][a-z0-9_-]{0,31}", name)
+				}
+				dir := filepath.Join(h.AgentDir(self), "hires")
+				_ = os.MkdirAll(dir, 0o755)
+				req := office.HireRequest{Name: name, Role: str(a, "role"), Goal: str(a, "goal"), Kind: str(a, "kind"), Cwd: str(a, "cwd")}
+				if err := hive.WriteJSONAtomic(filepath.Join(dir, name+".json"), req); err != nil {
+					return "", err
+				}
+				if !h.CanRoute() {
+					return "Hire request filed; the answer comes to your inbox.", nil
+				}
+				office.ProcessHires(c, h, office.HireBin)
+				return "Hire request processed; the answer ([hired] or [hire refused]) is in your inbox now.", nil
+			}})
+	}
+	return &mcp.Server{Name: "sb", Version: version, Tools: tools,
+		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*)" + map[bool]string{true: " and hiring (hire_request)", false: ""}[isGod] + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
+}
+
+func tagSuffix(t string) string {
+	if t == "" {
+		return ""
+	}
+	return "; " + t
+}
+
+func rosterText(c *herdr.Client, h *hive.Hive) string {
+	live := map[string]herdr.Agent{}
+	if as, err := c.Agents(); err == nil {
+		for _, a := range as {
+			live[a.Name] = a
+		}
+	}
+	var b strings.Builder
+	god := h.Office().Orchestrator
+	for _, n := range h.Members() {
+		r, _ := h.Role(n)
+		state := "offline"
+		pane := ""
+		if a, ok := live[n]; ok {
+			state, pane = a.Status, a.PaneID
+		}
+		mark := ""
+		if n == god {
+			mark = " [orchestrator]"
+		}
+		fmt.Fprintf(&b, "%-12s %-8s %-7s pane=%-7s inbox=%d sandbox=%s role=%q%s\n", n, state, r.Kind, pane, len(h.Pending(n)), r.Sandbox, r.Role, mark)
+	}
+	if b.Len() == 0 {
+		return "No hive agents yet."
+	}
+	return b.String()
+}
+
+func cmdMCP(args []string) error {
+	self := os.Getenv("SB_AGENT")
+	c := herdr.New()
+	root := os.Getenv("SB_HIVE")
+	if root == "" {
+		root = hive.DefaultRoot(herdr.SessionName(c.Socket))
+	}
+	if self == "" {
+		self = "human"
+	}
+	h := &hive.Hive{Root: root}
+	office.HireBin = sbBin()
+	return mcpServer(c, h, self).Serve(os.Stdin, os.Stdout)
+}

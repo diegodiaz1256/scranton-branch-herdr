@@ -26,6 +26,7 @@ func registerAgentCmds() {
 func openHive() (*herdr.Client, *hive.Hive, error) {
 	c := herdr.New()
 	h, err := hive.Open(hive.DefaultRoot(herdr.SessionName(c.Socket)))
+	office.HireBin = sbBin()
 	return c, h, err
 }
 

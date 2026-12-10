@@ -92,6 +92,10 @@ func (h *Hive) AgentDir(name string) string { return filepath.Join(h.Root, "agen
 // Office is hive/office.json.
 type Office struct {
 	Orchestrator string `json:"orchestrator"`
+	// AllowUnsandboxed: the human started the office with
+	// --unsafe-no-sandbox, so hires asked by the orchestrator may run
+	// without an OS sandbox too (their shell tool stays refused).
+	AllowUnsandboxed bool `json:"allowUnsandboxed,omitempty"`
 }
 
 func (h *Hive) Office() Office {

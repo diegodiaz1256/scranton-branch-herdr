@@ -12,7 +12,12 @@ type RouteReport struct {
 	Delivered []string `json:"delivered"` // agents that got new mail
 	Woken     []string `json:"woken"`     // idle agents prompted with a nudge
 	Waiting   []string `json:"waiting"`   // agents with mail that are busy (their hook steers it in)
+	Hired     []string `json:"hired,omitempty"`
 }
+
+// HireBin is the sb binary new agents are configured with; empty disables
+// hire requests in this process.
+var HireBin string
 
 // RouteAndWake is one router pass, run outside every sandbox (herdr's
 // [[events]] hook on agent status changes, `sb watch`, or an unsandboxed
@@ -24,6 +29,9 @@ type RouteReport struct {
 //  3. the sidebar shows each agent's inbox backlog (pane.report_metadata).
 func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	var rep RouteReport
+	if HireBin != "" && h.CanRoute() {
+		rep.Hired = ProcessHires(c, h, HireBin)
+	}
 	agents, err := c.Agents()
 	if err != nil {
 		// herdr unreachable: still route the files, wake nobody.

@@ -49,7 +49,8 @@ var protocolDocs = []protocolDoc{
 		"Two shared surfaces, both in the hive root:\n" +
 			"- `board.md` — the freeform narrative plan. God is its sole scribe; others `propose` edits to god.\n" +
 			"- `tasks.json` — the task cards (`backlog / todo / doing / blocked / done / cancelled`, with title,\n" +
-			"  assignee, priority, deps, `deliverable`). Keep the card you're working on in the right status.\n" +
+			"  assignee, priority, deps, `deliverable`). God is its only writer: tell god when your card changes\n" +
+			"  status (`inform`), and god keeps tasks.json right.\n" +
 			"- `cancelled` means the human stopped the task. Nobody works on a cancelled card: stop at once if it\n" +
 			"  was yours, don't move it out of `cancelled`, and keep it in tasks.json (it is history).\n" +
 			"- Deliverables for the human go in `research/<ticket>/` or `research/<yyyy-mm-dd>-<topic>/`: one main\n" +
@@ -57,8 +58,9 @@ var protocolDocs = []protocolDoc{
 	{"guardrails.md", "Sandbox and tool guard", "everyone", "a tool call was refused, or you need to write somewhere new",
 		"Every agent runs inside an OS sandbox (Claude Code's own sandbox, or bubblewrap / sandbox-exec around\n" +
 			"the CLI) and a tool guard checks each tool call before it runs:\n" +
-			"- You write only in your folders: your working directory, your hive folder, the hive (board, tasks,\n" +
-			"  research) and the temp dir. Reading elsewhere is allowed.\n" +
+			"- You write only in your folders: your working directory, your hive folder, the hive's `research/` and the\n" +
+			"  temp dir (the orchestrator also `board.md` and `tasks.json`). Reading elsewhere is allowed. Another\n" +
+			"  agent's folder is never writable for you, whatever the command.\n" +
 			"- The office's control files (agents' settings, hooks, MCP config, the hive's `bin/`, the project's\n" +
 			"  `.claude/settings*.json`) are never changed by an agent.\n" +
 			"- Your SSH/GPG keys and password stores are hidden from you.\n" +
