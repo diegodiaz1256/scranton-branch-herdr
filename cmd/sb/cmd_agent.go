@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -71,6 +72,9 @@ func cmdHire(args []string) error {
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: sb hire <name> [--kind claude] [--role ...] [--cwd DIR] [--auto] [-- agent args]")
 		fs.PrintDefaults()
+	}
+	if len(args) > 0 && args[0] == "--interactive" {
+		return interactiveHire()
 	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		fs.Usage()
@@ -151,5 +155,41 @@ func cmdSandbox(args []string) error {
 		return nil
 	}
 	fmt.Printf("%s (%s): claude agents use Claude Code's native sandbox; other CLIs run in a %s-wrapped pane\n", k, p, k)
+	return nil
+}
+
+// interactiveHire asks for a hire in a herdr popup.
+func interactiveHire() error {
+	r := bufio.NewReader(os.Stdin)
+	ask := func(q, def string) string {
+		fmt.Printf("%s [%s]: ", q, def)
+		l, _ := r.ReadString('\n')
+		if l = strings.TrimSpace(l); l == "" {
+			return def
+		}
+		return l
+	}
+	fmt.Println("\x1b[1mHire an agent\x1b[0m (sandboxed, in its own pane)")
+	name := ask("name ([a-z][a-z0-9_-]{0,31})", "")
+	if name == "" {
+		return nil
+	}
+	o := &office.HireOpts{Name: name, Kind: ask("engine (herdr kind)", "claude"), Role: ask("role", ""), Goal: ask("standing goal", ""), Timeout: 60 * time.Second}
+	cwd, _ := os.Getwd()
+	if c := os.Getenv("HERDR_PLUGIN_CONTEXT_JSON"); c != "" {
+		var ctx map[string]any
+		if json.Unmarshal([]byte(c), &ctx) == nil {
+			if s, ok := ctx["cwd"].(string); ok && s != "" {
+				cwd = s
+			}
+		}
+	}
+	o.Cwd = ask("working folder", cwd)
+	err := runHire(o, false)
+	if err != nil {
+		fmt.Println("\n" + err.Error())
+	}
+	fmt.Print("\npress Enter to close")
+	r.ReadString('\n')
 	return nil
 }

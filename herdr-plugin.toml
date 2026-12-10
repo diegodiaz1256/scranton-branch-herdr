@@ -1,0 +1,48 @@
+id = "scranton-branch"
+name = "Scranton Branch"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Orchestrator, hive mail, tool guard, OS sandbox and shared memory for herdr agents"
+platforms = ["linux", "macos"]
+
+[[build]]
+command = ["./scripts/build.sh"]
+
+# One-shot: create the hive, restore the sidebar view, deliver pending mail.
+[[startup]]
+command = ["./bin/sb", "init"]
+
+# The router: no daemon. Every agent state change runs one pass that moves
+# outbox mail into inboxes and wakes idle agents with agent.prompt.
+[[events]]
+on = "pane.agent_status_changed"
+command = ["./bin/sb", "route"]
+
+[[actions]]
+id = "orchestrator"
+title = "Start the orchestrator (god)"
+contexts = ["workspace"]
+command = ["./bin/sb", "orchestrator"]
+
+[[panes]]
+id = "hire"
+title = "Hire an agent"
+placement = "popup"
+width = "70%"
+height = 16
+command = ["./bin/sb", "hire", "--interactive"]
+
+[[panes]]
+id = "status"
+title = "Office status"
+placement = "popup"
+width = "90%"
+command = ["./bin/sb", "status", "--wait"]
+
+[[panes]]
+id = "memory"
+title = "Shared memory"
+placement = "popup"
+width = "90%"
+height = "80%"
+command = ["./bin/sb", "memory"]

@@ -1,0 +1,214 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/memory"
+	"scranton-branch-herdr/internal/office"
+)
+
+func registerMiscCmds() {
+	register("connectors", "external MCP servers for agents: list | add | remove | sync", cmdConnectors)
+	register("status", "the office: agents, herdr state, inbox (text; popup view)", cmdStatus)
+	register("memory", "shared memory: search [query] | add <text> (interactive popup without args)", cmdMemory)
+	register("init", "plugin startup: create the hive and refresh every agent's MCP config", cmdInit)
+}
+
+func cmdConnectors(args []string) error {
+	_, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	sub := "list"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	m, err := office.LoadConnectors(h)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "list":
+		if len(m) == 0 {
+			fmt.Println("No connectors. Add one: sb connectors add github --agent jim -- npx -y @modelcontextprotocol/server-github")
+			return nil
+		}
+		for _, id := range office.ConnectorIDs(m) {
+			c := m[id]
+			who := "everyone"
+			if len(c.Agents) > 0 {
+				who = strings.Join(c.Agents, ",")
+			}
+			target := c.URL
+			if target == "" {
+				target = strings.Join(append([]string{c.Command}, c.Args...), " ")
+			}
+			var envk []string
+			for k := range c.Env {
+				envk = append(envk, k)
+			}
+			fmt.Printf("%-14s %-10s %s  env=[%s]\n", id, who, target, strings.Join(envk, ","))
+		}
+		return nil
+	case "add":
+		if len(args) == 0 {
+			return errors.New("usage: sb connectors add <id> [--agent a]... [--env K=V]... [--url URL] [-- command args...]")
+		}
+		id := args[0]
+		fs := flag.NewFlagSet("connectors add", flag.ContinueOnError)
+		var agents, envs listFlag
+		fs.Var(&agents, "agent", "agent allowed to use it (repeatable; default everyone)")
+		fs.Var(&envs, "env", "K=V for the server (repeatable)")
+		url := fs.String("url", "", "remote MCP server URL (http)")
+		rest, cmd := splitDashDash(args[1:])
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		c := office.Connector{URL: *url, Agents: agents}
+		if len(cmd) > 0 {
+			c.Command, c.Args = cmd[0], cmd[1:]
+		}
+		if c.URL == "" && c.Command == "" {
+			return errors.New("a connector needs --url or a command after --")
+		}
+		for _, kv := range envs {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				return fmt.Errorf("--env %q: want K=V", kv)
+			}
+			if c.Env == nil {
+				c.Env = map[string]string{}
+			}
+			c.Env[k] = v
+		}
+		m[id] = c
+		if err := office.SaveConnectors(h, m); err != nil {
+			return err
+		}
+		return syncConnectors(h)
+	case "remove":
+		if len(args) == 0 {
+			return errors.New("usage: sb connectors remove <id>")
+		}
+		delete(m, args[0])
+		if err := office.SaveConnectors(h, m); err != nil {
+			return err
+		}
+		return syncConnectors(h)
+	case "sync":
+		return syncConnectors(h)
+	}
+	return fmt.Errorf("unknown: sb connectors %s", sub)
+}
+
+// syncConnectors rewrites each agent's mcp.json; a running CLI loads the
+// change on its next start (the human restarts it, or god re-hires).
+func syncConnectors(h *hive.Hive) error {
+	for _, n := range h.Members() {
+		env := map[string]string{"SB_AGENT": n, "SB_HIVE": h.Root, "SB_AGENT_DIR": h.AgentDir(n), "SB_BIN": sbBin()}
+		if err := office.WriteMCPConfig(h, n, sbBin(), env); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("MCP config rewritten for %d agent(s); running agents pick it up on their next start.\n", len(h.Members()))
+	return nil
+}
+
+func cmdInit(args []string) error {
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	// Restore the sidebar view after a server restart (startup hook).
+	_ = c.Call("agent.view.set", map[string]any{"source": "plugin:scranton-branch", "label": "Office",
+		"sort": []any{map[string]any{"field": map[string]any{"token": "sb_inbox"}, "order": "desc"}}}, nil)
+	_, _ = office.RouteAndWake(c, h)
+	return nil
+}
+
+func cmdStatus(args []string) error {
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\x1b[1mScranton Branch · %s\x1b[0m   hive %s\n\n", herdr.SessionName(c.Socket), h.Root)
+	fmt.Print(rosterText(c, h))
+	if m, err := memory.Open(memory.Path(h.Root)); err == nil {
+		fmt.Printf("\nshared memory: %d item(s)\n", m.Count())
+		m.Close()
+	}
+	if len(args) > 0 && args[0] == "--wait" {
+		fmt.Print("\npress Enter to close")
+		bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	return nil
+}
+
+func cmdMemory(args []string) error {
+	_, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	m, err := memory.Open(memory.Path(h.Root))
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	show := func(q string) {
+		items, err := m.Search(q, 20)
+		if err != nil {
+			fmt.Println("error:", err)
+			return
+		}
+		if len(items) == 0 {
+			fmt.Println("  (nothing)")
+		}
+		for _, it := range items {
+			txt := it.Text
+			if it.Snippet != "" {
+				txt = it.Snippet
+			}
+			fmt.Printf("  \x1b[33m#%d\x1b[0m %s %s: %s\n", it.ID, it.Created[:10], it.Agent, txt)
+		}
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "search":
+			show(strings.Join(args[1:], " "))
+			return nil
+		case "add":
+			id, err := m.Remember("human", strings.Join(args[1:], " "), "")
+			if err == nil {
+				fmt.Printf("remembered #%d\n", id)
+			}
+			return err
+		}
+		return errors.New("usage: sb memory [search <query> | add <text>]")
+	}
+	// Interactive popup: type a query, empty line or Esc-q to quit.
+	fmt.Printf("\x1b[1mShared memory\x1b[0m (%d items). Type words to search, \"+ text\" to add, empty line to quit.\n", m.Count())
+	show("")
+	r := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Print("\n\x1b[1msearch>\x1b[0m ")
+		line, err := r.ReadString('\n')
+		line = strings.TrimSpace(line)
+		if err != nil || line == "" {
+			return nil
+		}
+		if strings.HasPrefix(line, "+") {
+			if id, err := m.Remember("human", strings.TrimSpace(line[1:]), ""); err == nil {
+				fmt.Printf("  remembered #%d\n", id)
+			}
+			continue
+		}
+		show(line)
+	}
+}
