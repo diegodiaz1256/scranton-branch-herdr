@@ -1,0 +1,210 @@
+package herdr
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Agent is herdr's AgentInfo (the fields sb reads).
+type Agent struct {
+	Name           string            `json:"name"`
+	Agent          string            `json:"agent"`
+	Status         string            `json:"agent_status"`
+	PaneID         string            `json:"pane_id"`
+	TabID          string            `json:"tab_id"`
+	WorkspaceID    string            `json:"workspace_id"`
+	Cwd            string            `json:"cwd"`
+	ForegroundCwd  string            `json:"foreground_cwd"`
+	Tokens         map[string]string `json:"tokens"`
+	StateChangeSeq int64             `json:"state_change_seq"`
+}
+
+// Pane is herdr's PaneInfo (the fields sb reads).
+type Pane struct {
+	PaneID      string `json:"pane_id"`
+	TabID       string `json:"tab_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Status      string `json:"agent_status"`
+	Agent       string `json:"agent"`
+	Name        string `json:"name"`
+	Cwd         string `json:"cwd"`
+}
+
+// Ping checks the server answers.
+func (c *Client) Ping() error { return c.CallTimeout("ping", nil, nil, 2*time.Second) }
+
+// Agents lists the live agents.
+func (c *Client) Agents() ([]Agent, error) {
+	var r struct {
+		Agents []Agent `json:"agents"`
+	}
+	err := c.Call("agent.list", nil, &r)
+	return r.Agents, err
+}
+
+// AgentGet resolves one agent by name or pane id.
+func (c *Client) AgentGet(target string) (*Agent, error) {
+	var r struct {
+		Agent Agent `json:"agent"`
+	}
+	if err := c.Call("agent.get", map[string]any{"target": target}, &r); err != nil {
+		return nil, err
+	}
+	return &r.Agent, nil
+}
+
+// AgentStart starts a recognised agent CLI in an existing shell pane.
+func (c *Client) AgentStart(name, kind, pane string, args []string, timeout time.Duration) (*Agent, error) {
+	p := map[string]any{"name": name, "kind": kind, "pane_id": pane, "args": args}
+	if timeout > 0 {
+		p["timeout_ms"] = timeout.Milliseconds()
+	}
+	var r struct {
+		Agent Agent `json:"agent"`
+	}
+	err := c.CallTimeout("agent.start", p, &r, timeout+10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return &r.Agent, nil
+}
+
+// AgentPrompt submits text to an agent. With wait > 0 it also waits (server
+// side) for the first settled state after the prompt.
+func (c *Client) AgentPrompt(target, text string, wait time.Duration) error {
+	p := map[string]any{"target": target, "text": text}
+	if wait > 0 {
+		p["wait"] = map[string]any{"timeout_ms": wait.Milliseconds()}
+	}
+	return c.CallTimeout("agent.prompt", p, nil, wait+10*time.Second)
+}
+
+// Panes lists panes (all workspaces when ws is empty).
+func (c *Client) Panes(ws string) ([]Pane, error) {
+	p := map[string]any{}
+	if ws != "" {
+		p["workspace_id"] = ws
+	}
+	var r struct {
+		Panes []Pane `json:"panes"`
+	}
+	err := c.Call("pane.list", p, &r)
+	return r.Panes, err
+}
+
+// LayoutPane is one leaf of layout.apply.
+type LayoutPane struct {
+	Type    string            `json:"type"` // "pane"
+	Command []string          `json:"command,omitempty"`
+	Cwd     string            `json:"cwd,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Label   string            `json:"label,omitempty"`
+}
+
+// NewTabWithPane opens a new tab holding one pane that runs command (a shell
+// when empty) with env. It returns the pane id.
+func (c *Client) NewTabWithPane(ws, label string, leaf LayoutPane) (string, error) {
+	leaf.Type = "pane"
+	p := map[string]any{"root": leaf, "focus": false}
+	if ws != "" {
+		p["workspace_id"] = ws
+	}
+	if label != "" {
+		p["tab_label"] = label
+	}
+	var raw json.RawMessage
+	if err := c.Call("layout.apply", p, &raw); err != nil {
+		return "", err
+	}
+	return firstPaneID(raw), nil
+}
+
+// firstPaneID digs the first "pane_id" out of a layout response.
+func firstPaneID(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	var walk func(any) string
+	walk = func(x any) string {
+		switch t := x.(type) {
+		case map[string]any:
+			if s, ok := t["pane_id"].(string); ok && s != "" {
+				return s
+			}
+			for _, k := range []string{"panes", "root", "layout", "tab", "first", "second", "pane"} {
+				if s := walk(t[k]); s != "" {
+					return s
+				}
+			}
+			for _, v := range t {
+				if s := walk(v); s != "" {
+					return s
+				}
+			}
+		case []any:
+			for _, v := range t {
+				if s := walk(v); s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	return walk(v)
+}
+
+// Workspaces lists workspace ids.
+func (c *Client) Workspaces() ([]string, error) {
+	var r struct {
+		Workspaces []struct {
+			ID string `json:"workspace_id"`
+		} `json:"workspaces"`
+	}
+	if err := c.Call("workspace.list", nil, &r); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(r.Workspaces))
+	for _, w := range r.Workspaces {
+		out = append(out, w.ID)
+	}
+	return out, nil
+}
+
+// WorkspaceCreate makes a workspace and returns its id.
+func (c *Client) WorkspaceCreate(cwd, label string) (string, error) {
+	var r struct {
+		Workspace struct {
+			ID string `json:"workspace_id"`
+		} `json:"workspace"`
+	}
+	err := c.Call("workspace.create", map[string]any{"cwd": cwd, "label": label, "focus": false}, &r)
+	return r.Workspace.ID, err
+}
+
+// ReportMetadata sets display-only metadata on a pane (sidebar tokens etc.).
+func (c *Client) ReportMetadata(pane string, p map[string]any) error {
+	p["pane_id"] = pane
+	if _, ok := p["source"]; !ok {
+		p["source"] = "plugin:scranton-branch"
+	}
+	return c.Call("pane.report_metadata", p, nil)
+}
+
+// Notify shows a herdr toast.
+func (c *Client) Notify(title, body string) error {
+	return c.Call("notification.show", map[string]any{"title": title, "body": body}, nil)
+}
+
+// WaitOutput waits until a pane's recent output contains match.
+func (c *Client) WaitOutput(pane, match string, timeout time.Duration) error {
+	return c.CallTimeout("pane.wait_for_output", map[string]any{
+		"pane_id": pane, "source": "recent", "match": map[string]any{"type": "substring", "value": match},
+		"timeout_ms": timeout.Milliseconds(),
+	}, nil, timeout+5*time.Second)
+}
+
+// PaneClose closes a pane.
+func (c *Client) PaneClose(pane string) error {
+	return c.Call("pane.close", map[string]any{"pane_id": pane}, nil)
+}
