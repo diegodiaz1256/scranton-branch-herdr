@@ -1,0 +1,82 @@
+package office
+
+import (
+	"fmt"
+	"time"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+)
+
+// ChatResult says what Chat did.
+type ChatResult struct {
+	Agent     string `json:"agent"`
+	Delivered bool   `json:"delivered"` // typed now; false: queued until the agent is idle
+	Started   bool   `json:"started"`   // the agent was offline and sb started it
+	Pane      string `json:"pane,omitempty"`
+}
+
+// ResolveAgent maps god/human to the orchestrator.
+func ResolveAgent(h *hive.Hive, to string) string {
+	if to == "god" || to == "human" || to == "" {
+		return h.Office().Orchestrator
+	}
+	return to
+}
+
+// Chat types the human's text into an agent's session as a plain user
+// turn (agent.prompt: herdr's safe submission, never into a busy pane).
+// A busy agent gets it when it is idle again (the router delivers it); an
+// offline one is started first, resuming its session. onStart runs before
+// a (slow) start so the caller can tell the human.
+func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name string)) (ChatResult, error) {
+	name := ResolveAgent(h, to)
+	res := ChatResult{Agent: name}
+	if _, err := h.Role(name); err != nil {
+		return res, fmt.Errorf("%s: %w", name, ErrNotMember)
+	}
+	clean := hive.Clean(text, 4000)
+	if clean == "" {
+		return res, fmt.Errorf("empty message")
+	}
+	h.LogChat(name, clean)
+	if err := h.QueueChat(name, clean); err != nil {
+		return res, err
+	}
+	a, err := c.AgentGet(name)
+	if err != nil || a == nil || a.Name != name {
+		if onStart != nil {
+			onStart(name)
+		}
+		r, err := Restart(c, h, name, 60*time.Second)
+		if err != nil {
+			return res, err
+		}
+		res.Started, res.Pane = true, r.Pane
+		// A fresh CLI shows idle once it is ready; wait a little for it.
+		_ = c.CallTimeout("agent.wait", map[string]any{"target": name, "timeout_ms": 20000}, nil, 25*time.Second)
+		a, _ = c.AgentGet(name)
+	}
+	if a != nil {
+		res.Pane = a.PaneID
+		if a.Status == "idle" || a.Status == "done" {
+			res.Delivered = DeliverChat(c, h, name)
+		}
+	}
+	_ = c.Call("agent.focus", map[string]any{"target": name}, nil)
+	return res, nil
+}
+
+// DeliverChat types the oldest queued chat turn into an idle agent.
+func DeliverChat(c *herdr.Client, h *hive.Hive, name string) bool {
+	text, ok := h.PopChat(name)
+	if !ok {
+		return false
+	}
+	if err := c.AgentPrompt(name, text, 0); err != nil {
+		h.UnpopChat(name, text)
+		h.Log(map[string]any{"kind": "chat-failed", "agent": name, "error": err.Error()})
+		return false
+	}
+	return true
+}

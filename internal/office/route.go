@@ -46,6 +46,18 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			liveSet[a.Name] = true
 		}
 	}
+	if h.CanRoute() {
+		if claimed := Claim(c, h); len(claimed) > 0 {
+			if agents, err = c.Agents(); err == nil {
+				for _, a := range agents {
+					if a.Name != "" {
+						live[a.Name] = a
+						liveSet[a.Name] = true
+					}
+				}
+			}
+		}
+	}
 	rep.Delivered = h.Route(liveSet)
 	notifyHuman(c, h)
 	tasks := currentTasks(h)
@@ -63,6 +75,13 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			tok["sb_task"] = t
 		}
 		_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": tok})
+		// The human's chat goes first, one turn per idle moment.
+		if (a.Status == "idle" || a.Status == "done") && h.ChatQueued(name) > 0 {
+			if DeliverChat(c, h, name) {
+				rep.Woken = append(rep.Woken, name)
+				continue
+			}
+		}
 		if len(pending) == 0 {
 			continue
 		}
@@ -127,7 +146,10 @@ func notifyHuman(c *herdr.Client, h *hive.Hive) {
 	if len(fresh) > 1 {
 		title = strconv.Itoa(len(fresh)) + " new messages for you"
 	}
-	body := hive.Clean(m.Act, 12) + ": " + hive.Clean(m.Subject, 120)
+	body := hive.Clean(m.Subject, 100)
+	if b := hive.Clean(m.Body, 200); b != "" && b != body {
+		body += " — " + b
+	}
 	if c.Call("notification.show", map[string]any{"title": title, "body": body, "sound": "request"}, nil) == nil {
 		h.MarkSeen("human", "notified", fresh)
 	}

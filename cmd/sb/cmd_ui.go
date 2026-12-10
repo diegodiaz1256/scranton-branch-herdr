@@ -121,6 +121,17 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		god := h.Office().Orchestrator
 		if a, err := c.AgentGet(god); err == nil && a != nil && a.Name == god {
 			toast(c, "Orchestrator already running", god+" is "+a.Status+" (pane "+a.PaneID+")")
+			_ = c.Call("agent.focus", map[string]any{"target": god}, nil)
+			return nil
+		}
+		if _, err := h.Role(god); err == nil {
+			// Hired before and offline now (it quit, or its pane is a bare
+			// shell): bring it back, resuming its session.
+			res, err := office.Restart(c, h, god, 60*time.Second)
+			if err != nil {
+				return err
+			}
+			toast(c, "Orchestrator resumed", fmt.Sprintf("%s: %s (%s)", res.Name, res.Status, res.Note))
 			return nil
 		}
 		o := &office.HireOpts{Name: god, Role: "orchestrator", Orchestrator: true, Cwd: p.cwd(), Workspace: p.WorkspaceID, Timeout: 60 * time.Second, SbBin: sbBin()}
@@ -166,11 +177,21 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 	return fmt.Errorf("unknown action %q", id)
 }
 
-// sendFromHuman sends one message from the human and routes it now.
+// sendFromHuman types the human's text into the agent's session as a
+// normal chat turn (not hive mail); an offline agent is started first.
 func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
-	m := h.Send(map[string]any{"to": to, "act": "request", "subject": firstLine(body, 80), "body": body}, "human", nil)
-	_, _ = office.RouteAndWake(c, h)
-	toast(c, "Sent to "+to, hive.Clean(m.Subject, 100))
+	res, err := office.Chat(c, h, to, body, func(name string) {
+		toast(c, name+" is offline — starting it", "your message is typed in when it is ready")
+	})
+	if err != nil {
+		return err
+	}
+	switch {
+	case res.Delivered:
+		toast(c, "Sent to "+res.Agent, hive.Clean(body, 100))
+	default:
+		toast(c, res.Agent+" is busy", "your message is typed in when it finishes this turn")
+	}
 	return nil
 }
 

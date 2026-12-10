@@ -1,0 +1,368 @@
+package office
+
+// Supervised launch: an agent's pane runs `sb run <name>`, never a shell.
+// The supervisor starts the CLI as the pane's foreground job and starts it
+// again (resuming the session) when it exits by accident, so typing /exit
+// or Ctrl-D in an agent's pane does not leave a bare shell behind. The
+// launch spec lives in hive/.launch/, outside every agent's writable set:
+// a restart runs exactly what sb prepared, never something an agent wrote.
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+)
+
+// LaunchSpec is hive/.launch/<name>.json.
+type LaunchSpec struct {
+	Name      string            `json:"name"`
+	Kind      string            `json:"kind"`
+	Bin       string            `json:"bin"`
+	Args      []string          `json:"args"`
+	Env       map[string]string `json:"env"`
+	Cwd       string            `json:"cwd"`
+	Prompt    string            `json:"prompt,omitempty"` // first prompt for CLIs without a system-prompt flag
+	SessionID string            `json:"session_id,omitempty"`
+	Continue  bool              `json:"continue,omitempty"` // legacy agent without a session id: claude --continue
+	Pane      string            `json:"pane,omitempty"`
+	Opts      HireOpts          `json:"opts"`
+}
+
+var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func launchDir(h *hive.Hive) string { return filepath.Join(h.Root, ".launch") }
+
+// SpecPath is where an agent's launch spec is kept.
+func SpecPath(h *hive.Hive, name string) string {
+	return filepath.Join(launchDir(h), name+".json")
+}
+
+// StopPath is the marker that tells a supervisor its agent was fired or
+// stopped through sb: exit instead of restarting.
+func StopPath(h *hive.Hive, name string) string {
+	return filepath.Join(launchDir(h), name+".stop")
+}
+
+func LoadSpec(h *hive.Hive, name string) (*LaunchSpec, error) {
+	if !hive.NameRe.MatchString(name) {
+		return nil, fmt.Errorf("bad agent name %q", name)
+	}
+	b, err := os.ReadFile(SpecPath(h, name))
+	if err != nil {
+		return nil, err
+	}
+	var s LaunchSpec
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func SaveSpec(h *hive.Hive, s *LaunchSpec) error {
+	if err := os.MkdirAll(launchDir(h), 0o755); err != nil {
+		return err
+	}
+	return hive.WriteJSONAtomic(SpecPath(h, s.Name), s)
+}
+
+// MarkStopped writes the stop marker (Fire, StopAll).
+func MarkStopped(h *hive.Hive, name string) {
+	_ = os.MkdirAll(launchDir(h), 0o755)
+	_ = os.WriteFile(StopPath(h, name), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+}
+
+// Stopped reports whether sb stopped this agent on purpose.
+func Stopped(h *hive.Hive, name string) bool {
+	_, err := os.Stat(StopPath(h, name))
+	return err == nil
+}
+
+// binFor is the executable of a herdr agent kind.
+func binFor(kind string) string {
+	switch kind {
+	case "cursor":
+		return "cursor-agent"
+	case "claude-code":
+		return "claude"
+	}
+	return kind
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	x := hex.EncodeToString(b)
+	return x[:8] + "-" + x[8:12] + "-" + x[12:16] + "-" + x[16:20] + "-" + x[20:]
+}
+
+// ClaudeTranscriptExists: has Claude Code written this session yet?
+// (--resume of a session with no transcript fails, so the first start and
+// a start that never got a prompt use --session-id instead.)
+func ClaudeTranscriptExists(id string) bool {
+	home, _ := os.UserHomeDir()
+	m, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", id+".jsonl"))
+	return len(m) > 0
+}
+
+// Argv is the command the supervisor runs for one start. restart says the
+// CLI ran before in this pane (or this agent ran before): resume it.
+func (s *LaunchSpec) Argv(restart bool, transcript func(string) bool) []string {
+	argv := append([]string{s.Bin}, s.Args...)
+	if s.Kind != "claude" {
+		return argv
+	}
+	switch {
+	case s.SessionID != "" && uuidRe.MatchString(s.SessionID):
+		if restart && transcript(s.SessionID) {
+			return append(argv, "--resume", s.SessionID)
+		}
+		return append(argv, "--session-id", s.SessionID)
+	case s.Continue && restart:
+		return append(argv, "--continue")
+	}
+	return argv
+}
+
+// cwdShared: does another hive agent work in this folder? (claude
+// --continue picks the folder's latest session, which could be theirs.)
+func cwdShared(h *hive.Hive, name, cwd string) bool {
+	for _, n := range h.Members() {
+		if n == name {
+			continue
+		}
+		if r, err := h.Role(n); err == nil && r.Cwd == cwd {
+			return true
+		}
+	}
+	return false
+}
+
+// Claim names the agent herdr detected in a supervised pane after each
+// start (herdr clears a name when its agent exits), sets its sidebar
+// metadata and, for CLIs without a system-prompt flag, sends the role
+// prompt. Run by every router pass and right after a launch.
+func Claim(c *herdr.Client, h *hive.Hive) []string {
+	agents, err := c.Agents()
+	if err != nil {
+		return nil
+	}
+	byPane := map[string]herdr.Agent{}
+	named := map[string]bool{}
+	for _, a := range agents {
+		byPane[a.PaneID] = a
+		if a.Name != "" {
+			named[a.Name] = true
+		}
+	}
+	var claimed []string
+	for _, n := range h.Members() {
+		s, err := LoadSpec(h, n)
+		if err != nil || s.Pane == "" || named[n] {
+			continue
+		}
+		a, ok := byPane[s.Pane]
+		if !ok || a.Name != "" {
+			continue
+		}
+		if err := c.Call("agent.rename", map[string]any{"target": s.Pane, "name": n}, nil); err != nil {
+			h.Log(map[string]any{"kind": "claim-failed", "agent": n, "pane": s.Pane, "error": err.Error()})
+			continue
+		}
+		_ = c.ReportMetadata(s.Pane, map[string]any{
+			"display_agent": displayName(n, s.Opts.Role, s.Opts.Orchestrator),
+			"tokens":        map[string]any{"sb_role": orDefault(s.Opts.Role, "agent"), "sb_sandbox": roleSandbox(h, n)},
+		})
+		if s.Kind != "claude" && s.Prompt != "" {
+			_ = c.AgentPrompt(n, s.Prompt, 0)
+		}
+		h.Log(map[string]any{"kind": "claim", "agent": n, "pane": s.Pane})
+		claimed = append(claimed, n)
+	}
+	return claimed
+}
+
+func roleSandbox(h *hive.Hive, n string) string {
+	if r, err := h.Role(n); err == nil {
+		return r.Sandbox
+	}
+	return ""
+}
+
+// waitAgentInPane waits until herdr recognises an agent in pane.
+func waitAgentInPane(c *herdr.Client, pane string, timeout time.Duration) *herdr.Agent {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if as, err := c.Agents(); err == nil {
+			for _, a := range as {
+				if a.PaneID == pane {
+					return &a
+				}
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return nil
+}
+
+// deadPane finds the pane an offline agent left behind: its recorded pane,
+// or (agents started before supervision) a pane labelled with its name,
+// as long as no agent runs there.
+func deadPane(c *herdr.Client, name, recorded string) string {
+	panes, err := c.Panes("")
+	if err != nil {
+		return ""
+	}
+	for _, p := range panes {
+		if p.Agent == "" && recorded != "" && p.PaneID == recorded {
+			return p.PaneID
+		}
+	}
+	for _, p := range panes {
+		if p.Agent == "" && p.Label == name {
+			return p.PaneID
+		}
+	}
+	return ""
+}
+
+// ErrNotMember: the name has no hive folder.
+var ErrNotMember = errors.New("not a hive agent")
+
+// Restart brings an offline agent back with the options it was hired with,
+// resuming its session (claude). A live agent is left alone. A Claude
+// agent's dead pane (the shell an old-style agent dropped to) is reused in
+// place; for other CLIs, whose sandbox wraps the pane, the dead pane is
+// closed and a fresh sandboxed one opens.
+func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) (*Result, error) {
+	r, err := h.Role(name)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, ErrNotMember)
+	}
+	if a, err := c.AgentGet(name); err == nil && a != nil && a.Name == name {
+		return &Result{Name: name, Pane: a.PaneID, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "already running"}, nil
+	}
+	var o HireOpts
+	recorded := ""
+	if s, err := LoadSpec(h, name); err == nil {
+		o, recorded = s.Opts, s.Pane
+	} else {
+		// Hired before supervision: rebuild the options from its role.
+		o = HireOpts{Name: name, Kind: r.Kind, Role: r.Role, Goal: r.Goal, Cwd: r.Cwd, Orchestrator: r.Orchestrator, Auto: r.Auto, Args: r.Args, Unsafe: r.Sandbox == "none"}
+		if r.Orchestrator {
+			off := h.Office()
+			o.Model = off.Model
+		}
+	}
+	o.Timeout = timeout
+	if o.SbBin == "" || HireBin != "" {
+		o.SbBin = HireBin
+	}
+	reuse := ""
+	if p := deadPane(c, name, recorded); p != "" {
+		if o.Kind == "claude" {
+			reuse = p
+		} else {
+			_ = c.PaneClose(p)
+		}
+	}
+	return launch(c, h, o, reuse, true)
+}
+
+// launch prepares the agent's folder and starts its supervisor in a new
+// tab, or (reuse) in an existing shell pane with exec.
+func launch(c *herdr.Client, h *hive.Hive, o HireOpts, reuse string, resume bool) (*Result, error) {
+	pr, err := Prepare(h, o)
+	if err != nil {
+		return nil, err
+	}
+	h.Log(map[string]any{"kind": map[bool]string{true: "restart", false: "hire"}[resume], "agent": o.Name, "engine": o.Kind, "sandbox": pr.Mode, "cwd": pr.Cwd, "orchestrator": o.Orchestrator})
+	if o.Orchestrator {
+		_ = h.SetOffice(hive.Office{Orchestrator: o.Name, AllowUnsandboxed: o.Unsafe, Model: o.Model, Auto: o.Auto, StallSeconds: h.Office().StallSeconds})
+	}
+	spec := &LaunchSpec{Name: o.Name, Kind: o.Kind, Bin: binFor(o.Kind), Args: pr.Args, Env: pr.Env, Cwd: pr.Cwd, Opts: o}
+	spec.Opts.Timeout = 0
+	if o.Kind != "claude" {
+		spec.Prompt = pr.Prompt
+	}
+	prev, prevErr := LoadSpec(h, o.Name)
+	if o.Kind == "claude" {
+		switch {
+		case resume && prevErr == nil && prev.SessionID != "":
+			spec.SessionID = prev.SessionID
+		case resume && prevErr == nil && prev.Continue:
+			spec.Continue = true
+		case resume && prevErr != nil:
+			// Legacy agent: no session id on record. --continue resumes the
+			// folder's latest session, unless another agent shares the folder.
+			spec.Continue = !cwdShared(h, o.Name, pr.Cwd)
+		default:
+			spec.SessionID = newUUID()
+		}
+	}
+	_ = os.Remove(StopPath(h, o.Name))
+	run := []string{o.SbBin, "run", "--hive", h.Root, o.Name}
+	res := &Result{Name: o.Name, Sandbox: pr.Mode}
+	if reuse != "" {
+		spec.Pane = reuse
+		if err := SaveSpec(h, spec); err != nil {
+			return nil, err
+		}
+		line := "exec"
+		for _, a := range run {
+			line += " " + shellQuote(a)
+		}
+		if err := c.Call("pane.send_text", map[string]any{"pane_id": reuse, "text": line + "\r"}, nil); err != nil {
+			return nil, fmt.Errorf("restarting in pane %s: %w", reuse, err)
+		}
+		res.Pane, res.Note = reuse, "resumed in its old pane"
+	} else {
+		ws := o.Workspace
+		if ws == "" {
+			ws = os.Getenv("HERDR_WORKSPACE_ID")
+		}
+		if ws == "" {
+			if list, err := c.Workspaces(); err == nil && len(list) > 0 {
+				ws = list[0]
+			} else if ws, err = c.WorkspaceCreate(pr.Cwd, "office"); err != nil {
+				return nil, err
+			}
+		}
+		// Save first (the supervisor reads it at once), then record the pane.
+		if err := SaveSpec(h, spec); err != nil {
+			return nil, err
+		}
+		pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: append(append([]string{}, pr.PaneCmd...), run...), Cwd: pr.Cwd, Env: pr.Env, Label: o.Name})
+		if err != nil {
+			return nil, fmt.Errorf("opening a pane: %w", err)
+		}
+		spec.Pane = pane
+		if err := SaveSpec(h, spec); err != nil {
+			return nil, err
+		}
+		res.Pane = pane
+	}
+	timeout := o.Timeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	if a := waitAgentInPane(c, res.Pane, timeout); a != nil {
+		Claim(c, h)
+		res.Status = a.Status
+	} else {
+		res.Status = "starting"
+		res.Note = "herdr has not recognised the agent yet; the router names it when it does"
+		h.Log(map[string]any{"kind": "hire-slow", "agent": o.Name, "pane": res.Pane})
+	}
+	return res, nil
+}

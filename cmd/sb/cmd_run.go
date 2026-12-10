@@ -1,0 +1,177 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
+)
+
+func registerRunCmds() {
+	register("run", "internal: an agent pane's supervisor (sb run --hive DIR <name>); restarts the CLI, resuming it", cmdRun)
+	register("restart", "bring an offline agent back, resuming its session (sb restart <name>)", cmdRestart)
+}
+
+// Restart budget: past this many exits in the window the supervisor asks
+// before starting again.
+const (
+	maxRestarts   = 3
+	restartWindow = 5 * time.Minute
+	resumeDelay   = 2 * time.Second
+)
+
+func cmdRun(args []string) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	root := fs.String("hive", "", "hive root (default: SB_HIVE or the session's)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: sb run --hive DIR <agent>")
+	}
+	name := fs.Arg(0)
+	if !hive.NameRe.MatchString(name) {
+		return fmt.Errorf("bad agent name %q", name)
+	}
+	h := &hive.Hive{Root: *root}
+	if h.Root == "" {
+		_, hh, err := openHive()
+		if err != nil {
+			return err
+		}
+		h = hh
+	}
+	tty := term.IsTerminal(0)
+	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
+	var exits []time.Time
+	started := false
+	for {
+		if office.Stopped(h, name) {
+			return nil
+		}
+		spec, err := office.LoadSpec(h, name)
+		if err != nil {
+			fmt.Printf("\r\nsb: no launch spec for %s (%v). Press a key to close.\r\n", name, err)
+			waitKey(tty, 0)
+			return err
+		}
+		argv := spec.Argv(started, office.ClaudeTranscriptExists)
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = spec.Cwd
+		cmd.Env = os.Environ()
+		for k, v := range spec.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if tty {
+			// The CLI is the terminal's foreground job, as under a shell:
+			// herdr recognises it, and Ctrl-C reaches it, not us.
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Foreground: true, Ctty: 0}
+		}
+		runErr := cmd.Run()
+		if tty {
+			_ = unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, unix.Getpgrp())
+		}
+		var exitErr *exec.ExitError
+		if runErr != nil && !errors.As(runErr, &exitErr) {
+			fmt.Printf("\r\nsb: cannot start %s: %v\r\nPress a key to close.\r\n", argv[0], runErr)
+			waitKey(tty, 0)
+			return runErr
+		}
+		started = true
+		if office.Stopped(h, name) {
+			return nil
+		}
+		now := time.Now()
+		exits = recentExits(append(exits, now), now)
+		if len(exits) > maxRestarts {
+			fmt.Printf("\r\n\x1b[33m%s exited %d times in %s.\x1b[0m Enter: start it again (resumed) · q: really quit\r\n", name, len(exits), restartWindow)
+			for {
+				k := waitKey(tty, 0)
+				if k == '\r' || k == '\n' {
+					exits = nil
+					break
+				}
+				if k == 'q' || k == 3 || k == 4 || k == 0 {
+					return nil
+				}
+			}
+			continue
+		}
+		fmt.Printf("\r\n\x1b[33m%s exited — resuming in %s.\x1b[0m Press q or Ctrl-C to really quit (it goes offline; a message to it starts it again).\r\n", name, resumeDelay)
+		if k := waitKey(tty, resumeDelay); k == 'q' || k == 3 {
+			return nil
+		}
+	}
+}
+
+// recentExits keeps the exits inside the restart window.
+func recentExits(exits []time.Time, now time.Time) []time.Time {
+	var out []time.Time
+	for _, t := range exits {
+		if now.Sub(t) <= restartWindow {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// waitKey reads one key in raw mode; 0 on timeout (timeout 0: wait forever)
+// or without a terminal.
+func waitKey(tty bool, timeout time.Duration) byte {
+	if !tty {
+		if timeout > 0 {
+			time.Sleep(timeout)
+		}
+		return 0
+	}
+	old, err := term.MakeRaw(0)
+	if err != nil {
+		return 0
+	}
+	defer term.Restore(0, old)
+	ms := -1
+	if timeout > 0 {
+		ms = int(timeout / time.Millisecond)
+	}
+	fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, ms)
+	if err != nil || n == 0 {
+		return 0
+	}
+	var b [1]byte
+	if k, _ := os.Stdin.Read(b[:]); k == 1 {
+		return b[0]
+	}
+	return 0
+}
+
+func cmdRestart(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: sb restart <agent>")
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	res, err := office.Restart(c, h, args[0], 60*time.Second)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, res.Status, res.Sandbox)
+	if res.Note != "" {
+		fmt.Printf(" (%s)", res.Note)
+	}
+	fmt.Println()
+	return nil
+}
