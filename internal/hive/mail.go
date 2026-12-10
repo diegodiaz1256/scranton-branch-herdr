@@ -219,6 +219,14 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 			delivered = append(delivered, god)
 		}
 	}
+	// The human reads mail in herdr (toast + inbox popup): a copy of what
+	// is written to them, or flagged needs_human, goes to hive/human/inbox.
+	if m.From != "human" && (m.To == "human" || m.NeedsHuman) && SafeMsgID.MatchString(m.ID) {
+		inbox := filepath.Join(h.HumanDir(), "inbox")
+		if os.MkdirAll(inbox, 0o755) == nil && WriteJSONAtomic(filepath.Join(inbox, m.ID+".json"), m) == nil {
+			delivered = append(delivered, "human")
+		}
+	}
 	entry := map[string]any{"kind": "msg", "id": m.ID, "from": m.From, "to": m.To, "act": m.Act, "subject": m.Subject, "delivered": delivered}
 	if m.InReplyTo != nil {
 		entry["in_reply_to"] = *m.InReplyTo
@@ -429,9 +437,21 @@ func trunc(s string, n int) string {
 	return s
 }
 
-// Pending lists an agent's unread inbox messages, oldest first.
+// HumanDir is hive/human: mail for the human (outside agents/, so no
+// agent folder and no agent's sandbox includes it).
+func (h *Hive) HumanDir() string { return filepath.Join(h.Root, "human") }
+
+// Pending lists an agent's unread inbox messages, oldest first. The name
+// "human" reads hive/human/inbox.
 func (h *Hive) Pending(name string) []Message {
 	dir := filepath.Join(h.AgentDir(name), "inbox")
+	if name == "human" {
+		dir = filepath.Join(h.HumanDir(), "inbox")
+	}
+	return pendingIn(dir)
+}
+
+func pendingIn(dir string) []Message {
 	ents, _ := os.ReadDir(dir)
 	var out []Message
 	for _, e := range ents {
@@ -458,6 +478,9 @@ func (h *Hive) Pending(name string) []Message {
 // MarkDone moves inbox messages to inbox/.done (by id; "all" for every one).
 func (h *Hive) MarkDone(name string, ids []string) int {
 	dir := filepath.Join(h.AgentDir(name), "inbox")
+	if name == "human" {
+		dir = filepath.Join(h.HumanDir(), "inbox")
+	}
 	_ = os.MkdirAll(filepath.Join(dir, ".done"), 0o755)
 	n := 0
 	all := len(ids) == 1 && ids[0] == "all"
@@ -565,19 +588,23 @@ func addIDSet(p string, ids []string) {
 	_ = WriteJSONAtomic(p, s)
 }
 
-// seenPath: where announced ids are kept ("steered": by the agent's own
-// hook, in its folder; "nudged": by the router, in hive/.wake).
-func (h *Hive) seenPath(name, kind string) string {
+// SeenPath: where announced ids are kept ("steered": by the agent's own
+// hook, in its folder; "nudged": by the router, in hive/.wake; any other
+// kind, such as "notified" for the human's toasts, in hive/.wake too).
+func (h *Hive) SeenPath(name, kind string) string {
 	if kind == "steered" {
 		return filepath.Join(h.AgentDir(name), ".steered.json")
 	}
 	_ = os.MkdirAll(filepath.Join(h.Root, ".wake"), 0o755)
-	return filepath.Join(h.Root, ".wake", name+".json")
+	if kind == "nudged" {
+		return filepath.Join(h.Root, ".wake", name+".json")
+	}
+	return filepath.Join(h.Root, ".wake", name+"."+kind+".json")
 }
 
 // Unseen returns the pending messages not yet announced through kind.
 func (h *Hive) Unseen(name, kind string, pending []Message) []Message {
-	seen := readIDSet(h.seenPath(name, kind))
+	seen := readIDSet(h.SeenPath(name, kind))
 	var out []Message
 	for _, m := range pending {
 		if !seen[m.ID] {
@@ -596,7 +623,7 @@ func (h *Hive) MarkSeen(name, kind string, msgs []Message) {
 	for i, m := range msgs {
 		ids[i] = m.ID
 	}
-	addIDSet(h.seenPath(name, kind), ids)
+	addIDSet(h.SeenPath(name, kind), ids)
 }
 
 // Clean makes mail-derived text safe to type into a pane (agent.prompt) or

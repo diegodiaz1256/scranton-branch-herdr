@@ -16,6 +16,7 @@ func registerAll() {
 	registerHookCmds()
 	registerMCPCmds()
 	registerMiscCmds()
+	registerUICmds()
 }
 
 func cmdPing(args []string) error {

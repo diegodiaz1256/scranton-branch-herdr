@@ -106,15 +106,8 @@ func cmdOrchestrator(args []string) error {
 	if o.Role == "" {
 		o.Role = "orchestrator"
 	}
-	if o.Cwd == "" {
-		if c := os.Getenv("HERDR_PLUGIN_CONTEXT_JSON"); c != "" {
-			var ctx map[string]any
-			if json.Unmarshal([]byte(c), &ctx) == nil {
-				if s, ok := ctx["cwd"].(string); ok {
-					o.Cwd = s
-				}
-			}
-		}
+	if o.Cwd == "" && os.Getenv("HERDR_PLUGIN_CONTEXT_JSON") != "" {
+		o.Cwd = readPluginCtx().cwd()
 	}
 	return runHire(o, *asJSON)
 }
@@ -180,15 +173,11 @@ func interactiveHire() error {
 		return nil
 	}
 	o := &office.HireOpts{Name: name, Kind: ask("engine (herdr kind)", "claude"), Role: ask("role", ""), Goal: ask("standing goal", ""), Timeout: 60 * time.Second}
-	cwd, _ := os.Getwd()
-	if c := os.Getenv("HERDR_PLUGIN_CONTEXT_JSON"); c != "" {
-		var ctx map[string]any
-		if json.Unmarshal([]byte(c), &ctx) == nil {
-			if s, ok := ctx["cwd"].(string); ok && s != "" {
-				cwd = s
-			}
-		}
+	cwd := os.Getenv("SB_CWD")
+	if cwd == "" {
+		cwd = readPluginCtx().cwd()
 	}
+	o.Workspace = os.Getenv("SB_WORKSPACE")
 	o.Cwd = ask("working folder", cwd)
 	err := runHire(o, false)
 	if err != nil {

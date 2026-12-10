@@ -20,6 +20,7 @@ type fakeHerdr struct {
 	mu      sync.Mutex
 	status  map[string]string
 	prompts map[string][]string
+	calls   []string // "method target" of every other request
 }
 
 func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerdr) {
@@ -59,6 +60,19 @@ func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerd
 						as = append(as, map[string]any{"name": n, "agent_status": s, "pane_id": "p-" + n})
 					}
 					res = map[string]any{"agents": as}
+				case "agent.get":
+					n, _ := req.Params["target"].(string)
+					if st, ok := f.status[n]; ok {
+						res = map[string]any{"agent": map[string]any{"name": n, "agent_status": st, "pane_id": "p-" + n}}
+					}
+				case "pane.close":
+					p, _ := req.Params["pane_id"].(string)
+					f.calls = append(f.calls, "pane.close "+p)
+					delete(f.status, strings.TrimPrefix(p, "p-"))
+				case "notification.show":
+					t, _ := req.Params["title"].(string)
+					b, _ := req.Params["body"].(string)
+					f.calls = append(f.calls, "notification.show "+t+" | "+b)
 				case "agent.prompt":
 					n, _ := req.Params["target"].(string)
 					txt, _ := req.Params["text"].(string)

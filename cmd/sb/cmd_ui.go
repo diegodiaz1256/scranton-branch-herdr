@@ -1,0 +1,315 @@
+package main
+
+// Management from herdr's own UI: every operation is a plugin action
+// (command palette, keybindings). An action that needs input opens the
+// smallest popup that asks one thing and exits; everything else (roster,
+// state, inbox counts, current task) lives in herdr's sidebar through pane
+// metadata tokens, and news arrives as herdr toasts.
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
+)
+
+func registerUICmds() {
+	register("action", "herdr plugin action: sb action <id> (reads HERDR_PLUGIN_CONTEXT_JSON)", cmdAction)
+	register("popup", "herdr plugin popup: one question, then exit (mode in SB_POPUP)", cmdPopup)
+}
+
+// pluginCtx is the part of herdr's PluginInvocationContext sb reads.
+type pluginCtx struct {
+	FocusedPaneID  string `json:"focused_pane_id"`
+	FocusedPaneCwd string `json:"focused_pane_cwd"`
+	WorkspaceID    string `json:"workspace_id"`
+	WorkspaceCwd   string `json:"workspace_cwd"`
+	SelectedText   string `json:"selected_text"`
+}
+
+func readPluginCtx() pluginCtx {
+	var p pluginCtx
+	if s := os.Getenv("HERDR_PLUGIN_CONTEXT_JSON"); s != "" {
+		_ = json.Unmarshal([]byte(s), &p)
+	}
+	return p
+}
+
+// cwd: the focused pane's folder, else the workspace's, else ours.
+func (p pluginCtx) cwd() string {
+	if p.FocusedPaneCwd != "" {
+		return p.FocusedPaneCwd
+	}
+	if p.WorkspaceCwd != "" {
+		return p.WorkspaceCwd
+	}
+	d, _ := os.Getwd()
+	return d
+}
+
+// focusedAgent is the hive agent in the focused pane, or "".
+func focusedAgent(c *herdr.Client, h *hive.Hive, p pluginCtx) string {
+	if p.FocusedPaneID == "" {
+		return ""
+	}
+	a, err := c.AgentGet(p.FocusedPaneID)
+	if err != nil || a == nil || a.Name == "" {
+		return ""
+	}
+	if _, err := h.Role(a.Name); err != nil {
+		return ""
+	}
+	return a.Name
+}
+
+func pluginID() string {
+	if id := os.Getenv("HERDR_PLUGIN_ID"); id != "" {
+		return id
+	}
+	return "scranton-branch"
+}
+
+// openPopup opens one of the manifest's popup entrypoints with env.
+func openPopup(c *herdr.Client, entry string, p pluginCtx, env map[string]string) error {
+	params := map[string]any{"plugin_id": pluginID(), "entrypoint": entry, "focus": true}
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["SB_CWD"] = p.cwd()
+	if p.WorkspaceID != "" {
+		env["SB_WORKSPACE"] = p.WorkspaceID
+		params["workspace_id"] = p.WorkspaceID
+	}
+	params["env"] = env
+	return c.Call("plugin.pane.open", params, nil)
+}
+
+func toast(c *herdr.Client, title, body string) {
+	_ = c.Notify(title, body)
+}
+
+// cmdAction runs one plugin action. Actions have no terminal: results and
+// errors go to a herdr toast.
+func cmdAction(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: sb action <orchestrator|hire|message-god|message-agent|inbox|fire|status|memory|connectors|stop-all>")
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	p := readPluginCtx()
+	err = runAction(c, h, args[0], p)
+	if err != nil {
+		toast(c, "Scranton Branch: "+args[0], err.Error())
+	}
+	return err
+}
+
+func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
+	switch id {
+	case "orchestrator":
+		god := h.Office().Orchestrator
+		if a, err := c.AgentGet(god); err == nil && a != nil && a.Name == god {
+			toast(c, "Orchestrator already running", god+" is "+a.Status+" (pane "+a.PaneID+")")
+			return nil
+		}
+		o := &office.HireOpts{Name: god, Role: "orchestrator", Orchestrator: true, Cwd: p.cwd(), Workspace: p.WorkspaceID, Timeout: 60 * time.Second, SbBin: sbBin()}
+		res, err := office.Hire(c, h, *o)
+		if err != nil {
+			return err
+		}
+		toast(c, "Orchestrator started", fmt.Sprintf("%s: %s, sandbox %s", res.Name, res.Status, res.Sandbox))
+		return nil
+	case "hire":
+		return openPopup(c, "hire", p, nil)
+	case "message-god":
+		if t := strings.TrimSpace(p.SelectedText); t != "" {
+			return sendFromHuman(c, h, "god", t)
+		}
+		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "send", "SB_TARGET": "god"})
+	case "message-agent":
+		name := focusedAgent(c, h, p)
+		if name == "" {
+			return errors.New("focus a hive agent's pane first (or use message god)")
+		}
+		if t := strings.TrimSpace(p.SelectedText); t != "" {
+			return sendFromHuman(c, h, name, t)
+		}
+		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "send", "SB_TARGET": name})
+	case "inbox":
+		name := focusedAgent(c, h, p)
+		if name == "" {
+			name = "human" // not on an agent: the human's own mail
+		}
+		return openPopup(c, "inbox", p, map[string]string{"SB_POPUP": "inbox", "SB_TARGET": name})
+	case "fire":
+		name := focusedAgent(c, h, p)
+		if name == "" {
+			return errors.New("focus the pane of the hive agent to fire first")
+		}
+		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "fire", "SB_TARGET": name})
+	case "stop-all":
+		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "stop-all"})
+	case "status", "memory", "connectors":
+		return openPopup(c, id, p, map[string]string{"SB_POPUP": id})
+	}
+	return fmt.Errorf("unknown action %q", id)
+}
+
+// sendFromHuman sends one message from the human and routes it now.
+func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
+	m := h.Send(map[string]any{"to": to, "act": "request", "subject": firstLine(body, 80), "body": body}, "human", nil)
+	_, _ = office.RouteAndWake(c, h)
+	toast(c, "Sent to "+to, hive.Clean(m.Subject, 100))
+	return nil
+}
+
+// cmdPopup is the body of the small popups. Each asks one thing and exits;
+// herdr closes the popup when it does. An empty line or Esc cancels.
+func cmdPopup(args []string) error {
+	mode, target := os.Getenv("SB_POPUP"), os.Getenv("SB_TARGET")
+	if len(args) > 0 {
+		mode = args[0]
+	}
+	if len(args) > 1 {
+		target = args[1]
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	in := bufio.NewReader(os.Stdin)
+	switch mode {
+	case "send":
+		if target == "" {
+			target = "god"
+		}
+		fmt.Printf("\x1b[1mMessage to %s\x1b[0m  (Enter sends · empty line or Esc cancels)\n\n> ", hive.Clean(target, 32))
+		line, ok := readLine(in)
+		if !ok {
+			return nil
+		}
+		return sendFromHuman(c, h, target, line)
+	case "fire":
+		fmt.Printf("\x1b[1mFire %s?\x1b[0m Closes its pane and moves its folder to the hive archive.\n\nType y and Enter to confirm: ", hive.Clean(target, 32))
+		line, ok := readLine(in)
+		if !ok || !strings.EqualFold(line, "y") {
+			return nil
+		}
+		dst, err := office.Fire(c, h, target)
+		if err != nil {
+			toast(c, "Fire "+target, err.Error())
+			return nil
+		}
+		toast(c, target+" fired", "archived in "+dst)
+		return nil
+	case "stop-all":
+		fmt.Print("\x1b[1mStop every hive agent?\x1b[0m Their panes close; folders, mail and memory stay.\n\nType y and Enter to confirm: ")
+		line, ok := readLine(in)
+		if !ok || !strings.EqualFold(line, "y") {
+			return nil
+		}
+		stopped, err := office.StopAll(c, h)
+		if err != nil {
+			toast(c, "Stop all", err.Error())
+			return nil
+		}
+		toast(c, "Office stopped", fmt.Sprintf("%d agent(s): %s", len(stopped), strings.Join(stopped, ", ")))
+		return nil
+	case "inbox":
+		return inboxPopup(h, target, in)
+	case "connectors":
+		return connectorsPopup(h, in)
+	case "status":
+		return cmdStatus([]string{"--wait"})
+	case "memory":
+		return cmdMemory(nil)
+	}
+	return fmt.Errorf("unknown popup %q", mode)
+}
+
+// readLine reads one line; false on EOF, an empty line or Esc.
+func readLine(in *bufio.Reader) (string, bool) {
+	l, err := in.ReadString('\n')
+	if err != nil && l == "" {
+		return "", false
+	}
+	if strings.ContainsRune(l, 0x1b) {
+		return "", false
+	}
+	l = strings.TrimSpace(l)
+	return l, l != ""
+}
+
+// formatInbox renders unread mail for a terminal: every field from mail
+// goes through hive.Clean, so a subject cannot carry escape sequences.
+func formatInbox(name string, msgs []hive.Message) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\x1b[1mInbox of %s\x1b[0m: %d unread\n\n", hive.Clean(name, 32), len(msgs))
+	if len(msgs) == 0 {
+		b.WriteString("  (empty)\n")
+	}
+	for _, m := range msgs {
+		fmt.Fprintf(&b, "\x1b[33m%s\x1b[0m  %s from %s: \x1b[1m%s\x1b[0m\n", hive.Clean(m.ID, 64), hive.Clean(m.Act, 12), hive.Clean(m.From, 32), hive.Clean(m.Subject, 100))
+		if body := hive.Clean(m.Body, 400); body != "" && body != hive.Clean(m.Subject, 100) {
+			fmt.Fprintf(&b, "    %s\n", body)
+		}
+	}
+	return b.String()
+}
+
+func inboxPopup(h *hive.Hive, name string, in *bufio.Reader) error {
+	if name == "" {
+		name = "human"
+	}
+	msgs := h.Pending(name)
+	fmt.Print(formatInbox(name, msgs))
+	if name == "human" && len(msgs) > 0 {
+		fmt.Print("\nType r and Enter to mark all read, Enter to close: ")
+		if l, ok := readLine(in); ok && strings.EqualFold(l, "r") {
+			h.MarkDone("human", []string{"all"})
+		}
+		return nil
+	}
+	fmt.Print("\nEnter to close")
+	_, _ = in.ReadString('\n')
+	return nil
+}
+
+func connectorsPopup(h *hive.Hive, in *bufio.Reader) error {
+	for {
+		fmt.Print("\x1b[2J\x1b[H\x1b[1mConnectors\x1b[0m (external MCP servers for agents)\n\n")
+		_ = cmdConnectors([]string{"list"})
+		fmt.Print("\nadd:    <id> <command args...>   or   <id> https://url\n" +
+			"remove: -<id>\nEmpty line closes.\n\n> ")
+		line, ok := readLine(in)
+		if !ok {
+			return nil
+		}
+		f := strings.Fields(line)
+		var err error
+		switch {
+		case strings.HasPrefix(f[0], "-"):
+			err = cmdConnectors([]string{"remove", strings.TrimPrefix(f[0], "-")})
+		case len(f) < 2:
+			err = errors.New("give an id and a command or URL")
+		case strings.HasPrefix(f[1], "http://") || strings.HasPrefix(f[1], "https://"):
+			err = cmdConnectors([]string{"add", f[0], "--url", f[1]})
+		default:
+			err = cmdConnectors(append([]string{"add", f[0], "--"}, f[1:]...))
+		}
+		if err != nil {
+			fmt.Println("error:", err)
+		}
+		fmt.Print("Enter to continue")
+		_, _ = in.ReadString('\n')
+	}
+}

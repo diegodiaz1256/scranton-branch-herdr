@@ -47,15 +47,20 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 	}
 	rep.Delivered = h.Route(liveSet)
+	notifyHuman(c, h)
+	tasks := currentTasks(h)
 	for _, name := range h.Members() {
 		a, ok := live[name]
 		if !ok {
 			continue
 		}
 		pending := h.Pending(name)
-		tok := map[string]any{"sb_inbox": nil}
+		tok := map[string]any{"sb_inbox": nil, "sb_task": nil}
 		if len(pending) > 0 {
 			tok["sb_inbox"] = strconv.Itoa(len(pending))
+		}
+		if t := tasks[name]; t != "" {
+			tok["sb_task"] = t
 		}
 		_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": tok})
 		if len(pending) == 0 {
@@ -95,4 +100,35 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// currentTasks is each agent's oldest unanswered request (what it is on),
+// cleaned for the sidebar's $sb_task token.
+func currentTasks(h *hive.Hive) map[string]string {
+	out := map[string]string{}
+	for _, r := range h.ReadFloor().Open {
+		if _, ok := out[r.Owner]; !ok && r.Owner != "" {
+			out[r.Owner] = hive.Clean(r.Subject, 40)
+		}
+	}
+	return out
+}
+
+// notifyHuman shows a herdr toast for each new message in the human's
+// inbox (hive/human/inbox: mail written to "human" or flagged
+// needs_human). Read it with the plugin's inbox action or `sb inbox human`.
+func notifyHuman(c *herdr.Client, h *hive.Hive) {
+	fresh := h.Unseen("human", "notified", h.Pending("human"))
+	if len(fresh) == 0 {
+		return
+	}
+	m := fresh[len(fresh)-1]
+	title := "Mail from " + hive.Clean(m.From, 32)
+	if len(fresh) > 1 {
+		title = strconv.Itoa(len(fresh)) + " new messages for you"
+	}
+	body := hive.Clean(m.Act, 12) + ": " + hive.Clean(m.Subject, 120)
+	if c.Call("notification.show", map[string]any{"title": title, "body": body, "sound": "request"}, nil) == nil {
+		h.MarkSeen("human", "notified", fresh)
+	}
 }

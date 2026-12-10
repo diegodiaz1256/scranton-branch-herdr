@@ -18,11 +18,81 @@ command = ["./bin/sb", "init"]
 on = "pane.agent_status_changed"
 command = ["./bin/sb", "route"]
 
+# Management lives in herdr's own UI: every operation is an action (command
+# palette, keybindings). Actions that need input open a small popup that
+# asks one thing and exits. The roster, state, inbox and current task are
+# sidebar tokens ($sb_role, $sb_inbox, $sb_task, $sb_sandbox); news arrives
+# as herdr toasts.
+
 [[actions]]
 id = "orchestrator"
-title = "Start the orchestrator (god)"
+title = "Office: start the orchestrator (god)"
 contexts = ["workspace"]
-command = ["./bin/sb", "orchestrator"]
+command = ["./bin/sb", "action", "orchestrator"]
+
+[[actions]]
+id = "hire"
+title = "Office: hire an agent"
+contexts = ["workspace"]
+command = ["./bin/sb", "action", "hire"]
+
+[[actions]]
+id = "message-god"
+title = "Office: message the orchestrator (selection is sent as is)"
+contexts = ["workspace", "selection"]
+command = ["./bin/sb", "action", "message-god"]
+
+[[actions]]
+id = "message-agent"
+title = "Office: message the focused agent (selection is sent as is)"
+contexts = ["pane", "selection"]
+command = ["./bin/sb", "action", "message-agent"]
+
+[[actions]]
+id = "inbox"
+title = "Office: show the focused agent's inbox (yours on other panes)"
+contexts = ["pane", "workspace"]
+command = ["./bin/sb", "action", "inbox"]
+
+[[actions]]
+id = "fire"
+title = "Office: fire the focused agent (close and archive)"
+contexts = ["pane"]
+command = ["./bin/sb", "action", "fire"]
+
+[[actions]]
+id = "status"
+title = "Office: status"
+contexts = ["workspace"]
+command = ["./bin/sb", "action", "status"]
+
+[[actions]]
+id = "memory"
+title = "Office: shared memory"
+contexts = ["workspace"]
+command = ["./bin/sb", "action", "memory"]
+
+[[actions]]
+id = "connectors"
+title = "Office: connectors (list, add, remove)"
+contexts = ["workspace"]
+command = ["./bin/sb", "action", "connectors"]
+
+[[actions]]
+id = "stop-all"
+title = "Office: stop every agent"
+contexts = ["workspace"]
+command = ["./bin/sb", "action", "stop-all"]
+
+# Popups opened by the actions above (plugin.pane.open). Each exits after
+# its one question; herdr closes it.
+[[panes]]
+id = "ask"
+title = "Scranton Branch"
+placement = "popup"
+width = "70%"
+height = 8
+command = ["./bin/sb", "popup"]
 
 [[panes]]
 id = "hire"
@@ -31,6 +101,14 @@ placement = "popup"
 width = "70%"
 height = 16
 command = ["./bin/sb", "hire", "--interactive"]
+
+[[panes]]
+id = "inbox"
+title = "Inbox"
+placement = "popup"
+width = "90%"
+height = "70%"
+command = ["./bin/sb", "popup", "inbox"]
 
 [[panes]]
 id = "status"
@@ -46,3 +124,11 @@ placement = "popup"
 width = "90%"
 height = "80%"
 command = ["./bin/sb", "memory"]
+
+[[panes]]
+id = "connectors"
+title = "Connectors"
+placement = "popup"
+width = "90%"
+height = "70%"
+command = ["./bin/sb", "popup", "connectors"]

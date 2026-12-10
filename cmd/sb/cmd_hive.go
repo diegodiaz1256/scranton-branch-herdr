@@ -93,7 +93,7 @@ func cmdInbox(args []string) error {
 		return err
 	}
 	for _, m := range h.Pending(name) {
-		fmt.Printf("%s  %-8s from %-12s %s\n", m.ID, m.Act, m.From, m.Subject)
+		fmt.Printf("%s  %-8s from %-12s %s\n", hive.Clean(m.ID, 64), hive.Clean(m.Act, 12), hive.Clean(m.From, 32), hive.Clean(m.Subject, 200))
 	}
 	return nil
 }

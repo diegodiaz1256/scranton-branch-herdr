@@ -203,6 +203,9 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 		}
 	}
 	_ = hive.WriteJSONAtomic(stallFile(h), marks)
+	if len(nudged) > 0 {
+		_ = c.Notify("Office stalled", "open work, nobody moving: nudged "+strings.Join(nudged, ", "))
+	}
 	return nudged, next
 }
 

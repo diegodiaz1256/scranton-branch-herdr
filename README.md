@@ -45,22 +45,101 @@ sb memory search jwt
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
 ```
 
-From herdr's command palette you can run the plugin action **Start the
-orchestrator**. The plugin also has three popups (`hire`, `status` and
-`memory`), which you open with `herdr plugin pane open --plugin
-scranton-branch --entrypoint status`. To bind them to keys, add this to
-`config.toml`:
+## Manage it from herdr's UI
+
+Everything is a plugin action, so it shows up in herdr's command palette
+(titles start with "Office:") and can be bound to keys. Actions that need
+input open a small popup that asks one thing and closes. There is no
+separate dashboard: the roster lives in herdr's sidebar.
+
+| Action (`scranton-branch.<id>`) | Context | What it does |
+|---|---|---|
+| `orchestrator` | workspace | Starts god in the focused folder; a toast if it already runs |
+| `hire` | workspace | Popup: name, engine, role, goal, folder |
+| `message-god` | workspace, selection | Popup with one line for god; with a selection, sends it as is |
+| `message-agent` | pane, selection | Same, to the agent in the focused pane |
+| `inbox` | pane, workspace | Unread mail of the focused agent; on any other pane, yours |
+| `fire` | pane | Confirm, then closes the agent's pane and moves its folder to `hive/archive/` |
+| `status` | workspace | Roster, herdr state, inbox counts |
+| `memory` | workspace | Search or add shared memory |
+| `connectors` | workspace | List, add (`id command...` or `id https://url`), remove (`-id`) |
+| `stop-all` | workspace | Confirm, then closes every agent's pane (folders and mail stay) |
+
+What herdr shows natively:
+
+- Sidebar tokens on each agent's pane: `$sb_role`, `$sb_inbox` (unread
+  mail), `$sb_task` (its oldest unanswered request) and `$sb_sandbox`. The
+  plugin's agent view sorts agents with mail first.
+- Toasts: mail written to `human` or flagged `needs_human` (it also lands in
+  `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), and
+  a stalled office.
+- herdr's own agent states (idle, working, blocked, done) and notifications.
+
+Suggested `~/.config/herdr/config.toml` (back it up first, then run `herdr
+config check` and reload with prefix+shift+r). These keys do not collide
+with herdr 0.9.5's defaults:
 
 ```toml
 [[keys.command]]
-key = "prefix+o"
+key = "prefix+shift+o"
 type = "plugin_action"
 command = "scranton-branch.orchestrator"
-description = "start the orchestrator"
+description = "office: start the orchestrator"
+
+[[keys.command]]
+key = "prefix+a"
+type = "plugin_action"
+command = "scranton-branch.hire"
+description = "office: hire an agent"
+
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "scranton-branch.message-god"
+description = "office: message the orchestrator"
+
+[[keys.command]]
+key = "prefix+shift+m"
+type = "plugin_action"
+command = "scranton-branch.message-agent"
+description = "office: message the focused agent"
+
+[[keys.command]]
+key = "prefix+i"
+type = "plugin_action"
+command = "scranton-branch.inbox"
+description = "office: inbox (focused agent, or yours)"
+
+[[keys.command]]
+key = "prefix+shift+f"
+type = "plugin_action"
+command = "scranton-branch.fire"
+description = "office: fire the focused agent"
+
+[[keys.command]]
+key = "prefix+shift+s"
+type = "plugin_action"
+command = "scranton-branch.status"
+description = "office: status"
+
+[[keys.command]]
+key = "prefix+y"
+type = "plugin_action"
+command = "scranton-branch.memory"
+description = "office: shared memory"
+
+[[keys.command]]
+key = "prefix+shift+c"
+type = "plugin_action"
+command = "scranton-branch.connectors"
+description = "office: connectors"
+
+# Sidebar: unread mail next to the name, role and current task below.
+[ui.sidebar.agents]
+rows = [["state_icon", "agent", "$sb_inbox"], ["$sb_role", "$sb_task"]]
 ```
 
-To show each agent's unread mail in the sidebar, use the `$sb_inbox` token
-in `[ui.sidebar.agents] rows`. `$sb_role` and `$sb_sandbox` are also set.
+`stop-all` has no key on purpose: run it from the palette.
 
 ## How it works
 

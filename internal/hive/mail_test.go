@@ -201,11 +201,26 @@ func TestAutoFileOnlyDoneRefuseAfterRouting(t *testing.T) {
 		}
 	}
 	// Not routed (no recipient can take it, no orchestrator): nothing is filed.
+	// (A reply to the human would be delivered: the human has an inbox.)
 	h2 := newHive(t, "jim")
-	id := h2.Send(map[string]any{"to": "jim", "act": "request"}, "human", nil).ID
+	id := h2.Send(map[string]any{"to": "jim", "act": "request"}, "god", nil).ID
 	writeOut(t, h2, "jim", "x.json", map[string]any{"to": "nobody", "act": "done", "in_reply_to": id}, time.Now())
 	h2.Route(nil)
 	if _, err := os.Stat(filepath.Join(h2.AgentDir("jim"), "inbox", id+".json")); err != nil {
 		t.Fatal("filed although the reply was never delivered")
+	}
+}
+
+func TestHumanInboxGetsMailToHumanAndNeedsHuman(t *testing.T) {
+	h := newHive(t, "god", "jim")
+	h.Send(map[string]any{"to": "human", "subject": "report"}, "god", nil)
+	h.Send(map[string]any{"to": "god", "subject": "help", "needs_human": true}, "jim", nil)
+	h.Send(map[string]any{"to": "god", "subject": "from the human"}, "human", nil)
+	got := h.Pending("human")
+	if len(got) != 2 || got[0].Subject != "report" || got[1].Subject != "help" {
+		t.Fatalf("%+v", got)
+	}
+	if h.MarkDone("human", []string{"all"}) != 2 || len(h.Pending("human")) != 0 {
+		t.Fatal("mark read")
 	}
 }

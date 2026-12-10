@@ -1,0 +1,68 @@
+package office
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+)
+
+// Fire stops a hive agent and archives its folder: its herdr pane is
+// closed (that ends the CLI), and agents/<name> moves to
+// archive/<name>-<stamp>, so it leaves the roster but its mail, memory.md
+// and config stay readable. A later hire of the same name starts clean.
+// Returns the archive path.
+func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
+	if !hive.NameRe.MatchString(name) {
+		return "", fmt.Errorf("agent name %q must match [a-z][a-z0-9_-]{0,31}", name)
+	}
+	if _, err := h.Role(name); err != nil {
+		return "", fmt.Errorf("%s is not a hive agent", name)
+	}
+	if a, err := c.AgentGet(name); err == nil && a != nil && a.Name == name && a.PaneID != "" {
+		if err := c.PaneClose(a.PaneID); err != nil {
+			return "", fmt.Errorf("closing %s's pane: %w", name, err)
+		}
+	}
+	dir := filepath.Join(h.Root, "archive")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+	dst := filepath.Join(dir, name+"-"+stamp)
+	if err := os.Rename(h.AgentDir(name), dst); err != nil {
+		return "", err
+	}
+	for _, kind := range []string{"nudged", "notified"} {
+		_ = os.Remove(h.SeenPath(name, kind))
+	}
+	h.Log(map[string]any{"kind": "fire", "agent": name, "archive": dst})
+	return dst, nil
+}
+
+// StopAll closes the pane of every live hive agent. Folders, mail and
+// memory stay: hire or start the orchestrator again to resume.
+func StopAll(c *herdr.Client, h *hive.Hive) ([]string, error) {
+	agents, err := c.Agents()
+	if err != nil {
+		return nil, err
+	}
+	members := map[string]bool{}
+	for _, n := range h.Members() {
+		members[n] = true
+	}
+	var stopped []string
+	for _, a := range agents {
+		if members[a.Name] && a.PaneID != "" {
+			if c.PaneClose(a.PaneID) == nil {
+				stopped = append(stopped, a.Name)
+			}
+		}
+	}
+	h.Log(map[string]any{"kind": "stop-all", "agents": stopped})
+	return stopped, nil
+}

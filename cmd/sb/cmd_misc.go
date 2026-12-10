@@ -140,6 +140,9 @@ func cmdStatus(args []string) error {
 	}
 	fmt.Printf("\x1b[1mScranton Branch · %s\x1b[0m   hive %s\n\n", herdr.SessionName(c.Socket), h.Root)
 	fmt.Print(rosterText(c, h))
+	if n := len(h.Pending("human")); n > 0 {
+		fmt.Printf("\nyour inbox: %d unread (plugin action \"Show inbox\" on a non-agent pane, or sb inbox human)\n", n)
+	}
 	if m, err := memory.Open(memory.Path(h.Root)); err == nil {
 		fmt.Printf("\nshared memory: %d item(s)\n", m.Count())
 		m.Close()
@@ -175,7 +178,8 @@ func cmdMemory(args []string) error {
 			if it.Snippet != "" {
 				txt = it.Snippet
 			}
-			fmt.Printf("  \x1b[33m#%d\x1b[0m %s %s: %s\n", it.ID, it.Created[:10], it.Agent, txt)
+			// Agents write memory: clean it before it reaches the human's terminal.
+			fmt.Printf("  \x1b[33m#%d\x1b[0m %s %s: %s\n", it.ID, hive.Clean(it.Created[:10], 10), hive.Clean(it.Agent, 32), hive.Clean(txt, 300))
 		}
 	}
 	if len(args) > 0 {
