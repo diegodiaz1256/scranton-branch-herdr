@@ -168,3 +168,95 @@ The user asked for "lo más puro que puedas pero con sandbox y toolsafe" and
   not a path.
 - Claude Code, Codex... state comes from herdr's screen detection; the herdr
   integrations only report session identity (for restore).
+
+### herdr primitive used for X
+
+| Need | herdr primitive |
+|---|---|
+| Agent identity, hive ids | herdr agent names (`[a-z][a-z0-9_-]{0,31}`); the hive folder is `agents/<name>` |
+| Live roster and state | `agent.list` / `agent.get` (idle, working, blocked, done) |
+| Launch | `layout.apply` (new tab, pane with argv, env, cwd: the sandbox wrapper goes here) + `agent.start --kind` |
+| Wake an idle agent | `agent.prompt` (bracketed paste aware, refuses a blocked agent) |
+| Router trigger | plugin `[[events]] on = "pane.agent_status_changed"` runs `sb route` (verified in sbtest: herdr runs it on every state change) |
+| Startup | `[[startup]]` runs `sb init` once (hive, `agent.view.set`, pending mail) |
+| Sidebar | `pane.report_metadata` (`display_agent`, tokens `sb_inbox`, `sb_role`, `sb_sandbox`), `agent.view.set` |
+| Human in the loop | herdr's blocked state and its notifications; no ASK queue of ours |
+| Popups and actions | `[[panes]] placement = "popup"`, `[[actions]]`, keybindings to plugin actions |
+| Restore | herdr's own Claude integration (`herdr integration install claude`) |
+| Remote machines | `herdr --machine` (nothing of ours) |
+
+### Built because herdr lacks it
+
+| Piece | Why |
+|---|---|
+| Hive mail (files) and the router | herdr has no agent-to-agent messaging. Files stay the durable log and the delivery format compatible with Scranton Branch. herdr only delivers the wake prompt. |
+| Mail steer in hooks | herdr never types into a busy pane (correctly). Mid-turn mail must enter through the CLI's own hook (PostToolUse/UserPromptSubmit additionalContext). |
+| Tool guard (`sb hook`) | herdr does not inspect tool calls. |
+| OS sandbox wrapper | herdr does not sandbox panes. |
+| Shared memory (SQLite FTS5) | herdr has no storage API (plugin v1). |
+| Connectors | herdr does not manage agents' MCP config. |
+
+### Daemon
+
+None. The router runs from herdr's event hook (a few ms per run, flock
+serialised) and also from the unsandboxed Claude hook at Stop and from the
+MCP server right after a send. `sb watch` exists only for running without
+the plugin. herdr's socket subscription to agent status needs a `pane_id`,
+so `sb watch` resubscribes when panes come and go.
+
+### Security model (after a review finding)
+
+The PreToolUse guard on a shell command is a fence, not a barrier:
+variables, `base64 -d | sh`, script files and archives get past it. So:
+
+- The OS sandbox is the barrier. An agent's writable set is its cwd, its
+  own hive folder, `research/`, and for god `board.md` and `tasks.json`.
+  The hive root and other agents' folders are never writable. Under
+  bubblewrap, `agents/` is mounted read-only and only the agent's own
+  folder is reopened.
+- Every config a CLI loads automatically from the agent's folder
+  (`settings.json`, `mcp.json`, `guard.json`, `.claude/`, `.mcp.json`,
+  `.opencode/`, `.pi-agent/`, `.codex/`, `.gemini*`) is wiped and rewritten
+  on every start. Claude runs with `--setting-sources user
+  --strict-mcp-config`, so a staged project `.claude/settings*.json` or
+  `.mcp.json` is never loaded. There is a test for pre-staging.
+- Fail closed: no sandbox means no start, unless the human passes
+  `--unsafe-no-sandbox`. Even then the guard refuses the shell tool, and
+  the guard refuses everything that writes when its policy cannot be read.
+
+## Status (end of this build)
+
+Done and verified end to end in an isolated server (`HOME=/tmp/sbhome
+herdr --session sbtest server`) with a fake `claude` that herdr recognises
+and that runs the hooks and the MCP server like the real CLI
+(`scripts/e2e.sh`, 16 checks):
+
+- Steps 1 to 6 of the revised order: socket client; sandboxed agent start
+  plus the guard; hive mail and wake; MCP and memory; connectors; plugin
+  manifest, popups and build.
+
+Deviations from the original plan:
+
+- No `sb daemon`. The router uses `[[events]]` instead.
+- `connectors.json` (the same shape as `mcpServers`) instead of
+  `connectors.toml`, to keep the binary free of a TOML dependency.
+- The Stop hook never blocks for mail. Scranton Branch dropped that too
+  (`hooks.ts`), and herdr wakes idle agents instead.
+- The hive root is not writable for workers. Only god writes `board.md`
+  and `tasks.json`, and workers report status to god. In Scranton Branch
+  the hive root was writable.
+- `hire` is a popup pane rather than an action, because actions have no
+  terminal to ask questions in.
+
+Not done:
+
+- `sb cost` and the breaker: the user deprioritised them.
+- Hooks for Codex, Gemini and OpenCode. These CLIs run in a bubblewrap or
+  sandbox-exec pane with no guard hook, and the OS sandbox is their fence.
+  The mail wake works for them, but they get no mid-turn steer.
+- Verifying with a real Claude Code and bubblewrap. The test machine (WSL)
+  has neither installed (no sudo), so the sandboxed path is tested only
+  through the generated settings, bwrap argv and Seatbelt profile.
+- Our own `resume_argv` restore: we rely on herdr's Claude integration.
+- `--unsafe-no-sandbox` agents: their pane is plain, so herdr's restore
+  re-runs a plain shell.
