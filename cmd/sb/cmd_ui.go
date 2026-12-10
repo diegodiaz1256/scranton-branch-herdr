@@ -84,8 +84,10 @@ func openPopup(c *herdr.Client, entry string, p pluginCtx, env map[string]string
 	}
 	env["SB_CWD"] = p.cwd()
 	if p.WorkspaceID != "" {
+		// Popup and overlay panes always open over the active pane: herdr
+		// rejects workspace_id for them (invalid_params), so the workspace
+		// only travels in the env.
 		env["SB_WORKSPACE"] = p.WorkspaceID
-		params["workspace_id"] = p.WorkspaceID
 	}
 	params["env"] = env
 	return c.Call("plugin.pane.open", params, nil)
