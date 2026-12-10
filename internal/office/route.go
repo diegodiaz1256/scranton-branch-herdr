@@ -67,6 +67,10 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			if len(fresh) == 0 {
 				continue // already woken for these; the inbox stays authoritative
 			}
+			// The nudge itself lists the mail: mark it steered first, so the
+			// UserPromptSubmit hook the nudge fires does not add it again.
+			// If the prompt fails, the wake is retried (not "nudged").
+			h.MarkSeen(name, "steered", pending)
 			if err := c.AgentPrompt(name, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
 				h.Log(map[string]any{"kind": "wake-failed", "agent": name, "error": err.Error()})
 				continue

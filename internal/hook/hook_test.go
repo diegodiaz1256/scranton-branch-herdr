@@ -167,3 +167,81 @@ func TestStopNeverBlocks(t *testing.T) {
 		t.Fatal(r, routed)
 	}
 }
+
+// The guard roots may include a temp folder that also holds the hive: the
+// hive scope still allows only the agent's own places in it (real-Claude E2E).
+func TestHiveScopeEvenUnderTmpRoot(t *testing.T) {
+	f := setup(t, true)
+	g, _ := LoadGuard(f.h, "jim")
+	g.HiveRoot = f.h.Root
+	g.HiveWritable = []string{f.h.AgentDir("jim"), filepath.Join(f.h.Root, "research")}
+	_ = hive.WriteJSONAtomic(filepath.Join(f.h.AgentDir("jim"), "guard.json"), g)
+	write := func(p string) string {
+		return denied(run(t, f.env, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": f.proj,
+			"tool_input": map[string]any{"file_path": p, "content": "x"}}))
+	}
+	if r := write(filepath.Join(f.h.Root, "board.md")); !strings.Contains(r, "shared hive") {
+		t.Fatalf("board.md by a worker: %q", r)
+	}
+	if r := write(filepath.Join(f.h.Root, "research", "n.md")); r != "" {
+		t.Fatalf("research refused: %q", r)
+	}
+	if r := write(filepath.Join(f.h.AgentDir("jim"), "memory.md")); r != "" {
+		t.Fatalf("own memory refused: %q", r)
+	}
+	r := denied(run(t, f.env, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": f.proj,
+		"tool_input": map[string]any{"command": "echo x > " + filepath.Join(f.h.Root, "office.json")}}))
+	if r == "" {
+		t.Fatal("shell write to office.json allowed")
+	}
+}
+
+// An oversized or malformed tool call is refused, not truncated into "allow".
+func TestOversizedPayloadDenied(t *testing.T) {
+	f := setup(t, true)
+	big := `{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/etc/x","content":"` + strings.Repeat("a", MaxPayload) + `"}}`
+	var out bytes.Buffer
+	_ = Run("claude", f.env, strings.NewReader(big), &out)
+	var r map[string]any
+	_ = json.Unmarshal(out.Bytes(), &r)
+	if !strings.Contains(denied(r), "too large") {
+		t.Fatalf("oversized: %s", out.String()[:min(out.Len(), 200)])
+	}
+	out.Reset()
+	_ = Run("claude", f.env, strings.NewReader(`{"hook_event_name":"PreToolUse","tool_name":"Bash",`), &out)
+	_ = json.Unmarshal(out.Bytes(), &r)
+	if denied(r) == "" {
+		t.Fatalf("malformed allowed: %s", out.String())
+	}
+}
+
+// Past the budget from process start, the guard denies instead of running
+// out the CLI's clock (which would mean "allow").
+func TestLateDecisionDenied(t *testing.T) {
+	f := setup(t, true)
+	old := Start
+	Start = Start.Add(-Budget)
+	defer func() { Start = old }()
+	r := denied(run(t, f.env, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Read", "cwd": f.proj,
+		"tool_input": map[string]any{"file_path": filepath.Join(f.proj, "a")}}))
+	if !strings.Contains(r, "in time") {
+		t.Fatalf("late: %q", r)
+	}
+}
+
+// SessionStart runs no turn: its context must not stop the router's wake.
+func TestSessionStartDoesNotSuppressWake(t *testing.T) {
+	f := setup(t, true)
+	f.h.Send(map[string]any{"to": "jim", "act": "request", "subject": "s", "body": "b"}, "god", nil)
+	f.h.Route(nil)
+	r := run(t, f.env, map[string]any{"hook_event_name": "SessionStart"})
+	if !strings.Contains(fmtJSON(r), "hive-mail") {
+		t.Fatalf("no context: %v", r)
+	}
+	p := f.h.Pending("jim")
+	if len(f.h.Unseen("jim", "nudged", p)) != 1 || len(f.h.Unseen("jim", "steered", p)) != 1 {
+		t.Fatal("SessionStart marked mail seen")
+	}
+}
+
+func fmtJSON(v any) string { b, _ := json.Marshal(v); return string(b) }

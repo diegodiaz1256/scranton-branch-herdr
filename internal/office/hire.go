@@ -26,6 +26,7 @@ type HireOpts struct {
 	Goal         string
 	Cwd          string
 	Orchestrator bool
+	Model        string // the engine's model id or alias (claude: --model)
 	Auto         bool // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
 	Workspace    string
 	Unsafe       bool // run without an OS sandbox (explicit opt-out; the guard stays)
@@ -107,6 +108,8 @@ type GuardFile struct {
 	Sandbox   string         `json:"sandbox"`
 	AgentsDir string         `json:"agentsDir"`
 	Self      string         `json:"self"`
+	HiveRoot     string   `json:"hiveRoot,omitempty"`
+	HiveWritable []string `json:"hiveWritable,omitempty"`
 }
 
 // SandboxFor decides the OS sandbox of an agent of this kind, or fails
@@ -150,7 +153,7 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 	cwd, mode, args, paneCmd, env, prompt := pr.Cwd, pr.Mode, pr.Args, pr.PaneCmd, pr.Env, pr.Prompt
 	h.Log(map[string]any{"kind": "hire", "agent": o.Name, "engine": o.Kind, "sandbox": mode, "cwd": cwd, "orchestrator": o.Orchestrator})
 	if o.Orchestrator {
-		_ = h.SetOffice(hive.Office{Orchestrator: o.Name, AllowUnsandboxed: o.Unsafe})
+		_ = h.SetOffice(hive.Office{Orchestrator: o.Name, AllowUnsandboxed: o.Unsafe, Model: o.Model, Auto: o.Auto})
 	}
 
 	ws := o.Workspace
@@ -388,8 +391,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		},
 		Sandboxed: mode != "none",
 		Sandbox:   mode,
-		AgentsDir: filepath.Join(h.Root, "agents"),
-		Self:      o.Name,
+		AgentsDir:    filepath.Join(h.Root, "agents"),
+		Self:         o.Name,
+		HiveRoot:     h.Root,
+		HiveWritable: append([]string{dir, filepath.Join(h.Root, "research")}, writableFiles...),
 	}
 	if err := hive.WriteJSONAtomic(filepath.Join(dir, "guard.json"), gf); err != nil {
 		return nil, err
@@ -432,10 +437,15 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			// Only the user's own settings load besides ours: a project
 			// .claude/settings*.json or .mcp.json someone staged is ignored.
 			"--setting-sources", "user", "--strict-mcp-config",
-			"--add-dir", dir, "--add-dir", filepath.Join(h.Root, "research"),
+			// No --add-dir: Claude asks to trust each one at startup (a
+			// dialog that blocks a headless start). settings.json carries
+			// them as permissions.additionalDirectories instead.
 			"--append-system-prompt", prompt)
 		if o.Auto {
 			args = append(args, "--permission-mode", "bypassPermissions")
+		}
+		if o.Model != "" {
+			args = append(args, "--model", o.Model)
 		}
 	default:
 		// Other CLIs: sb has no hook in them yet; the OS sandbox around the

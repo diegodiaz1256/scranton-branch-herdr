@@ -19,6 +19,7 @@ type HireRequest struct {
 	Goal string `json:"goal"`
 	Kind string `json:"kind"`
 	Cwd  string `json:"cwd"`
+	Model string `json:"model,omitempty"`
 }
 
 // ProcessHires starts the agents the orchestrator asked for. One request,
@@ -74,8 +75,11 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 					req.Cwd = r.Cwd
 				}
 			}
+			if req.Model == "" && (req.Kind == "" || req.Kind == "claude") {
+				req.Model = off.Model
+			}
 			res, err := Hire(c, h, HireOpts{Name: req.Name, Kind: req.Kind, Role: req.Role, Goal: req.Goal, Cwd: req.Cwd,
-				Unsafe: off.AllowUnsandboxed, SbBin: sbBin})
+				Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin})
 			if err != nil {
 				reply(false, "[hire refused] "+req.Name, err.Error())
 				continue

@@ -96,6 +96,9 @@ type Office struct {
 	// --unsafe-no-sandbox, so hires asked by the orchestrator may run
 	// without an OS sandbox too (their shell tool stays refused).
 	AllowUnsandboxed bool `json:"allowUnsandboxed,omitempty"`
+	// What hires asked by the orchestrator inherit from it.
+	Model string `json:"model,omitempty"`
+	Auto  bool   `json:"auto,omitempty"`
 }
 
 func (h *Hive) Office() Office {

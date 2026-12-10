@@ -132,7 +132,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 	if isGod {
 		tools = append(tools, mcp.Tool{Name: "hire_request", Description: "Start a new sandboxed agent in its own herdr pane (orchestrator only). One request is one agent.",
 			InputSchema: mcp.Obj([]string{"name", "role"}, map[string]any{"name": mcp.Str("herdr agent name [a-z][a-z0-9_-]{0,31}"), "role": mcp.Str("one-line role"),
-				"goal": mcp.Str("standing goal (optional)"), "kind": mcp.Str("claude (default), codex, gemini, opencode, pi..."), "cwd": mcp.Str("absolute folder it works in (optional)")}),
+				"goal": mcp.Str("standing goal (optional)"), "kind": mcp.Str("claude (default), codex, gemini, opencode, pi..."), "cwd": mcp.Str("absolute folder it works in (optional)"), "model": mcp.Str("model (optional; default: the office's)")}),
 			Handler: func(a map[string]any) (string, error) {
 				name := str(a, "name")
 				if !hive.NameRe.MatchString(name) {
@@ -140,7 +140,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				}
 				dir := filepath.Join(h.AgentDir(self), "hires")
 				_ = os.MkdirAll(dir, 0o755)
-				req := office.HireRequest{Name: name, Role: str(a, "role"), Goal: str(a, "goal"), Kind: str(a, "kind"), Cwd: str(a, "cwd")}
+				req := office.HireRequest{Name: name, Role: str(a, "role"), Goal: str(a, "goal"), Kind: str(a, "kind"), Cwd: str(a, "cwd"), Model: str(a, "model")}
 				if err := hive.WriteJSONAtomic(filepath.Join(dir, name+".json"), req); err != nil {
 					return "", err
 				}

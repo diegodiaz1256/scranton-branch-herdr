@@ -23,7 +23,7 @@ var dirControl = regexp.MustCompile(`/(?:bin|\.gemini-hive|extensions|plugins?)$
 // rules for the file tools, and every relevant hook routed to `sb hook`.
 func ClaudeSettings(o ClaudeOpts) map[string]any {
 	entry := func(matcher string) map[string]any {
-		e := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": o.HookCommand}}}
+		e := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": o.HookCommand, "timeout": 30}}}
 		if matcher != "" {
 			e["matcher"] = matcher
 		}

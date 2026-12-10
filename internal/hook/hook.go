@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"scranton-branch-herdr/internal/guard"
 	"scranton-branch-herdr/internal/hive"
@@ -45,7 +46,24 @@ type GuardFile struct {
 	Sandbox   string       `json:"sandbox"`
 	AgentsDir string       `json:"agentsDir"`
 	Self      string       `json:"self"`
+	// The hive root and the only places in it this agent may write: the
+	// guard's roots may include a temp folder that also holds the hive.
+	HiveRoot     string   `json:"hiveRoot,omitempty"`
+	HiveWritable []string `json:"hiveWritable,omitempty"`
 }
+
+// Start is when this process started; Budget is how long PreToolUse may take
+// from then. A CLI treats a hook that outlives its own timeout as "allow",
+// so the guard decides (or denies) well inside it: the settings give the
+// hook 30s, the guard 10s.
+var (
+	Start  = time.Now()
+	Budget = 10 * time.Second
+)
+
+// MaxPayload is the largest hook payload read. A larger one is refused at
+// once (deterministic: never retried, never truncated into "no event").
+const MaxPayload = 8 << 20
 
 // Shell tools across CLIs (toolGuard.ts SHELL_TOOLS + hookOffline.ts).
 var shellTools = map[string]bool{"bash": true, "powershell": true, "shell": true, "run_shell_command": true, "exec_command": true,
@@ -57,13 +75,21 @@ var Router func(h *hive.Hive)
 
 // Run handles one hook event: payload in, JSON answer out.
 func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
-	raw, _ := io.ReadAll(io.LimitReader(in, 8<<20))
+	raw, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
 	var p map[string]any
-	_ = json.Unmarshal(raw, &p)
+	perr := json.Unmarshal(raw, &p)
 	if p == nil {
 		p = map[string]any{}
 	}
 	event, _ := p["hook_event_name"].(string)
+	if len(raw) > MaxPayload || perr != nil {
+		// An unreadable payload must not fall through to "allow": when it
+		// may be a tool call, refuse it (a retry would fail the same way).
+		if env.Agent != "" && env.Hive != "" && (event == "PreToolUse" || strings.Contains(string(raw[:min(len(raw), 4096)]), `"PreToolUse"`)) {
+			return writeJSON(out, deny("Refused: this tool call is too large or malformed for the office guard to check (limit 8 MiB). Split it into smaller calls; do not resend it unchanged."))
+		}
+		return writeJSON(out, map[string]any{})
+	}
 	defer func() {
 		// The guard must never fail open on a crash.
 		if r := recover(); r != nil {
@@ -82,7 +108,7 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		tool, _ := p["tool_name"].(string)
 		input, _ := p["tool_input"].(map[string]any)
 		cwd, _ := p["cwd"].(string)
-		if reason := PreToolUse(h, env, tool, input, cwd); reason != "" {
+		if reason := decideInTime(func() string { return PreToolUse(h, env, tool, input, cwd) }); reason != "" {
 			h.Log(map[string]any{"kind": "guard-refused", "agent": env.Agent, "tool": tool, "reason": reason})
 			return writeJSON(out, deny(reason))
 		}
@@ -99,6 +125,32 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		return writeJSON(out, map[string]any{})
 	}
 	return writeJSON(out, map[string]any{})
+}
+
+// decideInTime runs the guard within Budget of process start; past it (or
+// on a crash in the guard) the call is refused, never left to the CLI's own
+// timeout, which would let it through.
+func decideInTime(f func() string) string {
+	left := Budget - time.Since(Start)
+	const late = "Refused: the office guard could not decide on this call in time. Try again; if it keeps happening, tell the human."
+	if left <= 0 {
+		return late
+	}
+	ch := make(chan string, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- "The office could not check this call (its guard hit an error). Try again in a moment; if it keeps happening, tell the human."
+			}
+		}()
+		ch <- f()
+	}()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(left):
+		return late
+	}
 }
 
 func deny(reason string) map[string]any {
@@ -151,6 +203,9 @@ func PreToolUse(h *hive.Hive, env Env, tool string, input map[string]any, cwd st
 	if r := otherAgentWrite(g, tool, input, cwd, env.Home); r != "" {
 		return r
 	}
+	if r := hiveWrite(g, tool, input, cwd, env.Home); r != "" {
+		return r
+	}
 	if v := guard.Check(tool, input, g.Policy, env.Home, cwd); v != nil && v.Deny {
 		return v.Reason
 	}
@@ -187,6 +242,44 @@ func otherAgentWrite(g *GuardFile, tool string, input map[string]any, cwd, home 
 	return ""
 }
 
+// hiveWrite refuses a write inside the hive root outside this agent's own
+// places in it (its folder, research/, and for the orchestrator board.md and
+// tasks.json), even when a guard root such as /tmp also holds the hive.
+func hiveWrite(g *GuardFile, tool string, input map[string]any, cwd, home string) string {
+	if g.HiveRoot == "" {
+		return ""
+	}
+	base := cwd
+	if base == "" || !filepath.IsAbs(base) {
+		base = g.Policy.Cwd
+	}
+	if g.Policy.Home != "" {
+		home = g.Policy.Home
+	}
+	paths := guard.WrittenPathsOf(tool, input)
+	if shellTools[strings.ToLower(tool)] {
+		cmd, _ := input["command"].(string)
+		paths = append(paths, guard.ShellWrittenPaths(cmd)...)
+	}
+	for _, p := range paths {
+		abs := guard.ResolveFor(p, base, home)
+		if !guard.Within(abs, g.HiveRoot) {
+			continue
+		}
+		ok := false
+		for _, w := range g.HiveWritable {
+			if guard.Within(abs, w) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Sprintf("Refused: %s is in the shared hive, where you may write only in your own folder and research/. Send a message (hive_send) instead.", p)
+		}
+	}
+	return ""
+}
+
 // Steer returns the context to add for unread mail not yet shown to the
 // agent (each message once, oldest first).
 func Steer(h *hive.Hive, name, event string) string {
@@ -197,6 +290,12 @@ func Steer(h *hive.Hive, name, event string) string {
 	fresh := h.Unseen(name, "steered", pending)
 	if len(fresh) == 0 {
 		return ""
+	}
+	if event == "SessionStart" {
+		// No turn runs at session start: the context only waits for the
+		// first prompt. Mark nothing, so the router still wakes the agent
+		// (real-Claude E2E: a fresh hire's mail sat unread).
+		return "<hive-mail>\n" + hive.NudgeText(h.AgentDir(name), pending) + "\n</hive-mail>"
 	}
 	h.MarkSeen(name, "steered", fresh)
 	// The router will not wake an agent for mail it was already shown.

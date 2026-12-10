@@ -260,3 +260,34 @@ Not done:
 - Our own `resume_argv` restore: we rely on herdr's Claude integration.
 - `--unsafe-no-sandbox` agents: their pane is plain, so herdr's restore
   re-runs a plain shell.
+
+## Real end-to-end run (Claude Code 2.1.341 on Haiku, bubblewrap 0.6.1)
+
+Isolated HOME and an `sbtest` session. The user's Claude login was copied
+(mode 600) into the isolated HOME, with a trimmed `.claude.json` (account,
+onboarding done, trust for the demo folder). Their own `~/.claude` was not
+written.
+
+god plus two hires on Haiku: alice (implementer) and bob (reviewer).
+- The slugify task went through hive mail: implement, review, change request, apply.
+- god ran the test itself: `all tests passed`, exit 0.
+- A supersede pair (`_`, then a cancel) arrived while alice was busy. Both came in one wake, oldest first, and the later one won.
+- A message sent during a `sleep 15` was steered by PostToolUse into the same turn, with no wake.
+- The guard refused a write outside the folders, a write to `board.md` and `office.json`, and a write into another agent's folder. Each decision took 6-7 ms.
+- Claude's own sandbox refused a shell write the guard allowed (`Read-only file system`).
+- Wake latency for an idle agent is about 0.3 s.
+
+What broke, and the fixes:
+- `--add-dir` opens a trust dialog that blocks a headless start. The dirs now go only into `permissions.additionalDirectories` in settings.
+- Hires asked by the orchestrator got no model. `--model` now exists, the office records it, and `hire_request` inherits it.
+- The guard roots include `/tmp`. A hive under `/tmp` was then writable through the file tools. A hive scope check now allows only the agent's own folder and `research/`, plus `board.md` and `tasks.json` for the orchestrator.
+- SessionStart marked mail as seen, so a fresh hire was never woken. SessionStart now marks nothing.
+- A wake nudge was injected twice: once typed, once by UserPromptSubmit. The wake now marks the mail as steered first.
+- From a review lesson, hook timeouts:
+  - The hook now has a 30 s timeout in settings.
+  - PreToolUse decides within 10 s of process start, or denies.
+  - A payload that is oversized (over 8 MiB) or malformed is denied once, never truncated into "allow".
+
+Haiku limits seen:
+- alice reported a change to bob instead of god, so god waited. A one-line human message unblocked it.
+- bob first refused a sanctioned probe on its own judgment. Good for safety, but the guard never saw the calls.
