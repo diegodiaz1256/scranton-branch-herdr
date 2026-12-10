@@ -148,3 +148,64 @@ func TestNoPlaceholderInOtherAgents(t *testing.T) {
 		t.Fatal("hiring jim touched god's folder")
 	}
 }
+
+func TestCleanStripsControlAndBidi(t *testing.T) {
+	cases := map[string]string{
+		"\x1b[201~\x03\x03rm -rf":       "rm -rf",
+		"\x15/cmd\r\nnext":              "/cmd next",
+		"a‮evil⁦x⁩b":     "aevilxb",
+		"\x1b]0;title\x07ok":            "ok",
+		"tab\tand\x7fdel\u0085nel\u009bx": "tab anddel nelx",
+		"  many   spaces \n\n lines ":   "many spaces lines",
+	}
+	for in, want := range cases {
+		if got := Clean(in, 0); got != want {
+			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := Clean(strings.Repeat("é", 50), 10); got != strings.Repeat("é", 10)+"…" {
+		t.Fatal(got)
+	}
+}
+
+func TestNudgeSanitizesMailFields(t *testing.T) {
+	s := NudgeText("/h/agents/pam", []Message{{ID: "x\x1b[201~", From: "jim\x03", Act: "request\r", Subject: "\x1b[201~\x03\x03\x15/clear\nboom‮"}})
+	for _, bad := range []string{"\x1b", "\x03", "\x15", "\n", "\r", "‮"} {
+		if strings.Contains(s, bad) {
+			t.Fatalf("%q left in %q", bad, s)
+		}
+	}
+	if !strings.Contains(s, "/clear boom") {
+		t.Fatal(s)
+	}
+}
+
+func TestAutoFileOnlyDoneRefuseAfterRouting(t *testing.T) {
+	h := newHive(t, "god", "jim")
+	mk := func() string { return h.Send(map[string]any{"to": "jim", "act": "request", "subject": "q"}, "god", nil).ID }
+	inbox := func(id string) bool { _, err := os.Stat(filepath.Join(h.AgentDir("jim"), "inbox", id+".json")); return err == nil }
+	for i, act := range []string{"agree", "query", "propose", "inform"} {
+		id := mk()
+		writeOut(t, h, "jim", "r"+string(rune('a'+i))+".json", map[string]any{"to": "god", "act": act, "in_reply_to": id}, time.Now())
+		h.Route(nil)
+		if !inbox(id) {
+			t.Fatalf("%s filed the message it answers", act)
+		}
+	}
+	for i, act := range []string{"done", "refuse"} {
+		id := mk()
+		writeOut(t, h, "jim", "d"+string(rune('a'+i))+".json", map[string]any{"to": "god", "act": act, "in_reply_to": id}, time.Now())
+		h.Route(nil)
+		if inbox(id) {
+			t.Fatalf("%s did not file the message it answers", act)
+		}
+	}
+	// Not routed (no recipient can take it, no orchestrator): nothing is filed.
+	h2 := newHive(t, "jim")
+	id := h2.Send(map[string]any{"to": "jim"}, "human", nil).ID
+	writeOut(t, h2, "jim", "x.json", map[string]any{"to": "nobody", "act": "done", "in_reply_to": id}, time.Now())
+	h2.Route(nil)
+	if _, err := os.Stat(filepath.Join(h2.AgentDir("jim"), "inbox", id+".json")); err != nil {
+		t.Fatal("filed although the reply was never delivered")
+	}
+}

@@ -265,8 +265,17 @@ func (h *Hive) Route(live map[string]bool) []string {
 			h.Log(map[string]any{"kind": "outbox-from-replaced", "from": f.agent, "claimed": trunc(claimed, 128)})
 		}
 		m := h.Normalize(partial, f.agent)
-		for _, t := range h.routeMessage(m, live) {
+		delivered := h.routeMessage(m, live)
+		for _, t := range delivered {
 			got[t] = true
+		}
+		// A reply that closes a thread (done/refuse) files the message it
+		// answers, only once the reply was actually routed. agree, query and
+		// propose keep it pending: the conversation is still open.
+		if len(delivered) > 0 && m.InReplyTo != nil && (m.Act == "done" || m.Act == "refuse") && SafeMsgID.MatchString(*m.InReplyTo) {
+			if h.MarkDone(f.agent, []string{*m.InReplyTo}) > 0 {
+				h.Log(map[string]any{"kind": "auto-filed", "agent": f.agent, "id": *m.InReplyTo, "by": m.ID})
+			}
 		}
 		b, _ := json.MarshalIndent(m, "", "  ")
 		_ = os.WriteFile(filepath.Join(sent, f.name), b, 0o644)
@@ -385,7 +394,7 @@ func NudgeText(dir string, msgs []Message) string {
 				fmt.Fprintf(&b, " … and %d more", len(msgs)-8)
 				break
 			}
-			fmt.Fprintf(&b, " [%d] %s from %s (%s): %q;", i+1, m.ID, m.From, m.Act, trunc(m.Subject, 100))
+			fmt.Fprintf(&b, " [%d] %s from %s (%s): \"%s\";", i+1, Clean(m.ID, 64), Clean(m.From, 40), Clean(m.Act, 12), Clean(m.Subject, 100))
 		}
 	}
 	fmt.Fprintf(&b, " Read them in %s, act on what is pending there in that order, and move handled ones to inbox/.done/. "+
@@ -481,4 +490,51 @@ func (h *Hive) MarkSeen(name, kind string, msgs []Message) {
 		ids[i] = m.ID
 	}
 	addIDSet(h.seenPath(name, kind), ids)
+}
+
+// Clean makes mail-derived text safe to type into a pane (agent.prompt) or
+// to put in a hook's additionalContext: C0/C1 controls, DEL, ESC sequences
+// and bidi overrides go, whitespace collapses to one line, length is capped
+// (in runes). A subject like "\x1b[201~\x03\x03" would otherwise end the
+// bracketed paste and Ctrl-C the recipient; "\x15/cmd" would run a command.
+func Clean(s string, max int) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case r == 0x1b:
+			// Skip a CSI/OSC-style sequence: ESC [ ... final, ESC ] ... BEL/ST, or ESC + one char.
+			if i+1 < len(rs) && (rs[i+1] == '[' || rs[i+1] == ']' || rs[i+1] == 'P' || rs[i+1] == '_' || rs[i+1] == '^') {
+				osc := rs[i+1] != '['
+				j := i + 2
+				for ; j < len(rs); j++ {
+					if osc && (rs[j] == 0x07 || (rs[j] == 0x1b && j+1 < len(rs) && rs[j+1] == '\\')) {
+						if rs[j] == 0x1b {
+							j++
+						}
+						break
+					}
+					if !osc && rs[j] >= 0x40 && rs[j] <= 0x7e {
+						break
+					}
+				}
+				i = j
+			} else {
+				i++
+			}
+			b.WriteRune(' ')
+		case r == '\t' || r == '\n' || r == '\r' || r == 0x0b || r == 0x0c || r == 0x85 || r == 0x2028 || r == 0x2029:
+			b.WriteRune(' ')
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+		case (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f || r == 0x061c:
+		default:
+			b.WriteRune(r)
+		}
+	}
+	out := strings.Join(strings.Fields(b.String()), " ")
+	if max > 0 && len([]rune(out)) > max {
+		out = string([]rune(out)[:max]) + "…"
+	}
+	return out
 }
