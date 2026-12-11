@@ -304,20 +304,21 @@ func agentsDetail(v dashView, w int) []string {
 	return withPortrait(avatar.For(r.Name, r.Role, r.Engine, r.God, v.Icons), agentDetail(r, v.Now[r.Name], v.Clock, w), w)
 }
 
-// withPortrait puts the avatar's ASCII face, in its color, left of the
+// withPortrait puts the avatar's portrait left of the
 // text lines (cut to the room left); none in icon mode none or narrow views.
 func withPortrait(av avatar.Avatar, text []string, w int) []string {
-	face := av.Portrait()
-	if len(face) == 0 || w < 60 {
+	face := av.Tinted()
+	pw, _ := avatar.PortraitSize(av.Mode)
+	if len(face) == 0 || w < pw+50 {
 		return text
 	}
 	n := max(len(face), len(text))
 	out := make([]string, n)
-	room := w - avatar.PortraitWidth - 1
+	room := w - pw - 1
 	for i := 0; i < n; i++ {
-		f := strings.Repeat(" ", avatar.PortraitWidth)
+		f := strings.Repeat(" ", pw)
 		if i < len(face) {
-			f = av.Fg() + face[i] + "\x1b[0m"
+			f = face[i]
 		}
 		t := ""
 		if i < len(text) {

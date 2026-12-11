@@ -623,9 +623,15 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 	}
 	id := []string{col.Bold(true).Render(name), stDim.Render(hive.Clean(orDefaultStr(r.Role, "agent"), 120)), fg(colThinking).Render(engine), pill(state) + " " + doing}
 	var body []string
-	if p := a.Portrait(); len(p) > 0 && cw >= 30 {
-		for i := 0; i < 4; i++ {
-			body = append(body, col.Render(p[i])+"  "+id[i])
+	if pw, ph := avatar.PortraitSize(a.Mode); pw > 0 && cw >= pw+30 && h >= ph+12 {
+		// The portrait, the name block beside its middle.
+		p, off := a.Tinted(), (ph-len(id))/2
+		for i := range p {
+			t := ""
+			if j := i - off; j >= 0 && j < len(id) {
+				t = id[j]
+			}
+			body = append(body, p[i]+"  "+t)
 		}
 	} else {
 		body = append(body, a.Prefix()+id[0], id[1], id[2], id[3])

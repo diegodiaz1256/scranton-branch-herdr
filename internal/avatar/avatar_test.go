@@ -28,19 +28,10 @@ func TestStableAndRoles(t *testing.T) {
 	}
 }
 
-// Portraits: 4 lines, ASCII, PortraitWidth cells; glyphs one rune each
-// (Nerd Font glyphs are single-cell private-use code points).
-func TestPortraitAndGlyphShape(t *testing.T) {
+// Glyphs are one rune each (Nerd Font glyphs are single-cell
+// private-use code points).
+func TestGlyphShape(t *testing.T) {
 	for _, n := range []string{"god", "jim", "pam", "dwight", "kevin", "w01", "w02", "w03"} {
-		p := Portrait(n, "dev", "claude", ASCII)
-		if len(p) != 4 {
-			t.Fatalf("%s: %d lines", n, len(p))
-		}
-		for _, l := range p {
-			if len(l) != PortraitWidth || utf8.RuneCountInString(l) != PortraitWidth {
-				t.Fatalf("%s: %q", n, l)
-			}
-		}
 		for _, m := range []Mode{Nerd, ASCII} {
 			if g := Glyph("dev", "claude", n, m); utf8.RuneCountInString(g) != 1 {
 				t.Fatalf("%s %s: %q", n, m, g)

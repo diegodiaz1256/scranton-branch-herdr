@@ -1,7 +1,8 @@
 // Package avatar gives every agent a stable face: an icon (a Nerd Font
-// glyph, or an ASCII letter), a color, an engine badge and a small ASCII
-// portrait, derived from its name, role and engine (a hash keeps it the
-// same across runs). The orchestrator gets a crown.
+// glyph, or an ASCII letter), a color, an engine badge and a portrait (a
+// half-block pixel bust, or an ASCII face), derived from its name, role
+// and engine (a hash keeps it the same across runs). The orchestrator
+// gets a crown.
 //
 // The icon set is the office's "icons" setting (office.json: nerd, ascii
 // or none), overridden by SB_ICONS; the default is nerd. A terminal font
@@ -97,6 +98,7 @@ type Avatar struct {
 	Seed  uint32
 	God   bool
 	Mode  Mode
+	Role  string // role and name, lowercase: picks the portrait's prop
 }
 
 func hash(s string) uint32 {
@@ -109,7 +111,7 @@ func hash(s string) uint32 {
 // with "/model".
 func For(name, role, engine string, god bool, m Mode) Avatar {
 	seed := hash(name)
-	a := Avatar{Seed: seed, God: god, Mode: m, Color: palette[seed%uint32(len(palette))]}
+	a := Avatar{Seed: seed, God: god, Mode: m, Color: palette[seed%uint32(len(palette))], Role: strings.ToLower(role + " " + name)}
 	if god {
 		a.Color = 220 // gold
 	}
@@ -184,28 +186,64 @@ func itoa(n int) string {
 	return string(b)
 }
 
-// Portrait templates: 7 cells wide, 4 lines, pure ASCII.
-var (
-	hair  = []string{"  ___  ", " /~~~\\ ", " ,---. ", " _|||_ ", " .===. "}
-	eyes  = []string{" |o o| ", " |^ ^| ", " |- -| ", " |O o| ", " |@ @| ", " |= =| "}
-	mouth = []string{" | > | ", " | o | ", " | - | ", " | v | ", " | ~ | "}
-	chin  = []string{" '---' ", " \\___/ ", " `---' "}
-)
+// PortraitWidth is the widest portrait, in cells (see PortraitSize).
+const PortraitWidth = px
 
-// PortraitWidth is the portrait's width in cells.
-const PortraitWidth = 7
+// Style is how portraits print: "pixel" (half blocks, 256 colors),
+// "truecolor" (half blocks, 24-bit), "ascii" (plain text) or "" (none).
+func Style(m Mode) string {
+	switch {
+	case m == None:
+		return ""
+	case m == ASCII || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb":
+		return "ascii"
+	}
+	switch strings.ToLower(os.Getenv("COLORTERM")) {
+	case "truecolor", "24bit":
+		return "truecolor"
+	}
+	return "pixel"
+}
 
-// Portrait is the avatar's ASCII face (none in mode none).
+// PortraitSize is the portrait's width and height in cells for the mode
+// (0, 0 in mode none), so layouts can make room or skip it.
+func PortraitSize(m Mode) (w, h int) {
+	switch Style(m) {
+	case "":
+		return 0, 0
+	case "ascii":
+		return asciiW, asciiH
+	}
+	return px, px / 2
+}
+
+// Portrait is the avatar's face, ready to print: a half-block pixel bust
+// with its own colors, or a plain ASCII face (no escape codes) when the
+// icon set is ascii or the terminal has no color; none in mode none.
+// Every line is exactly PortraitSize cells wide.
 func (a Avatar) Portrait() []string {
-	if a.Mode == None {
+	switch Style(a.Mode) {
+	case "":
 		return nil
+	case "ascii":
+		return a.asciiPortrait()
+	case "truecolor":
+		return halfBlocks(a.pixels(), true)
 	}
-	s := a.Seed
-	h := hair[s%uint32(len(hair))]
-	if a.God {
-		h = " \\^^^/ "
+	return halfBlocks(a.pixels(), false)
+}
+
+// Tinted is Portrait with an ASCII face in the avatar's color, unless the
+// terminal has no color (pixel portraits carry their own colors).
+func (a Avatar) Tinted() []string {
+	p := a.Portrait()
+	if Style(a.Mode) != "ascii" || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return p
 	}
-	return []string{h, eyes[(s/7)%uint32(len(eyes))], mouth[(s/53)%uint32(len(mouth))], chin[(s/301)%uint32(len(chin))]}
+	for i, l := range p {
+		p[i] = a.Fg() + l + "\x1b[0m"
+	}
+	return p
 }
 
 // isGod: the orchestrator (named god, or its role says so).
@@ -225,7 +263,7 @@ func Glyph(role, engine, name string, m Mode) string { return Of(name, role, eng
 // Color is the agent's 256-color index (stable per name; gold for god).
 func Color(name string) int { return For(name, "", "", name == "god", Nerd).Color }
 
-// Portrait is the agent's ASCII face, 4 lines of PortraitWidth cells.
+// Portrait is the agent's face (see Avatar.Portrait).
 func Portrait(name, role, engine string, m Mode) []string {
 	return Of(name, role, engine, m).Portrait()
 }

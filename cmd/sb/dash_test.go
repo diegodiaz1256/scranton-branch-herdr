@@ -225,7 +225,7 @@ func TestRenderAvatarsFit(t *testing.T) {
 				if m == avatar.ASCII && !strings.Contains(plain, "* god") {
 					t.Fatalf("%s: no crown on god:\n%s", m, plain)
 				}
-				if m != avatar.None && sel < 2 && !strings.Contains(plain, "|") {
+				if m != avatar.None && sel < 2 && !strings.Contains(plain, "|") && !strings.Contains(plain, "▀") {
 					t.Fatalf("%s sel %d: no portrait", m, sel)
 				}
 			}
