@@ -143,3 +143,14 @@ func SteerText(s []Steer) string {
 	b.WriteString("</human-steer>")
 	return b.String()
 }
+
+// MarkHalted records a halt of an idle agent: halted, with nothing for a
+// hook to act on (the seen mark alone, no stamp).
+func (h *Hive) MarkHalted(name string) error {
+	if !NameRe.MatchString(name) {
+		return fmt.Errorf("bad agent name %q", name)
+	}
+	_ = os.Remove(h.HaltPath(name))
+	stamp := "idle-" + time.Now().UTC().Format(time.RFC3339Nano)
+	return WriteNoFollow(h.Root, filepath.Join(h.AgentDir(name), ".halt-seen"), []byte(stamp+"\n"), 0o644)
+}

@@ -20,9 +20,9 @@ func TestHumanHaltSeparateFromBreaker(t *testing.T) {
 	if !HumanHalted(h, "jim") {
 		t.Fatal("halt not seen")
 	}
-	// The hook acts on it: the stamp is consumed, the halt stays shown.
-	if !h.TakeHalt("jim") || !HumanHalted(h, "jim") {
-		t.Fatal("halt must stay after the agent acted on it")
+	// jim is not running (idle): the halt is shown, with no stamp for a hook.
+	if h.TakeHalt("jim") || !HumanHalted(h, "jim") {
+		t.Fatal("an idle halt must show, with nothing for a hook to take")
 	}
 	cost.Update(h, "jim", func(s *cost.State) { s.Halted, s.Reason = true, "cap" })
 	msg, err := Unhalt(h, "jim")

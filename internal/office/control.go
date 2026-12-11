@@ -24,6 +24,16 @@ func Halt(h *hive.Hive, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s is not a hive agent", name)
 	}
+	// Idle (or offline): nothing to stop. It is marked HALTED (no mail
+	// wakes it) without a stamp, so no later hook, such as the one for the
+	// human's own next message, ends a turn that never was halted.
+	if a, _ := LiveAgent(herdr.New(), h, name); a == nil || a.Status == "idle" || a.Status == "done" {
+		if err := h.MarkHalted(name); err != nil {
+			return "", err
+		}
+		h.Log(map[string]any{"kind": "halt", "agent": name, "by": "human", "idle": true})
+		return name + " is halted (it was idle): no mail wakes it until you message it or unhalt it", nil
+	}
 	if err := h.Halt(name); err != nil {
 		return "", err
 	}

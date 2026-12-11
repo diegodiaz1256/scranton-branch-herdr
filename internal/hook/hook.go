@@ -113,8 +113,10 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		}
 	}
 	reply := func(v map[string]any) error { return writeJSON(out, translate(provider, orig, v)) }
-	// The human halted this agent: its turn ends at the next hook.
-	if event != "SessionStart" && h.TakeHalt(env.Agent) {
+	// The human halted this agent mid-turn: the turn ends at its next step.
+	// Only a step inside a turn takes the stamp, never a prompt going in (the
+	// human's own next message must not be eaten) nor a session start.
+	if (event == "PreToolUse" || event == "PostToolUse" || event == "Stop" || event == "SubagentStop") && h.TakeHalt(env.Agent) {
 		h.Log(map[string]any{"kind": "halted", "agent": env.Agent, "event": orig})
 		v := map[string]any{"continue": false, "stopReason": "Halted by the human (Office: manage)."}
 		if event == "PreToolUse" {

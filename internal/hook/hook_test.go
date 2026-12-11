@@ -310,3 +310,21 @@ func TestHumanSteerAndGeminiShape(t *testing.T) {
 		t.Fatal("no cap")
 	}
 }
+
+// A halt stamp waits for a step inside a turn: the human's own next
+// message (UserPromptSubmit) goes in untouched.
+func TestHaltStampNotTakenByAPrompt(t *testing.T) {
+	h, err := hive.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude"})
+	env := Env{Agent: "jim", Hive: h.Root}
+	_ = h.Halt("jim")
+	if v := runHook(t, "claude", env, `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`); v["continue"] == false || v["decision"] != nil {
+		t.Fatalf("the prompt was eaten: %v", v)
+	}
+	if v := runHook(t, "claude", env, `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/etc/hosts"}}`); v["continue"] != false {
+		t.Fatalf("the stamp was lost: %v", v)
+	}
+}

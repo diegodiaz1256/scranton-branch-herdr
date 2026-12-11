@@ -11,8 +11,9 @@ import (
 // ChatResult says what Chat did.
 type ChatResult struct {
 	Agent     string `json:"agent"`
-	Delivered bool   `json:"delivered"` // typed now; false: queued until the agent is idle
-	Started   bool   `json:"started"`   // the agent was offline and sb started it
+	Delivered bool   `json:"delivered"`          // typed now; false: queued until the agent is idle
+	Unhalted  bool   `json:"unhalted,omitempty"` // the message lifted the human's halt
+	Started   bool   `json:"started"`            // the agent was offline and sb started it
 	Pane      string `json:"pane,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"` // cut to 4000 characters
 }
@@ -41,6 +42,13 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 	res.Truncated = clean != hive.Clean(text, 0)
 	if clean == "" {
 		return res, fmt.Errorf("empty message")
+	}
+	// A message from the human to an agent it halted lifts its own halt (the
+	// cost breaker's halt stays: `sb limits reset` lifts that one).
+	if HumanHalted(h, name) {
+		if _, err := Unhalt(h, name); err == nil {
+			res.Unhalted = true
+		}
 	}
 	h.LogChat(name, clean)
 	if err := h.QueueChat(name, clean); err != nil {

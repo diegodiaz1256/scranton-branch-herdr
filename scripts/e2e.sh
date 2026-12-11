@@ -80,7 +80,10 @@ check "hire_request is not offered to workers" "grep 'MCP hire_request' $L | gre
 $SB steer god "prefer small commits" >/dev/null
 for _ in $(seq 1 30); do grep -q "PROMPT \[note from the human\] prefer small commits" $SBTEST_HOME/fakeclaude-god.log && break; sleep 0.5; done
 check "steer: idle god gets the human's note" "grep -q 'PROMPT \[note from the human\] prefer small commits' $SBTEST_HOME/fakeclaude-god.log"
-check "halt: recorded for god's next hook" "$SB halt god | grep -q 'next step' && [ -f $H/control/god.halt ]"
+check "halt idle god: marked, no stamp for a hook" "$SB halt god | grep -q 'it was idle' && [ ! -f $H/control/god.halt ]"
+$SB send god "after halt" >/dev/null
+for _ in $(seq 1 30); do grep -q "PROMPT after halt" $SBTEST_HOME/fakeclaude-god.log && break; sleep 0.5; done
+check "a message to a halted god unhalts it and is delivered" "grep -q 'PROMPT after halt' $SBTEST_HOME/fakeclaude-god.log && [ ! -f $H/agents/god/.halt-seen ]"
 rm -f $H/control/god.halt; herdr --session sbtest agent wait god --timeout 20000 >/dev/null 2>&1; sleep 1
 echo "== supervised panes"
 sup() { pgrep -fc "sb run --hive $H $1\$"; }
