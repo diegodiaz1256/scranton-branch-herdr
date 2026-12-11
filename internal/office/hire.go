@@ -35,6 +35,7 @@ type HireOpts struct {
 	SbBin        string
 	Timeout      time.Duration
 	Expose       []string // cloud credential sets this agent may read
+	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>)
 }
 
 // Result says what happened.
@@ -67,7 +68,9 @@ func ControlPatterns(root, cwd string) []string {
 	out = append(out, filepath.Join(root, "bin"), filepath.Join(root, "office.json"),
 		// launch specs (run unsandboxed by the supervisor), pending hires,
 		// connector secrets.
-		filepath.Join(root, ".launch"), filepath.Join(root, ".hires"), filepath.Join(root, "connectors.json"))
+		filepath.Join(root, ".launch"), filepath.Join(root, ".hires"), filepath.Join(root, "connectors.json"),
+		// the human's halt and steer notes.
+		filepath.Join(root, "control"))
 	if cwd != "" {
 		out = append(out, filepath.Join(cwd, ".claude", "settings.json"), filepath.Join(cwd, ".claude", "settings.local.json"))
 	}
@@ -169,6 +172,18 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 	}
 	if o.SbBin == "" {
 		o.SbBin = HireBin
+	}
+	if o.Worktree && !hasWorktreeCwd(h, o) {
+		base := o.Cwd
+		if base == "" {
+			base = h.Office().Project
+		}
+		wt, err := AddWorktree(h, o.Name, base)
+		if err != nil {
+			return nil, err
+		}
+		o.Cwd = wt
+		h.Log(map[string]any{"kind": "worktree", "agent": o.Name, "path": wt})
 	}
 	return launch(c, h, o, false)
 }
@@ -328,7 +343,7 @@ type Prepared struct {
 // autoLoaded: what a CLI loads by itself from the agent's folder (its
 // settings, hooks, plugins, extensions, MCP config). Wiped on every start.
 var autoLoaded = []string{"settings.json", "mcp.json", "guard.json", "sandbox.sb", "role.json", "identity.md",
-	".claude", ".mcp.json", ".codex", ".gemini", ".gemini-hive", ".pi-agent", ".opencode", "opencode.json", ".cursor"}
+	".claude", ".mcp.json", ".codex/config.toml", ".codex/hooks.json", ".codex/AGENTS.md", ".codex/auth.json", ".codex/prompts", ".codex/rules", ".codex/skills", ".codex/plugins", ".gemini", ".gemini-hive", ".pi-agent", ".opencode", "opencode.json", ".cursor"}
 
 // WipeControls removes every auto-loaded config from an agent's folder.
 func WipeControls(dir string) error {
@@ -460,6 +475,15 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	default:
 		// Other CLIs: sb has no hook in them yet; the OS sandbox around the
 		// whole pane is the fence. The role prompt goes in as their first prompt.
+		// sb's hooks, MCP server and connectors for engines that take them.
+		extraEnv, lead, err := engineBridge(h, o.Kind, o.Name, o.SbBin, env)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range extraEnv {
+			env[k] = v
+		}
+		args = append(lead, args...)
 		ts := toolStateFor(o.Kind, home)
 		for _, d := range ts.Dirs {
 			_ = os.MkdirAll(d, 0o700) // a bind needs it there; the parent stays read-only

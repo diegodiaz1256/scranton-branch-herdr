@@ -103,6 +103,26 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		return writeJSON(out, map[string]any{})
 	}
 	h := &hive.Hive{Root: env.Hive}
+	// Gemini CLI names its events differently and answers in its own shape:
+	// map them to the common names, and the answer back.
+	orig := event
+	if provider == "gemini" {
+		event = geminiEvents[event]
+		if event == "" {
+			return writeJSON(out, map[string]any{})
+		}
+	}
+	reply := func(v map[string]any) error { return writeJSON(out, translate(provider, orig, v)) }
+	// The human halted this agent: its turn ends at the next hook.
+	if event != "SessionStart" && h.TakeHalt(env.Agent) {
+		h.Log(map[string]any{"kind": "halted", "agent": env.Agent, "event": orig})
+		v := map[string]any{"continue": false, "stopReason": "Halted by the human (Office: manage)."}
+		if event == "PreToolUse" {
+			v = deny("Halted by the human. Stop now: end your turn and wait for the human.")
+			v["continue"], v["stopReason"] = false, "Halted by the human (Office: manage)."
+		}
+		return reply(v)
+	}
 	switch event {
 	case "PreToolUse":
 		tool, _ := p["tool_name"].(string)
@@ -110,21 +130,21 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		cwd, _ := p["cwd"].(string)
 		if reason := decideInTime(func() string { return PreToolUse(h, env, tool, input, cwd) }); reason != "" {
 			h.Log(map[string]any{"kind": "guard-refused", "agent": env.Agent, "tool": tool, "reason": reason})
-			return writeJSON(out, deny(reason))
+			return reply(deny(reason))
 		}
-		return writeJSON(out, map[string]any{})
+		return reply(map[string]any{})
 	case "PostToolUse", "UserPromptSubmit", "SessionStart":
-		if ctx := Steer(h, env.Agent, event); ctx != "" {
-			return writeJSON(out, map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": ctx}})
+		if ctx := Context(h, env.Agent, event); ctx != "" {
+			return reply(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": ctx}})
 		}
-		return writeJSON(out, map[string]any{})
+		return reply(map[string]any{})
 	case "Stop", "SubagentStop":
 		if event == "Stop" && Router != nil {
 			Router(h)
 		}
-		return writeJSON(out, map[string]any{})
+		return reply(map[string]any{})
 	}
-	return writeJSON(out, map[string]any{})
+	return reply(map[string]any{})
 }
 
 // decideInTime runs the guard within Budget of process start; past it (or
@@ -301,4 +321,74 @@ func Steer(h *hive.Hive, name, event string) string {
 	// The router will not wake an agent for mail it was already shown.
 	h.MarkSeen(name, "nudged", fresh)
 	return "<hive-mail>\n" + hive.NudgeText(h.AgentDir(name), pending) + "\n</hive-mail>"
+}
+
+// geminiEvents: Gemini CLI's hook events by the common name.
+var geminiEvents = map[string]string{
+	"BeforeTool": "PreToolUse", "AfterTool": "PostToolUse", "BeforeAgent": "UserPromptSubmit",
+	"AfterAgent": "Stop", "SessionStart": "SessionStart",
+	// Claude-style names, should a Gemini build send them.
+	"PreToolUse": "PreToolUse", "PostToolUse": "PostToolUse", "Stop": "Stop", "UserPromptSubmit": "UserPromptSubmit",
+}
+
+// translate turns a Claude-shaped answer into the provider's. Codex takes
+// Claude's shape as is.
+func translate(provider, event string, v map[string]any) map[string]any {
+	if provider != "gemini" || len(v) == 0 {
+		return v
+	}
+	out := map[string]any{}
+	if c, ok := v["continue"]; ok {
+		out["continue"] = c
+		if r, ok := v["stopReason"]; ok {
+			out["stopReason"] = r
+		}
+	}
+	if hs, ok := v["hookSpecificOutput"].(map[string]any); ok {
+		if hs["permissionDecision"] == "deny" {
+			out["decision"] = "deny"
+			out["reason"] = hs["permissionDecisionReason"]
+		}
+		if ctx, ok := hs["additionalContext"]; ok {
+			out["hookSpecificOutput"] = map[string]any{"hookEventName": event, "additionalContext": ctx}
+		}
+	}
+	return out
+}
+
+// ContextProvider adds text to a running turn (PostToolUse,
+// UserPromptSubmit, SessionStart) as additionalContext. Providers run in
+// order; their non-empty texts are joined. Add one with AddContext (the
+// human's notes and the hive mail are built in).
+type ContextProvider func(h *hive.Hive, agent, event string) string
+
+var contextProviders = []ContextProvider{HumanSteer, Steer}
+
+// AddContext appends a provider (e.g. a cost breaker's note).
+func AddContext(p ContextProvider) { contextProviders = append(contextProviders, p) }
+
+// Context is every provider's text for this event, in order.
+func Context(h *hive.Hive, agent, event string) string {
+	var parts []string
+	for _, p := range contextProviders {
+		if s := p(h, agent, event); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// HumanSteer delivers the human's waiting notes (Office: manage, t), once
+// each, ahead of the mail. At session start nothing is marked (no turn
+// runs yet); the notes wait for the first prompt.
+func HumanSteer(h *hive.Hive, agent, event string) string {
+	s := h.PendingSteers(agent)
+	if len(s) == 0 {
+		return ""
+	}
+	if event != "SessionStart" {
+		h.MarkSteersShown(agent, s)
+		h.Log(map[string]any{"kind": "human-steer-delivered", "agent": agent, "n": len(s)})
+	}
+	return hive.SteerText(s)
 }

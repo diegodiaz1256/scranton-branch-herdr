@@ -68,6 +68,19 @@ func cmdRun(args []string) error {
 	// whatever its engine, and start it again at once, resumed.
 	var cur atomic.Pointer[exec.Cmd]
 	var recycle atomic.Bool
+	// SIGINT (office.Halt for an engine without sb's hook): Ctrl-C to the
+	// running CLI, as if typed; the supervisor itself keeps running.
+	intr := make(chan os.Signal, 1)
+	signal.Notify(intr, syscall.SIGINT)
+	go func() {
+		for range intr {
+			if p := cur.Load(); p != nil && p.Process != nil {
+				if syscall.Kill(-p.Process.Pid, syscall.SIGINT) != nil {
+					_ = p.Process.Signal(syscall.SIGINT)
+				}
+			}
+		}
+	}()
 	usr2 := make(chan os.Signal, 1)
 	signal.Notify(usr2, syscall.SIGUSR2)
 	go func() {
@@ -109,7 +122,14 @@ func cmdRun(args []string) error {
 			waitKey(tty, 0)
 			return err
 		}
-		argv := spec.Argv(started, office.ClaudeTranscriptExists)
+		argv, note := spec.ArgvNote(started || spec.ResumeFirst, office.ClaudeTranscriptExists)
+		if note != "" {
+			fmt.Printf("\r\n\x1b[33msb: %s\x1b[0m\r\n", note)
+		}
+		if r := (started || spec.ResumeFirst) && note == ""; r != spec.Resumed {
+			spec.Resumed = r
+			_ = office.SaveSpec(h, spec)
+		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = spec.Cwd
 		cmd.Env = os.Environ()

@@ -27,12 +27,13 @@ import (
 
 // HireRequest is what an agent writes to agents/<self>/hires/<name>.json.
 type HireRequest struct {
-	Name  string `json:"name"`
-	Role  string `json:"role"`
-	Goal  string `json:"goal"`
-	Kind  string `json:"kind"`
-	Cwd   string `json:"cwd"`
-	Model string `json:"model,omitempty"`
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Goal     string `json:"goal"`
+	Kind     string `json:"kind"`
+	Cwd      string `json:"cwd"`
+	Model    string `json:"model,omitempty"`
+	Worktree bool   `json:"worktree,omitempty"` // its own git worktree (branch sb/<name>)
 }
 
 // PendingHire is a request waiting for the human (hive/.hires/<name>.json).
@@ -210,7 +211,7 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 func startHire(c *herdr.Client, h *hive.Hive, req HireRequest, sbBin string) (*Result, error) {
 	off := h.Office()
 	return Hire(c, h, HireOpts{Name: req.Name, Kind: req.Kind, Role: req.Role, Goal: req.Goal, Cwd: req.Cwd,
-		Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin})
+		Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin, Worktree: req.Worktree})
 }
 
 func hiredBody(res *Result) string {

@@ -245,3 +245,68 @@ func TestSessionStartDoesNotSuppressWake(t *testing.T) {
 }
 
 func fmtJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func runHook(t *testing.T, provider string, env Env, payload string) map[string]any {
+	t.Helper()
+	var out strings.Builder
+	if err := Run(provider, env, strings.NewReader(payload), &out); err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	_ = json.Unmarshal([]byte(out.String()), &v)
+	return v
+}
+
+// The human halts an agent: its next hook ends the turn, once.
+func TestHaltEndsTheTurnOnce(t *testing.T) {
+	h, err := hive.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude"})
+	env := Env{Agent: "jim", Hive: h.Root}
+	if err := h.Halt("jim"); err != nil {
+		t.Fatal(err)
+	}
+	v := runHook(t, "claude", env, `{"hook_event_name":"PostToolUse"}`)
+	if v["continue"] != false {
+		t.Fatalf("not halted: %v", v)
+	}
+	if v := runHook(t, "claude", env, `{"hook_event_name":"PostToolUse"}`); v["continue"] == false {
+		t.Fatal("halted twice")
+	}
+}
+
+// The human's notes come before the mail, once each; Gemini gets its shape.
+func TestHumanSteerAndGeminiShape(t *testing.T) {
+	h, err := hive.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "gem", Kind: "gemini"})
+	if _, err := h.AddSteer("gem", "use postgres, not sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	h.Send(map[string]any{"to": "gem", "act": "inform", "subject": "fyi"}, "human", nil)
+	env := Env{Agent: "gem", Hive: h.Root}
+	v := runHook(t, "gemini", env, `{"hook_event_name":"AfterTool","tool_name":"read_file"}`)
+	hs, _ := v["hookSpecificOutput"].(map[string]any)
+	ctx, _ := hs["additionalContext"].(string)
+	if hs["hookEventName"] != "AfterTool" || !strings.Contains(ctx, "use postgres") || strings.Index(ctx, "human-steer") > strings.Index(ctx, "hive-mail") {
+		t.Fatalf("context: %v", v)
+	}
+	if len(h.PendingSteers("gem")) != 0 {
+		t.Fatal("note not marked shown")
+	}
+	_ = h.Halt("gem")
+	v = runHook(t, "gemini", env, `{"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"ls"}}`)
+	if v["decision"] != "deny" || v["continue"] != false {
+		t.Fatalf("gemini halt: %v", v)
+	}
+	for i := 0; i < hive.MaxSteers; i++ {
+		_, _ = h.AddSteer("gem", "n")
+	}
+	if _, err := h.AddSteer("gem", "one too many"); err == nil {
+		t.Fatal("no cap")
+	}
+}

@@ -42,12 +42,15 @@ sb office new acme --project ~/project   # an office (its own hive), god starts
 sb hire jim --role "backend dev"         # works in the office's project
 sb hire bob --role reviewer --cwd ~/other-repo
 sb hire pam --kind codex --role tester   # any herdr agent kind
+sb hire kim --worktree --role "feature X" # its own git worktree, branch sb/kim
+sb steer jim "use postgres, not sqlite"  # a note mid-turn (before its mail)
+sb halt jim                              # end its current turn; it stays up
 sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search jwt
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
 sb office list | open <name> | close     # offices of this herdr session
-sb fire jim                              # close its pane, archive its folder
+sb fire jim [--remove-worktree]          # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
 ```
 
@@ -82,6 +85,22 @@ accepts Claude's trust dialog for that folder in Claude's config
 sb owns. Workers work in the folder you give them, else in the office's
 project. Claude asks once to trust a project folder of yours, as usual.
 
+
+### Engines
+
+| Engine | Guard and mail hooks | sb MCP and connectors | Restart resumes |
+|---|---|---|---|
+| claude | `--settings` (Claude Code hooks) | `--mcp-config` | its session id |
+| codex | its own `CODEX_HOME` (`agents/<name>/.codex`, your login linked in, your `config.toml` copied, never changed) | `[mcp_servers]` there | `codex resume --last` (its home holds only its sessions) |
+| gemini | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` (your `~/.gemini` untouched) | `mcpServers` there | `--resume`, when the CLI has it |
+| grok, copilot, cursor, crush, agy, pi | none yet: the OS sandbox around the pane is the fence | none | its own session id once herdr reports it (`--resume` / `--session` / `--conversation`); until then a fresh session, said in the pane |
+| others (opencode, qwen, kimi...) | none | none | a fresh session, said in the pane |
+
+`sb halt <name>` ends an agent's turn: through its
+hook for claude, codex and gemini, with Ctrl-C from its supervisor for the
+others. `sb steer <name> <text>` hands a working agent a note: the next
+hook step adds it before the agent's mail (at most 20 waiting); an idle agent
+gets it as its next prompt.
 ### Hire requests
 
 When an agent (god, usually) asks for a new agent with `hire_request`, nothing

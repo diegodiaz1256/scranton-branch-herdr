@@ -76,13 +76,19 @@ check "roster shows herdr state" "grep 'MCP hive_roster' $G | grep -q 'pam'"
 P jim 'MCP hire_request {"name":"rogue","role":"x"}'; sleep 4
 check "hire_request is not offered to workers" "grep 'MCP hire_request' $L | grep -q 'unknown tool'"
 
+# The human's note to an idle agent arrives as its next prompt.
+$SB steer god "prefer small commits" >/dev/null
+for _ in $(seq 1 30); do grep -q "PROMPT \[note from the human\] prefer small commits" $SBTEST_HOME/fakeclaude-god.log && break; sleep 0.5; done
+check "steer: idle god gets the human's note" "grep -q 'PROMPT \[note from the human\] prefer small commits' $SBTEST_HOME/fakeclaude-god.log"
+check "halt: recorded for god's next hook" "$SB halt god | grep -q 'next step' && [ -f $H/control/god.halt ]"
+rm -f $H/control/god.halt; herdr --session sbtest agent wait god --timeout 20000 >/dev/null 2>&1; sleep 1
 echo "== supervised panes"
 sup() { pgrep -fc "sb run --hive $H $1\$"; }
 GP=$(herdr --session sbtest agent get god | grep -o '"pane_id":"[^"]*"' | cut -d'"' -f4)
 n0=$(grep -c '^ARGS' $G)
 P god EXIT; sleep 0.5
 $SB send god "hello after exit" >/dev/null
-sleep 3
+for _ in $(seq 1 30); do grep -q "PROMPT hello after exit" $G && break; sleep 0.5; done; sleep 1
 check "chat during a supervisor restart: same pane, one supervisor, typed in" \
   "[ \"\$(sup god)\" = 1 ] && herdr --session sbtest agent get god | grep -q '\"pane_id\":\"$GP\"' && grep -q 'PROMPT hello after exit' $G"
 check "restart reuses the session id" "[ \$(grep '^ARGS' $G | grep -o 'session-id\", \"[0-9a-f-]*' | sort -u | wc -l) -eq 1 ] && [ \$(grep -c '^ARGS' $G) -gt $n0 ]"

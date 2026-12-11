@@ -29,17 +29,19 @@ import (
 
 // LaunchSpec is hive/.launch/<name>.json.
 type LaunchSpec struct {
-	Name      string            `json:"name"`
-	Kind      string            `json:"kind"`
-	Bin       string            `json:"bin"`
-	Args      []string          `json:"args"`
-	Env       map[string]string `json:"env"`
-	Cwd       string            `json:"cwd"`
-	Prompt    string            `json:"prompt,omitempty"` // first prompt for CLIs without a system-prompt flag
-	SessionID string            `json:"session_id,omitempty"`
-	Continue  bool              `json:"continue,omitempty"` // legacy agent without a session id: claude --continue
-	Pane      string            `json:"pane,omitempty"`
-	Opts      HireOpts          `json:"opts"`
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind"`
+	Bin         string            `json:"bin"`
+	Args        []string          `json:"args"`
+	Env         map[string]string `json:"env"`
+	Cwd         string            `json:"cwd"`
+	Prompt      string            `json:"prompt,omitempty"` // first prompt for CLIs without a system-prompt flag
+	SessionID   string            `json:"session_id,omitempty"`
+	Continue    bool              `json:"continue,omitempty"`     // legacy agent without a session id: claude --continue
+	Resumed     bool              `json:"resumed,omitempty"`      // the supervisor's last start resumed a session (no role prompt again)
+	ResumeFirst bool              `json:"resume_first,omitempty"` // a restart: the supervisor's first start resumes too
+	Pane        string            `json:"pane,omitempty"`
+	Opts        HireOpts          `json:"opts"`
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -165,20 +167,85 @@ func ClaudeTranscriptExists(id string) bool {
 // Argv is the command the supervisor runs for one start. restart says the
 // CLI ran before in this pane (or this agent ran before): resume it.
 func (s *LaunchSpec) Argv(restart bool, transcript func(string) bool) []string {
+	argv, _ := s.ArgvNote(restart, transcript)
+	return argv
+}
+
+// resumeFlags: how each engine resumes a session by id on its command
+// line (agentProvider.ts resumeFlag). codex resumes with a subcommand;
+// qwen, opencode and kimi have no resume on the command line.
+var resumeFlags = map[string]string{
+	"gemini": "--resume", "grok": "--resume", "copilot": "--resume", "cursor": "--resume",
+	"crush": "--session", "agy": "--conversation", "pi": "--session",
+}
+
+// ArgvNote is the command line, and on a restart that cannot resume, a
+// note for the pane ("starts fresh").
+func (s *LaunchSpec) ArgvNote(restart bool, transcript func(string) bool) ([]string, string) {
 	argv := append([]string{s.Bin}, s.Args...)
-	if s.Kind != "claude" {
-		return argv
+	if s.Kind == "claude" {
+		switch {
+		case s.SessionID != "" && uuidRe.MatchString(s.SessionID):
+			if restart && transcript(s.SessionID) {
+				return append(argv, "--resume", s.SessionID), ""
+			}
+			return append(argv, "--session-id", s.SessionID), ""
+		case s.Continue && restart:
+			return append(argv, "--continue"), ""
+		}
+		return argv, ""
+	}
+	if !restart {
+		return argv, ""
+	}
+	id := s.SessionID
+	if id != "" && !sessionIDRe.MatchString(id) {
+		id = ""
 	}
 	switch {
-	case s.SessionID != "" && uuidRe.MatchString(s.SessionID):
-		if restart && transcript(s.SessionID) {
-			return append(argv, "--resume", s.SessionID)
+	case s.Kind == "codex":
+		// Its own CODEX_HOME (agents/<name>/.codex) holds only its sessions:
+		// --last is this agent's latest.
+		r := []string{s.Bin, "resume"}
+		if id != "" {
+			r = append(r, id)
+		} else {
+			r = append(r, "--last")
 		}
-		return append(argv, "--session-id", s.SessionID)
-	case s.Continue && restart:
-		return append(argv, "--continue")
+		return append(r, s.Args...), ""
+	case s.Kind == "gemini" && !cliHas(s.Bin, "--resume"):
+		return argv, "this gemini has no --resume: it starts a fresh session"
+	case s.Kind == "gemini":
+		if id == "" {
+			id = "latest"
+		}
+		return append(argv, "--resume", id), ""
+	case resumeFlags[s.Kind] != "" && id != "":
+		return append(argv, resumeFlags[s.Kind], id), ""
+	case resumeFlags[s.Kind] != "":
+		return argv, s.Kind + ": no session id known yet, so it starts a fresh session"
 	}
-	return argv
+	return argv, s.Kind + " cannot resume a session from sb: it starts a fresh one"
+}
+
+// sessionIDRe: a session id safe on a command line.
+var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+// recordSession keeps the CLI's own session id (herdr's agent_session) in
+// the launch spec of an engine sb does not name the session of, so a
+// restart resumes it.
+func recordSession(h *hive.Hive, s *LaunchSpec, a herdr.Agent) {
+	if s.Kind == "claude" || a.AgentSession == nil || a.AgentSession.Kind != "id" {
+		return
+	}
+	v := a.AgentSession.Value
+	if v == "" || v == s.SessionID || !sessionIDRe.MatchString(v) {
+		return
+	}
+	s.SessionID = v
+	if SaveSpec(h, s) == nil {
+		h.Log(map[string]any{"kind": "session-recorded", "agent": s.Name, "engine": s.Kind})
+	}
 }
 
 // cwdShared: does another hive agent work in this folder? (claude
@@ -215,6 +282,9 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 	var claimed []string
 	for _, n := range h.Members() {
 		s, err := LoadSpec(h, n)
+		if err == nil && s.Pane != "" {
+			recordSession(h, s, byPane[s.Pane])
+		}
 		if err != nil || s.Pane == "" || named[n] {
 			continue
 		}
@@ -230,7 +300,9 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			"display_agent": displayName(n, hive.Clean(s.Opts.Role, 80), s.Opts.Orchestrator),
 			"tokens":        map[string]any{"sb_role": orDefault(hive.Clean(s.Opts.Role, 80), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
-		if s.Kind != "claude" && s.Prompt != "" {
+		if s.Kind != "claude" && s.Prompt != "" && !s.Resumed {
+			// A resumed session already has its role: only a fresh one
+			// gets the role prompt.
 			_ = c.AgentPrompt(s.Pane, s.Prompt, 0)
 		}
 		h.Log(map[string]any{"kind": "claim", "agent": n, "pane": s.Pane})
@@ -401,10 +473,14 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	}
 	spec := &LaunchSpec{Name: o.Name, Kind: o.Kind, Bin: binFor(o.Kind), Args: pr.Args, Env: pr.Env, Cwd: pr.Cwd, Opts: o}
 	spec.Opts.Timeout = 0
+	spec.ResumeFirst = resume
 	if o.Kind != "claude" {
 		spec.Prompt = pr.Prompt
 	}
 	prev, prevErr := LoadSpec(h, o.Name)
+	if o.Kind != "claude" && resume && prevErr == nil && prev.Kind == o.Kind && (prev.Cwd == "" || prev.Cwd == pr.Cwd) {
+		spec.SessionID = prev.SessionID // the CLI's own id, recorded from herdr
+	}
 	if o.Kind == "claude" {
 		// A Claude session belongs to its folder: a different folder than
 		// last time (god moved off $HOME) starts a fresh session.

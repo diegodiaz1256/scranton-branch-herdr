@@ -114,6 +114,7 @@ func hireFlags(name string) (*flag.FlagSet, *office.HireOpts, *bool, *listFlag) 
 	fs.StringVar(&o.Role, "role", "", "one-line role")
 	fs.StringVar(&o.Goal, "goal", "", "standing goal")
 	fs.StringVar(&o.Cwd, "cwd", "", "folder it works in (default: current)")
+	fs.BoolVar(&o.Worktree, "worktree", false, "work in its own git worktree of --cwd (branch sb/<name>)")
 	fs.StringVar(&o.Workspace, "workspace", "", "herdr workspace id (default: current or first)")
 	fs.StringVar(&o.Model, "model", "", "model id or alias (claude: haiku, sonnet, opus...)")
 	fs.BoolVar(&o.Auto, "auto", false, "claude: --permission-mode bypassPermissions (sandbox and guard stay on)")
@@ -353,8 +354,12 @@ func sandboxRun(name string, rest []string) error {
 }
 
 func cmdFire(args []string) error {
+	rmWT := len(args) == 2 && args[1] == "--remove-worktree"
+	if rmWT {
+		args = args[:1]
+	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: sb fire <name>")
+		return errors.New("usage: sb fire <name> [--remove-worktree]")
 	}
 	c, h, err := openHive()
 	if err != nil {
@@ -365,6 +370,15 @@ func cmdFire(args []string) error {
 		return err
 	}
 	fmt.Printf("%s fired, archived in %s\n", args[0], dst)
+	if wt := office.Worktree(h, args[0]); wt != "" {
+		if !rmWT {
+			fmt.Printf("its worktree stays: %s (branch sb/%s); to remove it: git worktree remove %s\n", wt, args[0], wt)
+		} else if err := office.RemoveWorktree(h, args[0], false); err != nil {
+			return fmt.Errorf("worktree kept: %w", err)
+		} else {
+			fmt.Println("worktree removed (branch sb/" + args[0] + " kept)")
+		}
+	}
 	return nil
 }
 

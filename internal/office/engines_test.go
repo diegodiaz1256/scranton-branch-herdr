@@ -1,0 +1,94 @@
+package office
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"scranton-branch-herdr/internal/hive"
+)
+
+func TestCodexBridgeIsPerAgent(t *testing.T) {
+	h, _ := testHive(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("SB_HOME", t.TempDir())
+	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"gpt-5\"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(home, ".codex", "auth.json"), []byte("{}"), 0o600)
+	_ = h.EnsureAgent(hive.Role{Name: "cody", Kind: "codex"})
+	env, _, err := engineBridge(h, "codex", "cody", "/opt/sb", map[string]string{"SB_AGENT": "cody"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := env["CODEX_HOME"]
+	if ch != filepath.Join(h.AgentDir("cody"), ".codex") {
+		t.Fatalf("CODEX_HOME %s", ch)
+	}
+	b, _ := os.ReadFile(filepath.Join(ch, "config.toml"))
+	s := string(b)
+	for _, want := range []string{`model = "gpt-5"`, "[[hooks.PreToolUse]]", `command = "/opt/sb hook codex"`, `[mcp_servers."sb"]`, `args = ["mcp"]`, `"SB_AGENT" = "cody"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("config.toml lacks %s:\n%s", want, s)
+		}
+	}
+	if l, err := os.Readlink(filepath.Join(ch, "auth.json")); err != nil || l != filepath.Join(home, ".codex", "auth.json") {
+		t.Fatalf("auth link %q %v", l, err)
+	}
+	if orig, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml")); strings.Contains(string(orig), "hooks") {
+		t.Fatal("the user's config.toml was changed")
+	}
+}
+
+func TestGeminiBridgeSettings(t *testing.T) {
+	h, _ := testHive(t)
+	t.Setenv("SB_HOME", t.TempDir())
+	_ = h.EnsureAgent(hive.Role{Name: "gem", Kind: "gemini"})
+	env, _, err := engineBridge(h, "gemini", "gem", "/opt/sb", map[string]string{"SB_AGENT": "gem"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s map[string]any
+	if json.Unmarshal(b, &s) != nil || s["hooks"].(map[string]any)["BeforeTool"] == nil || s["mcpServers"].(map[string]any)["sb"] == nil {
+		t.Fatalf("settings %s", b)
+	}
+	if !strings.Contains(string(b), "/opt/sb hook gemini") {
+		t.Fatal("hook command missing")
+	}
+}
+
+func TestResumeTable(t *testing.T) {
+	none := func(string) bool { return false }
+	cases := []struct {
+		kind, id string
+		want     string
+		note     bool
+	}{
+		{"codex", "", "codex resume --last", false},
+		{"codex", "abc-123", "codex resume abc-123", false},
+		{"grok", "s1", "grok --resume s1", false},
+		{"grok", "", "grok", true},
+		{"crush", "s2", "crush --session s2", false},
+		{"agy", "c3", "agy --conversation c3", false},
+		{"copilot", "c4", "copilot --resume c4", false},
+		{"opencode", "x", "opencode", true},
+		{"grok", "bad id;rm", "grok", true},
+	}
+	for _, c := range cases {
+		s := &LaunchSpec{Kind: c.kind, Bin: c.kind, SessionID: c.id}
+		argv, note := s.ArgvNote(true, none)
+		if strings.Join(argv, " ") != c.want || (note != "") != c.note {
+			t.Fatalf("%s %q: %v %q", c.kind, c.id, argv, note)
+		}
+		if first, _ := s.ArgvNote(false, none); len(first) != 1 {
+			t.Fatalf("%s: a first start resumes: %v", c.kind, first)
+		}
+	}
+}

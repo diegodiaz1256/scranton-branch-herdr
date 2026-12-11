@@ -17,6 +17,16 @@ type Agent struct {
 	ForegroundCwd  string            `json:"foreground_cwd"`
 	Tokens         map[string]string `json:"tokens"`
 	StateChangeSeq int64             `json:"state_change_seq"`
+	// AgentSession: the CLI's own session, when herdr knows it (resume key).
+	AgentSession *AgentSession `json:"agent_session,omitempty"`
+}
+
+// AgentSession is herdr's AgentSessionInfo.
+type AgentSession struct {
+	Source string `json:"source"`
+	Agent  string `json:"agent"`
+	Kind   string `json:"kind"` // id | path
+	Value  string `json:"value"`
 }
 
 // Pane is herdr's PaneInfo (the fields sb reads).

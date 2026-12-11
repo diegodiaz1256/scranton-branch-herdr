@@ -147,3 +147,6 @@ func Obj(required []string, props map[string]any) map[string]any {
 
 // Str is a string property.
 func Str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+
+// Bool is a boolean parameter.
+func Bool(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
