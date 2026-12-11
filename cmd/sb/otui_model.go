@@ -40,12 +40,13 @@ const (
 	navCost
 	navMemory
 	navConns
+	navSkills
 	nNav
 )
 
 var navItems = [nNav]struct{ icon, name string }{
 	{"◉", "Agents"}, {"≋", "Activity"}, {"✉", "Conversations"}, {"≡", "Tasks"}, {"▤", "Deliverables"},
-	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"},
+	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"}, {"✦", "Skills"},
 }
 
 // zone is a clickable rectangle of the last frame.
@@ -123,6 +124,9 @@ type tuiModel struct {
 	started    time.Time
 	inflight   int // approvals running
 	loadedOnce bool
+
+	// Skills (otui_skills.go).
+	sk skillsView
 }
 
 func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiModel {
@@ -213,6 +217,8 @@ func (m *tuiModel) listLen(nav int) int {
 		return len(m.memItems)
 	case navConns:
 		return len(office.ConnectorIDs(m.d.Conns))
+	case navSkills:
+		return len(m.sk.list)
 	}
 	return 0
 }
@@ -251,6 +257,9 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 	m.reply.Blur()
 	if m.nav == navDelivs {
 		m.ensurePreview()
+	}
+	if m.nav == navSkills {
+		m.loadSkills()
 	}
 	if m.nav == navMemory && !m.memLoaded && m.h != nil {
 		m.memLoaded = true
@@ -416,6 +425,8 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return m.setNav((m.nav + nNav - 1) % nNav)
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		return m.setNav(int(k[0] - '1'))
+	case "0":
+		return m.setNav(navSkills)
 	case "up", "k":
 		m.moveSel(-1)
 		return nil
@@ -586,6 +597,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
+	case navSkills:
+		return m.skillsKey(k)
 	}
 	return nil, false
 }
@@ -1082,7 +1095,7 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 func helpText() []string {
 	return []string{
 		"Everywhere",
-		"  1-9 / Tab / Shift+Tab   views (or click the sidebar)",
+		"  1-9 0 / Tab / Shift+Tab views (0: Skills; or click the sidebar)",
 		"  ↑↓ jk PgUp PgDn g G     select (or click, wheel scrolls)",
 		"  : or Ctrl+K             command palette (every action, type to filter)",
 		"  a hire · x stop all · s memory · c connectors · o orchestrator · O switch office",
@@ -1100,6 +1113,7 @@ func helpText() []string {
 		"Cost: Enter go to the agent · h halt/unhalt",
 		"Memory: / or Enter search · Esc leaves the box",
 		"Connectors: n add · d remove",
+		"Skills: n add · e agents · d remove · Enter read SKILL.md · R reload (marketplaces: sb skills market)",
 		"",
 		"Dialogs: Tab/↑↓ fields · ←→ Space choices · Enter next/OK · Ctrl+S OK · Esc or a click outside cancels",
 	}

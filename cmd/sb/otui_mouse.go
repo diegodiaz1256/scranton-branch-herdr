@@ -185,6 +185,8 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		m.sel[navMemory] = i
 	case "conn":
 		m.sel[navConns] = i
+	case "skill", "skbtn":
+		return m.skillsClick(kind, rest, i, double)
 	case "cbtn":
 		if rest == "n" {
 			m.openConnector()

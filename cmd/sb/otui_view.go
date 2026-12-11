@@ -356,6 +356,8 @@ func (m *tuiModel) bindings() []key.Binding {
 		b = []key.Binding{kb("/", "search"), kb("⏎", "read")}
 	case navConns:
 		b = []key.Binding{kb("n", "add"), kb("d", "remove")}
+	case navSkills:
+		b = []key.Binding{kb("n", "add"), kb("e", "agents"), kb("d", "remove"), kb("⏎", "read")}
 	}
 	return append(append([]key.Binding{kb("1-9", "views")}, b...), tail...)
 }
@@ -379,6 +381,8 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 		out = m.viewMemory(x0, y0, w, h)
 	case navConns:
 		out = m.viewConns(x0, y0, w, h)
+	case navSkills:
+		out = m.viewSkills(x0, y0, w, h)
 	default:
 		out = m.viewAgents(x0, y0, w, h)
 	}
