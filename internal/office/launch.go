@@ -525,6 +525,10 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 			return nil, err
 		}
 		BindOffice(c, h, ws)
+	} else if old := h.Office().Workspace; old != ws {
+		if list, err := c.Workspaces(); err == nil && !slices.Contains(list, old) {
+			BindOffice(c, h, ws) // its old workspace died with a herdr restart
+		}
 	}
 	// Save first (the supervisor reads it at once), then record the pane.
 	if err := SaveSpec(h, spec); err != nil {

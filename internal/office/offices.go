@@ -50,8 +50,10 @@ func BindOffice(c *herdr.Client, h *hive.Hive, ws string) {
 // asked for, else the office's own (if herdr still has it), else the
 // caller's, else the first one. "" when herdr has none.
 func officeWorkspace(c *herdr.Client, h *hive.Hive, want string) string {
-	list, _ := c.Workspaces()
-	if want != "" {
+	list, err := c.Workspaces()
+	// A workspace remembered from before a herdr restart may be gone: only
+	// trust it while herdr still lists it.
+	if want != "" && (err != nil || slices.Contains(list, want)) {
 		return want
 	}
 	if ws := h.Office().Workspace; ws != "" && slices.Contains(list, ws) {
