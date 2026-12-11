@@ -54,5 +54,8 @@ func SeatbeltProfile(p Profile) string {
 	for _, f := range clean(append(hf, p.HideFiles...)) {
 		b.WriteString("(deny file-read* file-write* (literal " + q(f) + "))\n")
 	}
+	for _, f := range clean(p.ReadFiles) {
+		b.WriteString("(allow file-read* (literal " + q(f) + "))\n")
+	}
 	return b.String()
 }

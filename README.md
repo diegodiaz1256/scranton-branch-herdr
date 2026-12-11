@@ -265,7 +265,7 @@ rows = [["state_icon", "agent", "$sb_inbox"], ["$sb_role", "$sb_task"]]
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
 | `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember` and `memory_search`. God also gets `hire_request`. |
 | Shared memory | One SQLite database with an FTS5 index in the hive (pure Go). |
-| Connectors | `connectors.json` lists external MCP servers. Each one is written into the `mcp.json` of the agents allowed to use it, and the CLI loads it natively. |
+| Connectors | The office's external MCP servers, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). A local server runs as `sb connector-exec <id>`, which injects its env (tokens) at start from that agent's own 0600 copy, so no token is written into the hive. A remote server's headers go into the agent's own `mcp.json` (0600, hidden from the other agents). |
 
 Offices live in `~/.local/state/scranton-branch-herdr/<session>/`: the
 `default` office in `hive/`, the others in `offices/<name>/hive/`, and the

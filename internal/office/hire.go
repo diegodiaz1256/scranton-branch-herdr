@@ -5,6 +5,7 @@
 package office
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -178,10 +179,15 @@ func WriteMCPConfig(h *hive.Hive, name, sbBin string, env map[string]string) err
 	servers := map[string]any{
 		"sb": map[string]any{"type": "stdio", "command": sbBin, "args": []string{"mcp"}, "env": env},
 	}
-	for id, s := range ConnectorServers(h, name) {
+	for id, s := range ConnectorServers(h, name, sbBin) {
 		servers[id] = s
 	}
-	return hive.WriteJSONAtomic(filepath.Join(h.AgentDir(name), "mcp.json"), map[string]any{"mcpServers": servers})
+	b, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
+	if err != nil {
+		return err
+	}
+	// 0600: a remote connector's headers may hold its token.
+	return hive.WriteNoFollow(h.Root, filepath.Join(h.AgentDir(name), "mcp.json"), append(b, '\n'), 0o600)
 }
 
 func displayName(name, role string, god bool) string {
@@ -386,6 +392,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"contained": true,
 			"home":      home,
 			"controls":  ControlPatterns(h.Root, cwd),
+			"deny":      []string{SecretsDir(h)},
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
 		Sandboxed:    mode != "none",
@@ -405,6 +412,14 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	args := append([]string{}, o.Args...)
 	paneCmd := []string{}
 	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
+	// Connector secrets and the other agents' MCP configs: never readable.
+	secrets := SecretsDir(h)
+	_ = os.MkdirAll(secrets, 0o700)
+	hiddenDirs = append(hiddenDirs, secrets)
+	hiddenFiles = append(hiddenFiles, legacyConnectorsPath(h))
+	for _, other := range otherAgentDirs(h, o.Name) {
+		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
+	}
 
 	switch o.Kind {
 	case "claude":
@@ -456,6 +471,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Controls:      append(controlsNow(h, cwd, o.Name), ts.Controls...),
 			Home:          home,
 			Expose:        o.Expose,
+			Hide:          []string{secrets},
+			HideFiles:     existing(hiddenFiles),
+			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name)}),
 		}
 		switch mode {
 		case "bwrap":

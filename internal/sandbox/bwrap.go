@@ -32,6 +32,7 @@ type Profile struct {
 	Controls      []string // office control files/folders: read-only everywhere
 	Hide          []string // folders hidden (tmpfs over each)
 	HideFiles     []string // files hidden (/dev/null over each)
+	ReadFiles     []string // files inside a hidden folder it may still read (its own secrets)
 	Home          string
 	Expose        []string // cloud credential set ids this agent may read
 	Network       string   // "host" (default) | "none"
@@ -174,6 +175,11 @@ func BwrapArgs(p Profile, exists func(string) bool) []string {
 	for _, f := range clean(append(hf, p.HideFiles...)) {
 		if exists(f) {
 			args = append(args, "--ro-bind", "/dev/null", f)
+		}
+	}
+	for _, f := range clean(p.ReadFiles) {
+		if exists(f) {
+			args = append(args, "--ro-bind", f, f)
 		}
 	}
 	return args
