@@ -108,17 +108,22 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		tool, _ := p["tool_name"].(string)
 		input, _ := p["tool_input"].(map[string]any)
 		cwd, _ := p["cwd"].(string)
+		if s := spend(h, env, event, p); s.Deny != "" {
+			return writeJSON(out, deny(s.Deny))
+		}
 		if reason := decideInTime(func() string { return PreToolUse(h, env, tool, input, cwd) }); reason != "" {
 			h.Log(map[string]any{"kind": "guard-refused", "agent": env.Agent, "tool": tool, "reason": reason})
 			return writeJSON(out, deny(reason))
 		}
 		return writeJSON(out, map[string]any{})
 	case "PostToolUse", "UserPromptSubmit", "SessionStart":
-		if ctx := Steer(h, env.Agent, event); ctx != "" {
-			return writeJSON(out, map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": ctx}})
+		s := spend(h, env, event, p)
+		if s.Block != "" {
+			return writeJSON(out, withSpend(event, "", s))
 		}
-		return writeJSON(out, map[string]any{})
+		return writeJSON(out, withSpend(event, Steer(h, env.Agent, event), s))
 	case "Stop", "SubagentStop":
+		spend(h, env, event, p)
 		if event == "Stop" && Router != nil {
 			Router(h)
 		}

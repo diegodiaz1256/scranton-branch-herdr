@@ -250,7 +250,7 @@ Deviations from the original plan:
 
 Not done:
 
-- `sb cost` and the breaker: the user deprioritised them.
+- `sb cost` and the breaker: the user deprioritised them (done later, see Revision 4).
 - Hooks for Codex, Gemini and OpenCode. These CLIs run in a bubblewrap or
   sandbox-exec pane with no guard hook, and the OS sandbox is their fence.
   The mail wake works for them, but they get no mid-turn steer.
@@ -371,7 +371,7 @@ behaviour; invent nothing unless herdr forces it.
 - Human review of each hire (the app's `HireReviewQueue`): sb starts the
   orchestrator's `hire_request` at once, inside the sandbox.
 - Temps (`spawn-requests/`), heartbeat standups, `humanQA` ASK board,
-  usage-limit detection, cost breaker, deliverables/automations/skills
+  deliverables/automations/skills
   pages, voice.
 
 ## Revision 3: offices, nothing starts by itself
@@ -418,3 +418,34 @@ Verified with the fake Claude in an isolated server (22 checks):
 - a restored supervisor shows the idle line;
 - a message starts god in that same pane;
 - close, then open, resumes god.
+
+## Revision 4: cost, the breaker and usage limits
+
+Ported from the original app (`transcript.ts`, `pricing.ts`, `usage.ts`,
+`db.ts`, `breaker.ts`, `ptySubmit.ts` showsUsageLimit, `message-queue.md`).
+Code: `internal/cost/` (pricing table, transcript reader, ledger, breaker,
+limit texts), `internal/office/limits.go` (router side), `cmd/sb/cmd_cost.go`.
+Hooks into existing code are a few lines in `hook.go`, `route.go`,
+`stall.go` and the `Caps` fields of `office.json`.
+
+- **Ledger.** The hook reads the Claude transcript incrementally: a
+  cursor per transcript, kept in the same SQLite transaction as the totals
+  in `hive/cost.db`. Records are deduplicated by message id; the original
+  app counted a multi-block message once per line. Hot figures (today's
+  spend, the breaker counters, the limit) sit in `hive/.cost/<agent>.json`,
+  so the sidebar, the manage view and PreToolUse never open the database.
+- **Breaker.** It runs from the agent's own hooks, with no daemon and no
+  heartbeat. Steer, then halt: there is no "constrained" level, since herdr
+  has no way to throttle. A halt is enforced by the hook itself:
+  `continue:false`, then PreToolUse denies and UserPromptSubmit blocks.
+  The human's reset grants a fresh daily allowance, so the next call does
+  not halt again at once (the "obeyed" idea of `breaker.ts`).
+- **Usage limits.** Checked only when the router is about to type into an
+  idle agent: its transcript, then its pane tail (`pane.read`). The pause
+  lasts until the reset time. A flock'ed `sb limits wake` sleeper runs the
+  router pass after it.
+
+Not done: cost for Codex, Gemini and other CLIs (no hook and other
+transcript formats); the velocity and error-storm arms of `breaker.ts`;
+`StopFailure` (Claude's hook for API errors), because an unknown hook name
+in settings could break older Claude builds.

@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-12-10T10:01:00.000Z","isApiErrorMessage":true,"sessionId":"s1","message":{"id":"err_1","model":"<synthetic>","content":[{"type":"text","text":"You've hit your session limit · resets 3pm (Europe/Madrid)"}],"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
