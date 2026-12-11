@@ -18,7 +18,7 @@ import (
 func registerMiscCmds() {
 	register("connectors", "external MCP servers for agents: list | add | remove | sync", cmdConnectors)
 	register("status", "the office: agents, herdr state, inbox (text; popup view)", cmdStatus)
-	register("memory", "shared memory: search [query] | add <text> (interactive popup without args)", cmdMemory)
+	register("memory", "shared memory: status | search [query] | add <text> | mine | download-model (interactive popup without args)", cmdMemory)
 	register("init", "plugin startup: create the hive and refresh every agent's MCP config", cmdInit)
 }
 
@@ -192,10 +192,8 @@ func cmdStatus(args []string) error {
 	if n := len(h.Pending("human")); n > 0 {
 		fmt.Printf("\nyour inbox: %d unread (\"Office: show the focused agent's inbox\" on a non-agent pane, or sb inbox human)\n", n)
 	}
-	if m, err := memory.Open(memory.Path(h.Root)); err == nil {
-		fmt.Printf("\nshared memory: %d item(s)\n", m.Count())
-		m.Close()
-	}
+	st := memory.GetStatus(h.Root)
+	fmt.Printf("\nshared memory: %d item(s), %s\n", st.Items, st.Label)
 	if len(args) > 0 && args[0] == "--wait" {
 		fmt.Print("\npress Enter to close")
 		bufio.NewReader(os.Stdin).ReadString('\n')
@@ -203,71 +201,4 @@ func cmdStatus(args []string) error {
 	return nil
 }
 
-func cmdMemory(args []string) error {
-	_, h, err := openHive()
-	if err != nil {
-		return err
-	}
-	m, err := memory.Open(memory.Path(h.Root))
-	if err != nil {
-		return err
-	}
-	defer m.Close()
-	show := func(q string) {
-		items, err := m.Search(q, 20)
-		if err != nil {
-			fmt.Println("error:", err)
-			return
-		}
-		if len(items) == 0 {
-			fmt.Println("  (nothing)")
-		}
-		for _, it := range items {
-			txt := it.Text
-			if it.Snippet != "" {
-				txt = it.Snippet
-			}
-			// Agents write memory: clean it before it reaches the human's terminal.
-			printf("  \x1b[33m#%d\x1b[0m %s %s: %s\n", it.ID, hive.Clean(day(it.Created), 10), hive.Clean(it.Agent, 32), hive.Clean(txt, 300))
-		}
-	}
-	if len(args) > 0 {
-		switch args[0] {
-		case "search":
-			show(strings.Join(args[1:], " "))
-			return nil
-		case "add":
-			id, err := m.Remember("human", strings.Join(args[1:], " "), "")
-			if err == nil {
-				fmt.Printf("remembered #%d\n", id)
-			}
-			return err
-		}
-		return errors.New("usage: sb memory [search <query> | add <text>]")
-	}
-	// Interactive popup: type a query; an empty line or Esc closes it.
-	printf("\x1b[1mShared memory\x1b[0m (%d items). Type words to search, \"+ text\" to add; empty line or Esc closes.\n", m.Count())
-	show("")
-	r := bufio.NewReader(os.Stdin)
-	for {
-		printf("\n\x1b[1msearch>\x1b[0m ")
-		line, ok := readLine(r)
-		if !ok {
-			return nil
-		}
-		if strings.HasPrefix(line, "+") {
-			text := strings.TrimSpace(line[1:])
-			if text == "" {
-				fmt.Println("  nothing to remember: \"+ text\"")
-				continue
-			}
-			if id, err := m.Remember("human", text, ""); err != nil {
-				fmt.Println("  not remembered:", err)
-			} else {
-				fmt.Printf("  remembered #%d\n", id)
-			}
-			continue
-		}
-		show(line)
-	}
-}
+func cmdMemory(args []string) error { return runMemory(args) }

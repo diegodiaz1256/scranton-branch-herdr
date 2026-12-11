@@ -7,6 +7,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/memory"
 )
 
 // RouteReport says what one pass did.
@@ -28,12 +29,18 @@ var HireBin string
 //  2. for every hive agent with unread mail: an idle/done agent is woken
 //     with agent.prompt (herdr's safe submission; never typed into a busy
 //     pane); a working one gets its mail through its own hook (steer);
-//  3. the sidebar shows each agent's inbox backlog (pane.report_metadata).
+//  3. the sidebar shows each agent's inbox backlog (pane.report_metadata);
+//  4. shared memory: file what sandboxed agents queued in memory-outbox/,
+//     and start a background palace mine when one is due (memory.MaybeMine).
 func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	var rep RouteReport
 	if HireBin != "" && h.CanRoute() {
 		rep.Hired = ProcessHires(c, h, HireBin)
 		PopHireReview(c, h)
+	}
+	if h.CanRoute() {
+		memory.Ingest(h)
+		memory.MaybeMine(h, HireBin)
 	}
 	agents, err := c.Agents()
 	if err != nil {

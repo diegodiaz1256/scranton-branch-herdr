@@ -107,6 +107,9 @@ type tuiModel struct {
 	memTotal   int
 	memErr     string
 	memLoaded  bool
+	memMode    string // semantic | keyword (the badge)
+	memLabel   string
+	memNote    string
 	feedTop    int
 	previews   map[string][]string
 	w, ht      int
@@ -342,6 +345,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.reload()
 	case memMsg:
 		m.memItems, m.memTotal, m.memErr = msg.items, msg.total, ""
+		m.memMode, m.memLabel, m.memNote = msg.mode, msg.label, msg.note
 		if msg.err != nil {
 			m.memErr = msg.err.Error()
 		}
@@ -551,8 +555,18 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 	case navMemory:
 		if i := m.sel[navMemory]; k == "enter" && i < len(m.memItems) {
 			it := m.memItems[i]
-			m.modal = newText(fmt.Sprintf("Memory #%d · %s · %s", it.ID, hive.Clean(it.Agent, 32), hive.Clean(day(it.Created), 10)),
-				append(cleanLines(it.Text, 8000), "", "tags: "+hive.Clean(it.Tags, 200)))
+			title := fmt.Sprintf("Memory · %s · %s", hive.Clean(it.Agent, 32), hive.Clean(day(it.Created), 10))
+			if it.ID > 0 {
+				title = fmt.Sprintf("Memory #%d · %s · %s", it.ID, hive.Clean(it.Agent, 32), hive.Clean(day(it.Created), 10))
+			}
+			foot := []string{"", "source: " + hive.Clean(orDefaultStr(it.Source, "memory.db"), 300)}
+			if it.Tags != "" {
+				foot = append(foot, "tags: "+hive.Clean(it.Tags, 200))
+			}
+			if it.Score > 0 {
+				foot = append(foot, fmt.Sprintf("semantic match: %.2f", it.Score))
+			}
+			m.modal = newText(title, append(cleanLines(it.Text, 8000), foot...))
 			return nil, true
 		}
 		if k == "/" || k == "enter" {

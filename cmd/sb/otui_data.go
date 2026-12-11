@@ -141,24 +141,18 @@ type memMsg struct {
 	q     string
 	items []memory.Item
 	total int
+	mode  string // memory.ModeSemantic | memory.ModeKeyword
+	label string // what the badge explains
+	note  string // why semantic fell back
 	err   error
 }
 
-// memCmd searches the shared memory (the newest items for an empty query).
+// memCmd searches the shared memory (the newest items for an empty
+// query): by meaning when the office has MemPalace, else by words.
 func memCmd(h *hive.Hive, q string) tea.Cmd {
 	return func() tea.Msg {
-		db, err := memory.Open(memory.Path(h.Root))
-		if err != nil {
-			return memMsg{q: q, err: err}
-		}
-		defer db.Close()
-		var items []memory.Item
-		if strings.TrimSpace(q) == "" {
-			items, err = db.Recent(50)
-		} else {
-			items, err = db.Search(q, 50)
-		}
-		return memMsg{q: q, items: items, total: db.Count(), err: err}
+		ans, err := memory.Query(h.Root, q, 50)
+		return memMsg{q: q, items: ans.Items, total: ans.Total, mode: ans.Mode, label: ans.Label, note: ans.Note, err: err}
 	}
 }
 

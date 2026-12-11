@@ -19,6 +19,7 @@ import (
 
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/memory"
 	"scranton-branch-herdr/internal/office"
 )
 
@@ -1156,24 +1157,37 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 		body = append(body, fg(colBlocked).Render(hive.Clean(m.memErr, 300)))
 	case !m.memLoaded:
 		body = append(body, stDim.Render("loading…"))
-	case len(m.memItems) == 0:
-		body = append(body, stDim.Render("(nothing remembered matches)"))
 	default:
 		q := strings.TrimSpace(m.memIn.Value())
 		what := fmt.Sprintf("newest %d of %d memories", len(m.memItems), m.memTotal)
 		if q != "" {
-			what = fmt.Sprintf("%d match(es) for “%s” of %d", len(m.memItems), hive.Clean(q, 60), m.memTotal)
+			what = fmt.Sprintf("%d match(es) for “%s”", len(m.memItems), hive.Clean(q, 60))
 		}
-		body = append(body, stDim.Render(what))
+		body = append(body, memBadge(m.memMode)+" "+stDim.Render(clip(what+" · "+m.memLabel, max(cw-12, 10))))
+		if m.memNote != "" {
+			body = append(body, fg(colBlocked).Render(clip("semantic search failed: "+hive.Clean(m.memNote, 200), cw)))
+		}
+		if len(m.memItems) == 0 {
+			body = append(body, stDim.Render("(nothing remembered matches)"))
+		}
 	}
 	sel := m.sel[navMemory]
 	room := h - 2 - len(body)
 	top := listTop(sel, len(m.memItems), room)
 	for i := top; i < min(top+room, len(m.memItems)); i++ {
 		it := m.memItems[i]
-		txt := orDefaultStr(it.Snippet, it.Text)
-		line := "  " + stGold.Render(fit("#"+fmt.Sprint(it.ID), 6)) + stFaint.Render(fit(hive.Clean(day(it.Created), 10), 11)) +
-			avatarFg(m.av(it.Agent, "", "").Color).Render(fit(hive.Clean(it.Agent, 32), 12)) + hive.Clean(txt, 400)
+		txt := strings.ReplaceAll(orDefaultStr(it.Snippet, it.Text), "\n", " ")
+		id := ""
+		if it.ID > 0 {
+			id = "#" + fmt.Sprint(it.ID)
+		}
+		src := orDefaultStr(it.Source, "memory.db")
+		if src == "memory.db" {
+			src = "remembered"
+		}
+		line := "  " + stGold.Render(fit(id, 6)) + stFaint.Render(fit(hive.Clean(day(it.Created), 10), 11)) +
+			avatarFg(m.av(it.Agent, "", "").Color).Render(fit(hive.Clean(it.Agent, 32), 12)) +
+			stDim.Render(fit(hive.Clean(src, 120), 22)) + hive.Clean(txt, 400)
 		if i == sel {
 			line = selLine(line, cw)
 		}
@@ -1181,7 +1195,19 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 		body = append(body, line)
 	}
 	m.z.add(x0, y0+2, w, h-2, "scroll:list")
-	return panel("Shared memory", w, h, body, true, 1)
+	title := "Shared memory"
+	if m.memMode != "" {
+		title += " · " + m.memMode
+	}
+	return panel(title, w, h, body, true, 1)
+}
+
+// memBadge is the search mode: semantic (MemPalace) or keyword (FTS5).
+func memBadge(mode string) string {
+	if mode == memory.ModeSemantic {
+		return stGold.Render("[semantic]")
+	}
+	return stDim.Render("[keyword]")
 }
 
 // ---- Connectors ----

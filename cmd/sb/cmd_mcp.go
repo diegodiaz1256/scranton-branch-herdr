@@ -39,7 +39,6 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 		}
 		return " Delivered."
 	}
-	mem := func() (*memory.DB, error) { return memory.Open(memory.Path(h.Root)) }
 	role, _ := h.Role(self)
 	isGod := role != nil && (role.Orchestrator || h.Office().Orchestrator == self)
 	tools := []mcp.Tool{
@@ -129,44 +128,19 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 		{Name: "hive_roster", Description: "Every hive agent: herdr state (idle, working, blocked, done), engine, role, sandbox and unread mail.",
 			InputSchema: mcp.Obj(nil, map[string]any{}),
 			Handler:     func(map[string]any) (string, error) { return rosterText(c, h), nil }},
-		{Name: "memory_remember", Description: "Save a fact, decision or lesson to the office's shared memory (short and self-contained).",
+		{Name: "memory_remember", Description: "Save a fact, decision or lesson to the office's shared memory (short and self-contained). Everyone can recall it with memory_search.",
 			InputSchema: mcp.Obj([]string{"text"}, map[string]any{"text": mcp.Str("what to remember"), "tags": mcp.Str("comma-separated tags (optional)")}),
 			Handler: func(a map[string]any) (string, error) {
-				m, err := mem()
-				if err != nil {
-					return "", err
-				}
-				defer m.Close()
-				id, err := m.Remember(self, str(a, "text"), str(a, "tags"))
-				if err != nil {
-					return "", err
-				}
-				return fmt.Sprintf("Remembered as #%d.", id), nil
+				return rememberFor(h, self, str(a, "text"), str(a, "tags"))
 			}},
-		{Name: "memory_search", Description: "Full-text search of the shared memory (words, \"phrases\", a OR b, prefix*). Empty query: the newest.",
-			InputSchema: mcp.Obj(nil, map[string]any{"query": mcp.Str("what to look for"), "limit": map[string]any{"type": "integer"}}),
+		{Name: "memory_search", Description: "Search the office's shared memory: what every agent remembered, their memory.md notes and the research/ deliverables. By meaning when the office has MemPalace (semantic), else by words (\"phrases\", a OR b, prefix*). Empty query: the newest remembered items. Search here FIRST before redoing work.",
+			InputSchema: mcp.Obj(nil, map[string]any{"query": mcp.Str("what to look for (a question or a few words)"), "limit": map[string]any{"type": "integer"}}),
 			Handler: func(a map[string]any) (string, error) {
-				m, err := mem()
-				if err != nil {
-					return "", err
-				}
-				defer m.Close()
 				lim := 10
 				if f, ok := a["limit"].(float64); ok {
 					lim = int(f)
 				}
-				items, err := m.Search(str(a, "query"), lim)
-				if err != nil {
-					return "", err
-				}
-				if len(items) == 0 {
-					return "No memories match.", nil
-				}
-				var b strings.Builder
-				for _, it := range items {
-					fmt.Fprintf(&b, "#%d %s (%s%s): %s\n", it.ID, it.Agent, day(it.Created), tagSuffix(it.Tags), it.Text)
-				}
-				return b.String(), nil
+				return memorySearchText(h.Root, str(a, "query"), lim)
 			}},
 	}
 	if isGod {
@@ -198,6 +172,63 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 	}
 	return &mcp.Server{Name: "sb", Version: version, Tools: tools,
 		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*)" + map[bool]string{true: " and hiring (hire_request)", false: ""}[isGod] + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
+}
+
+// rememberFor saves one memory for an agent. Outside the OS sandbox (a
+// Claude Code agent's MCP server, the human) it goes straight into
+// memory.db; inside it (bwrap: the hive root is read-only) it is queued in
+// the agent's own memory-outbox/ and the router files it.
+func rememberFor(h *hive.Hive, self, text, tags string) (string, error) {
+	if !h.CanRoute() {
+		if _, err := memory.QueueRemember(h, self, text, tags); err != nil {
+			return "", err
+		}
+		return "Queued for the shared memory; the office files it at its next routing pass.", nil
+	}
+	m, err := memory.Open(memory.Path(h.Root))
+	if err != nil {
+		return "", err
+	}
+	defer m.Close()
+	id, err := m.Remember(self, text, tags)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Remembered as #%d.", id), nil
+}
+
+// memorySearchText is memory_search's answer: the mode first, then one
+// line per hit with its author, day and source.
+func memorySearchText(root, q string, lim int) (string, error) {
+	ans, err := memory.Query(root, q, lim)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "mode: %s\n", ans.Label)
+	if ans.Note != "" {
+		fmt.Fprintf(&b, "(semantic search failed: %s)\n", hive.Clean(ans.Note, 300))
+	}
+	if len(ans.Items) == 0 {
+		b.WriteString("No memories match.\n")
+		return b.String(), nil
+	}
+	for _, it := range ans.Items {
+		id := ""
+		if it.ID > 0 {
+			id = fmt.Sprintf("#%d ", it.ID)
+		}
+		src := ""
+		if it.Source != "" && it.Source != "memory.db" {
+			src = "; " + it.Source
+		}
+		score := ""
+		if it.Score > 0 {
+			score = fmt.Sprintf("; match %.2f", it.Score)
+		}
+		fmt.Fprintf(&b, "%s%s (%s%s%s%s): %s\n", id, it.Agent, day(it.Created), src, tagSuffix(it.Tags), score, it.Text)
+	}
+	return b.String(), nil
 }
 
 func tagSuffix(t string) string {

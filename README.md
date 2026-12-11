@@ -48,7 +48,8 @@ sb halt jim                              # end its current turn; it stays up
 sb unhalt jim                            # lift your halt (not the cost breaker's)
 sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
-sb memory search jwt
+sb memory search "how do we sign tokens"   # semantic with mempalace, else keywords
+sb memory status                         # which mode, and why
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
 sb office list | open <name> | close     # offices of this herdr session
 sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
@@ -189,7 +190,7 @@ dialog closes it. `:` or Ctrl+K opens a command palette with every action
 | 5 Deliverables | files under `research/`, newest first, with a preview | Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder |
 | 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
-| 8 Memory | the shared memory, newest first, with a search box | / search · Enter read |
+| 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read |
 | 9 Connectors | the office's MCP servers | n add · d remove |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
@@ -351,6 +352,56 @@ rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limi
 
 `stop-all` has no key on purpose: run it from the palette.
 
+## Semantic memory (MemPalace)
+
+Like Scranton Branch, the office's memory can search by meaning through
+the [MemPalace](https://pypi.org/project/mempalace/) CLI. Without it
+everything still works with keyword search (SQLite FTS5), and the TUI,
+`sb memory status` and every `memory_search` answer say
+`keyword search (install mempalace for semantic)`.
+
+Install it for your user (nothing system-wide), then fetch its embedding
+model once (the only time it goes online; every search and mine runs with
+`HF_HUB_OFFLINE=1`):
+
+```sh
+pipx install mempalace          # or: uv tool install mempalace
+sb memory download-model        # MiniLM by default; SB_MEMPALACE_MODEL=embeddinggemma for the larger one
+sb memory status                # mode: semantic (mempalace)
+```
+
+sb finds the CLI on `PATH`, in `~/.local/bin` (where pipx and uv put it),
+in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
+`/usr/local/bin`. `SB_MEMPALACE=/path/to/mempalace` picks one, and
+`SB_MEMPALACE=off` turns semantic search off.
+
+- **One palace per office** in `hive/palace`, with a wing per agent plus
+  `research` and `lists`. sb is its only writer.
+- **Mining** runs outside every sandbox. Every router pass checks whether a
+  pass is due (every 10 minutes, backing off to 30 while MemPalace keeps
+  quarantining segments) and starts `sb memory mine` in the background.
+  `sb memory mine` runs one pass now. Each wing is first copied into
+  `hive/palace-stage/<wing>/` with the hive's no-follow file helpers: no
+  link is followed, hard links and special files are skipped, and only
+  text notes (`.md`, `.txt`, ...) pass the ignore rules (`settings.json`,
+  `cursor.json`, `inbox/`, `outbox/`, `.codex/` and every dot folder,
+  `mcp.json`, `guard.json`, `role.json`, `identity.md`, `hires/`,
+  `memory-outbox/`). MemPalace only reads that copy. A wing whose notes did
+  not change is not mined again.
+- **What gets mined**: each agent's folder (its `memory.md` and notes),
+  what it saved with `memory_remember`, `research/` and `lists/`.
+- **Search** (`memory_search`, `sb memory search`, the Memory view) asks
+  the palace first, then fills up with keyword hits from `memory.db`, so a
+  memory saved a minute ago is found before it is mined. If MemPalace fails,
+  the answer falls back to keywords and says why.
+- **Sandboxed agents** cannot write the hive. Under bubblewrap or
+  sandbox-exec, `memory_remember` queues the note in the agent's own
+  `memory-outbox/`, and the router files it into `memory.db` with the
+  folder's owner as author. Claude Code agents write it directly.
+- **Cleanup**: MemPalace renames a suspect segment aside
+  (`<uuid>.drift-<stamp>`) and never deletes it. Every pass removes the old
+  copies and keeps the newest two and anything under 10 minutes old.
+
 ## Cost, the breaker and usage limits
 
 **Cost.** For Claude Code agents, `sb hook claude` reads the session
@@ -436,7 +487,7 @@ agent seen working again, or a prompt it accepts, is no longer limited.
 | Hive mail | Uses Scranton Branch's on-disk layout and message format. Ids come from a monotonic sequence, and outboxes are routed oldest first. |
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
 | `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember` and `memory_search`. God also gets `hire_request`. |
-| Shared memory | One SQLite database with an FTS5 index in the hive (pure Go). |
+| Shared memory | `memory.db`, SQLite with an FTS5 index in the hive (pure Go), always there; and, when MemPalace is installed, a semantic palace per office (`hive/palace`). See [Semantic memory](#semantic-memory-mempalace). |
 | Connectors | The office's external MCP servers, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). A local server runs as `sb connector-exec <id>`, which injects its env (tokens) at start from that agent's own 0600 copy, so no token is written into the hive. A remote server's headers go into the agent's own `mcp.json` (0600, hidden from the other agents). |
 
 Offices live in `~/.local/state/scranton-branch-herdr/<session>/`: the

@@ -71,10 +71,14 @@ var protocolDocs = []protocolDoc{
 			"- Writes outside your folder are blocked by the office; if refused, report it, do not work around it.\n" +
 			"  If the job needs another place, tell god (god asks the human).\n\nBe token-frugal: prefer references over pasted content, and `/compact` when your context is heavy."},
 	{"memory.md", "Shared memory", "everyone", "recalling what the office already knows, or saving a lesson for others",
-		"The `sb` MCP server shares one searchable memory (SQLite full-text) across the office:\n" +
+		"The `sb` MCP server shares one searchable memory across the office:\n" +
+			"- `memory_search` — recall what the office already knows FIRST, before reading files or redoing work.\n" +
+			"  By meaning when the office has MemPalace (semantic), else by words (`\"exact phrase\"`, `a OR b`,\n" +
+			"  `prefix*`); each answer says its mode. It covers what anyone remembered, every agent's `memory.md`\n" +
+			"  and the `research/` deliverables.\n" +
 			"- `memory_remember` — save a fact, decision or lesson (short, self-contained, with tags).\n" +
-			"- `memory_search` — find what anyone saved, by words (`\"exact phrase\"`, `a OR b`, `prefix*`).\n" +
-			"Your own `memory.md` is still yours: read it at the start of a task and append what you learn."},
+			"Your own `memory.md` is still yours: read it at the start of a task and append what you learn; it is\n" +
+			"mined into the semantic memory automatically (you never run `mempalace` yourself)."},
 	{"ask-human.md", "Asking the human", "everyone", "you need a decision, an approval or something only the human can do",
 		"There is no separate approval queue. A tool that needs permission prompts in your own session: herdr\n" +
 			"shows your pane as **blocked** and notifies the human, who answers there. For a decision, write to\n" +
