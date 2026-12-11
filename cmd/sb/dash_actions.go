@@ -417,7 +417,12 @@ func openDashboard(c *herdr.Client, p pluginCtx) error {
 			if pn.Label == "Office dashboard" {
 				// plugin.pane.focus switches to the pane's tab and focuses it
 				// (checked against herdr 0.9.5 in the sbtest session).
-				if c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil {
+				// The server accepted it but an attached client did not follow
+				// in the field: switch the tab too, then focus the pane.
+				okTab := c.Call("tab.focus", map[string]any{"tab_id": pn.TabID}, nil) == nil
+				okPane := c.Call("pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
+				okPlug := c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
+				if okTab || okPane || okPlug {
 					return nil
 				}
 			}
