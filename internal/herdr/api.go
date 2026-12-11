@@ -27,6 +27,7 @@ type Pane struct {
 	Status      string `json:"agent_status"`
 	Agent       string `json:"agent"`
 	Name        string `json:"name"`
+	Label       string `json:"label"`
 	Cwd         string `json:"cwd"`
 }
 

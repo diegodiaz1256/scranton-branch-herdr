@@ -149,60 +149,10 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 		}
 		return nil, fmt.Errorf("a herdr agent named %q already exists and is not a hive agent", o.Name)
 	}
-	pr, err := Prepare(h, o)
-	if err != nil {
-		return nil, err
+	if o.SbBin == "" {
+		o.SbBin = HireBin
 	}
-	cwd, mode, args, paneCmd, env, prompt := pr.Cwd, pr.Mode, pr.Args, pr.PaneCmd, pr.Env, pr.Prompt
-	h.Log(map[string]any{"kind": "hire", "agent": o.Name, "engine": o.Kind, "sandbox": mode, "cwd": cwd, "orchestrator": o.Orchestrator})
-	if o.Orchestrator {
-		_ = h.SetOffice(hive.Office{Orchestrator: o.Name, AllowUnsandboxed: o.Unsafe, Model: o.Model, Auto: o.Auto})
-	}
-
-	ws := o.Workspace
-	if ws == "" {
-		ws = os.Getenv("HERDR_WORKSPACE_ID")
-	}
-	if ws == "" {
-		if list, err := c.Workspaces(); err == nil && len(list) > 0 {
-			ws = list[0]
-		} else if ws, err = c.WorkspaceCreate(cwd, "office"); err != nil {
-			return nil, err
-		}
-	}
-	pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: paneCmd, Cwd: cwd, Env: env, Label: o.Name})
-	if err != nil {
-		return nil, fmt.Errorf("opening a pane: %w", err)
-	}
-	res := &Result{Name: o.Name, Pane: pane, Sandbox: mode}
-	timeout := o.Timeout
-	if timeout <= 0 {
-		timeout = 60 * time.Second
-	}
-	// The pane's shell must be at its prompt before agent.start types into it.
-	time.Sleep(300 * time.Millisecond)
-	ag, err := c.AgentStart(o.Name, o.Kind, pane, args, timeout)
-	if err != nil {
-		// A slow or blocked start: adopt what is in the pane, never start a
-		// second agent for the same request.
-		if a2, gerr := c.AgentGet(o.Name); gerr == nil && a2 != nil {
-			res.Status, res.Adopted, res.Note = a2.Status, true, "slow start adopted: "+err.Error()
-		} else {
-			res.Status, res.Note = "starting", "agent.start did not confirm ("+err.Error()+"); the pane is kept, not retried"
-		}
-		h.Log(map[string]any{"kind": "hire-slow", "agent": o.Name, "pane": pane, "error": err.Error()})
-	} else {
-		res.Status = ag.Status
-	}
-	_ = c.ReportMetadata(pane, map[string]any{
-		"display_agent": displayName(o.Name, o.Role, o.Orchestrator),
-		"tokens":        map[string]any{"sb_role": orDefault(o.Role, "agent"), "sb_sandbox": mode},
-	})
-	if o.Kind != "claude" && res.Status != "starting" {
-		// Their role prompt and protocol go in as the first prompt.
-		_ = c.AgentPrompt(o.Name, prompt, 0)
-	}
-	return res, nil
+	return launch(c, h, o, "", false)
 }
 
 // WriteMCPConfig writes agents/<name>/mcp.json: the sb MCP server plus the
@@ -323,7 +273,8 @@ func shellQuote(s string) string {
 // Prepared is an agent ready to launch: its config is on disk.
 type Prepared struct {
 	Cwd, Mode, Prompt string
-	Args, PaneCmd     []string
+	Args              []string
+	PaneCmd           []string // the sandbox wrapper around the pane's supervisor (empty for claude)
 	Env               map[string]string
 }
 
@@ -408,10 +359,6 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
 	args := append([]string{}, o.Args...)
 	paneCmd := []string{}
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/bash"
-	}
 	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
 
 	switch o.Kind {
@@ -464,13 +411,13 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		switch mode {
 		case "bwrap":
 			paneCmd = append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)
-			paneCmd = append(paneCmd, "--", shell, "-l")
+			paneCmd = append(paneCmd, "--")
 		case "seatbelt":
 			sbFile := filepath.Join(dir, "sandbox.sb")
 			if err := os.WriteFile(sbFile, []byte(sandbox.SeatbeltProfile(prof)), 0o644); err != nil {
 				return nil, err
 			}
-			paneCmd = []string{"sandbox-exec", "-f", sbFile, shell, "-l"}
+			paneCmd = []string{"sandbox-exec", "-f", sbFile}
 		}
 	}
 	return &Prepared{Cwd: cwd, Mode: mode, Prompt: prompt, Args: args, PaneCmd: paneCmd, Env: env}, nil

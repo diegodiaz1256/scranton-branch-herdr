@@ -116,8 +116,14 @@ func TestRepairLiteralLineBreaks(t *testing.T) {
 func TestNudgeOldestFirstAndRules(t *testing.T) {
 	msgs := []Message{{ID: "2026-01-01T00-00-00-000Z-000001", From: "jim", Act: "request", Subject: "do A"}, {ID: "2026-01-01T00-00-00-001Z-000002", From: "jim", Act: "request", Subject: "cancel A"}}
 	s := NudgeText("/h/agents/pam", msgs)
-	if !IsNudge(s) || strings.Index(s, "do A") > strings.Index(s, "cancel A") || !strings.Contains(s, "later one wins") || !strings.Contains(s, "never reverts") {
+	if !IsNudge(s) || strings.Index(s, "do A") > strings.Index(s, "cancel A") || strings.Contains(s, "\n") || len(s) > 400 {
 		t.Fatal(s)
+	}
+	// The standing rules moved from every nudge into the system prompt.
+	h := newHive(t, "pam")
+	p := h.SystemPrompt(Role{Name: "pam"}, "")
+	if !strings.Contains(p, "later one wins") || !strings.Contains(p, "never reverts") || !strings.Contains(p, "oldest first") || !strings.Contains(p, "language") {
+		t.Fatal(p)
 	}
 }
 

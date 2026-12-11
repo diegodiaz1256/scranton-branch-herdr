@@ -509,28 +509,22 @@ func (h *Hive) WriteOutbox(name string, partial map[string]any) (string, error) 
 	return fn, WriteJSONAtomic(filepath.Join(dir, fn), partial)
 }
 
-const nudgeHead = "You have new hive inbox message(s)"
+const nudgeHead = "[hive mail]"
 
-// NudgeText is the wake/steer text (hiveNudge.ts inboxNudgeText), listing
-// the messages oldest first, with the field-report rules on order.
+// NudgeText is the one-line wake/steer text: the new messages oldest
+// first, ids included (hive_reply needs them). The standing rules (order,
+// one step, later wins) are in the agent's system prompt, not here.
 func NudgeText(dir string, msgs []Message) string {
 	var b strings.Builder
-	b.WriteString(nudgeHead)
-	if len(msgs) > 0 {
-		b.WriteString(", oldest first:")
-		for i, m := range msgs {
-			if i == 8 {
-				fmt.Fprintf(&b, " … and %d more", len(msgs)-8)
-				break
-			}
-			fmt.Fprintf(&b, " [%d] %s from %s (%s): \"%s\";", i+1, Clean(m.ID, 64), Clean(m.From, 40), Clean(m.Act, 12), Clean(m.Subject, 100))
+	fmt.Fprintf(&b, "%s %d new, oldest first:", nudgeHead, len(msgs))
+	for i, m := range msgs {
+		if i == 8 {
+			fmt.Fprintf(&b, " … +%d more;", len(msgs)-8)
+			break
 		}
+		fmt.Fprintf(&b, " [%s] %s from %s: \"%s\";", Clean(m.ID, 64), Clean(m.Act, 12), Clean(m.From, 40), Clean(m.Subject, 100))
 	}
-	fmt.Fprintf(&b, " (full text: hive_inbox, or the files in %s). Handle them in that order. "+
-		"Do one step per message, then answer it with hive_reply(in_reply_to=<its id>, act=\"done\" or \"refuse\"). "+
-		"If two messages are about the same thing, the later one wins; a cancel never reverts work that is already finished or approved without asking its sender first. "+
-		"A message already in inbox/.done/ was handled earlier.",
-		filepath.Join(dir, "inbox"))
+	b.WriteString(" Read with hive_inbox, answer each with hive_reply.")
 	return b.String()
 }
 

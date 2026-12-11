@@ -66,6 +66,19 @@ func cmdSend(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *from == "human" {
+		// The human chats: typed into the agent's session, answered there.
+		res, err := office.Chat(c, h, to, body, func(n string) { fmt.Printf("%s is offline: starting it (resumed)\n", n) })
+		if err != nil {
+			return err
+		}
+		state := "typed in"
+		if !res.Delivered {
+			state = "queued until it is idle"
+		}
+		fmt.Printf("to %s: %s\n", res.Agent, state)
+		return nil
+	}
 	m := h.Send(map[string]any{"to": to, "act": *act, "subject": *subject, "body": body}, *from, nil)
 	rep, _ := office.RouteAndWake(c, h)
 	fmt.Printf("sent %s to %s; woken: %v\n", m.ID, to, rep.Woken)

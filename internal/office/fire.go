@@ -23,6 +23,7 @@ func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
 	if _, err := h.Role(name); err != nil {
 		return "", fmt.Errorf("%s is not a hive agent", name)
 	}
+	MarkStopped(h, name) // its supervisor must not start it again
 	if a, err := c.AgentGet(name); err == nil && a != nil && a.Name == name && a.PaneID != "" {
 		if err := c.PaneClose(a.PaneID); err != nil {
 			return "", fmt.Errorf("closing %s's pane: %w", name, err)
@@ -37,6 +38,10 @@ func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
 	if err := os.Rename(h.AgentDir(name), dst); err != nil {
 		return "", err
 	}
+	if sp, err := LoadSpec(h, name); err == nil && sp.Pane != "" {
+		_ = c.PaneClose(sp.Pane) // a supervisor between two starts
+	}
+	_ = os.Remove(SpecPath(h, name))
 	for _, kind := range []string{"nudged", "notified"} {
 		_ = os.Remove(h.SeenPath(name, kind))
 	}
@@ -58,6 +63,7 @@ func StopAll(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	var stopped []string
 	for _, a := range agents {
 		if members[a.Name] && a.PaneID != "" {
+			MarkStopped(h, a.Name)
 			if c.PaneClose(a.PaneID) == nil {
 				stopped = append(stopped, a.Name)
 			}
