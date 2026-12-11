@@ -207,23 +207,49 @@ func otherAgentDirs(h *hive.Hive, self string) []string {
 	return out
 }
 
-// toolStateDirs: what a CLI must write under $HOME to work at all
-// (bwrapSandbox.ts cliStateMounts, extended to the kinds herdr knows).
-func toolStateDirs(kind, home string) []string {
+// toolState: what a CLI must write under $HOME to work at all (its login,
+// sessions and history), never its whole config folder: its config and
+// hook files stay read-only (an agent could otherwise widen its next
+// session), and ~/.cache is not opened by default.
+type toolState struct {
+	Dirs     []string // writable folders (made on the host if missing)
+	Files    []string // writable single files (bound only if they exist)
+	Controls []string // read-only, even inside a writable folder
+}
+
+func toolStateFor(kind, home string) toolState {
 	j := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
 	switch kind {
 	case "codex":
-		return []string{j(".codex")}
+		return toolState{
+			Dirs:     []string{j(".codex", "sessions"), j(".codex", "archived_sessions"), j(".codex", "log")},
+			Files:    []string{j(".codex", "auth.json"), j(".codex", "history.jsonl")},
+			Controls: []string{j(".codex", "config.toml"), j(".codex", "hooks.json"), j(".codex", "AGENTS.md")},
+		}
 	case "gemini":
-		return []string{j(".gemini")}
+		return toolState{
+			Dirs:     []string{j(".gemini", "tmp"), j(".gemini", "history")},
+			Files:    []string{j(".gemini", "oauth_creds.json"), j(".gemini", "google_accounts.json"), j(".gemini", "installation_id"), j(".gemini", "user_id")},
+			Controls: []string{j(".gemini", "settings.json"), j(".gemini", "GEMINI.md"), j(".gemini", "extensions")},
+		}
 	case "agy":
-		return []string{j(".gemini", "antigravity-cli"), j(".cache", "antigravity")}
+		return toolState{
+			Dirs:     []string{j(".gemini", "antigravity-cli"), j(".cache", "antigravity")},
+			Controls: []string{j(".gemini", "settings.json")},
+		}
 	case "pi":
-		return []string{j(".pi")}
+		return toolState{
+			Dirs:     []string{j(".pi", "agent", "sessions")},
+			Files:    []string{j(".pi", "agent", "auth.json")},
+			Controls: []string{j(".pi", "agent", "settings.json"), j(".pi", "agent", "extensions"), j(".pi", "agent", "models.json")},
+		}
 	case "opencode":
-		return []string{j(".local", "share", "opencode"), j(".local", "state", "opencode"), j(".cache", "opencode")}
+		return toolState{
+			Dirs:     []string{j(".local", "share", "opencode"), j(".local", "state", "opencode"), j(".cache", "opencode")},
+			Controls: []string{j(".config", "opencode")},
+		}
 	}
-	return []string{j(".cache")}
+	return toolState{}
 }
 
 func hiddenHomePaths(home string, expose []string) (dirs, files []string) {
@@ -420,11 +446,15 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	default:
 		// Other CLIs: sb has no hook in them yet; the OS sandbox around the
 		// whole pane is the fence. The role prompt goes in as their first prompt.
+		ts := toolStateFor(o.Kind, home)
+		for _, d := range ts.Dirs {
+			_ = os.MkdirAll(d, 0o700) // a bind needs it there; the parent stays read-only
+		}
 		prof := sandbox.Profile{
-			Writable:      append(append([]string{}, writable...), toolStateDirs(o.Kind, home)...),
-			WritableFiles: writableFiles,
-			ReadOnly: []string{filepath.Join(h.Root, "agents")},
-			Controls: controlsNow(h, cwd, o.Name),
+			Writable:      append(append([]string{}, writable...), ts.Dirs...),
+			WritableFiles: append(append([]string{}, writableFiles...), ts.Files...),
+			ReadOnly:      []string{filepath.Join(h.Root, "agents")},
+			Controls:      append(controlsNow(h, cwd, o.Name), ts.Controls...),
 			Home:     home,
 			Expose:   o.Expose,
 		}
