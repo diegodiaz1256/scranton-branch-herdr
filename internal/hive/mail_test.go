@@ -157,12 +157,12 @@ func TestNoPlaceholderInOtherAgents(t *testing.T) {
 
 func TestCleanStripsControlAndBidi(t *testing.T) {
 	cases := map[string]string{
-		"\x1b[201~\x03\x03rm -rf":       "rm -rf",
-		"\x15/cmd\r\nnext":              "/cmd next",
-		"a‮evil⁦x⁩b":     "aevilxb",
-		"\x1b]0;title\x07ok":            "ok",
+		"\x1b[201~\x03\x03rm -rf":         "rm -rf",
+		"\x15/cmd\r\nnext":                "/cmd next",
+		"a‮evil⁦x⁩b":                      "aevilxb",
+		"\x1b]0;title\x07ok":              "ok",
 		"tab\tand\x7fdel\u0085nel\u009bx": "tab anddel nelx",
-		"  many   spaces \n\n lines ":   "many spaces lines",
+		"  many   spaces \n\n lines ":     "many spaces lines",
 	}
 	for in, want := range cases {
 		if got := Clean(in, 0); got != want {
@@ -188,8 +188,13 @@ func TestNudgeSanitizesMailFields(t *testing.T) {
 
 func TestAutoFileOnlyDoneRefuseAfterRouting(t *testing.T) {
 	h := newHive(t, "god", "jim")
-	mk := func() string { return h.Send(map[string]any{"to": "jim", "act": "request", "subject": "q"}, "god", nil).ID }
-	inbox := func(id string) bool { _, err := os.Stat(filepath.Join(h.AgentDir("jim"), "inbox", id+".json")); return err == nil }
+	mk := func() string {
+		return h.Send(map[string]any{"to": "jim", "act": "request", "subject": "q"}, "god", nil).ID
+	}
+	inbox := func(id string) bool {
+		_, err := os.Stat(filepath.Join(h.AgentDir("jim"), "inbox", id+".json"))
+		return err == nil
+	}
 	for i, act := range []string{"agree", "query", "propose", "inform"} {
 		id := mk()
 		writeOut(t, h, "jim", "r"+string(rune('a'+i))+".json", map[string]any{"to": "god", "act": act, "in_reply_to": id}, time.Now())

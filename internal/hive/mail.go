@@ -16,19 +16,19 @@ import (
 // Message is the hive's FIPA-lite message (HIVE.md §4), field for field
 // compatible with Scranton Branch's HiveMessage.
 type Message struct {
-	ID            string `json:"id"`
-	Conversation  string `json:"conversation"`
+	ID            string  `json:"id"`
+	Conversation  string  `json:"conversation"`
 	InReplyTo     *string `json:"in_reply_to"`
-	From          string `json:"from"`
-	To            string `json:"to"`
-	Act           string `json:"act"`
-	Subject       string `json:"subject"`
-	Body          string `json:"body"`
-	Hops          int    `json:"hops"`
-	RequiresReply bool   `json:"requires_reply"`
-	NeedsHuman    bool   `json:"needs_human"`
-	CreatedAt     string `json:"created_at"`
-	AgentIDHint   string `json:"agent_id_hint,omitempty"`
+	From          string  `json:"from"`
+	To            string  `json:"to"`
+	Act           string  `json:"act"`
+	Subject       string  `json:"subject"`
+	Body          string  `json:"body"`
+	Hops          int     `json:"hops"`
+	RequiresReply bool    `json:"requires_reply"`
+	NeedsHuman    bool    `json:"needs_human"`
+	CreatedAt     string  `json:"created_at"`
+	AgentIDHint   string  `json:"agent_id_hint,omitempty"`
 	// Cc: members who also get the message (set by the router: a reply's
 	// written recipient when it was rerouted, and god for a completion).
 	Cc []string `json:"cc,omitempty"`
@@ -322,8 +322,8 @@ func appendUniq(xs []string, s string) []string {
 
 type outFile struct {
 	agent, path string
-	mtime        time.Time
-	name         string
+	mtime       time.Time
+	name        string
 }
 
 // Route drains every outbox into inboxes (Scranton Branch routeOnce). Files

@@ -27,7 +27,7 @@ type HireOpts struct {
 	Cwd          string
 	Orchestrator bool
 	Model        string // the engine's model id or alias (claude: --model)
-	Auto         bool // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
+	Auto         bool   // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
 	Workspace    string
 	Unsafe       bool // run without an OS sandbox (explicit opt-out; the guard stays)
 	Args         []string
@@ -106,13 +106,13 @@ func contains(xs []string, s string) bool {
 // GuardFile is agents/<name>/guard.json: the PreToolUse guard's policy
 // (toolGuard.ts GuardPolicy) and what the hook needs around it.
 type GuardFile struct {
-	Policy    map[string]any `json:"policy"`
-	Sandboxed bool           `json:"sandboxed"`
-	Sandbox   string         `json:"sandbox"`
-	AgentsDir string         `json:"agentsDir"`
-	Self      string         `json:"self"`
-	HiveRoot     string   `json:"hiveRoot,omitempty"`
-	HiveWritable []string `json:"hiveWritable,omitempty"`
+	Policy       map[string]any `json:"policy"`
+	Sandboxed    bool           `json:"sandboxed"`
+	Sandbox      string         `json:"sandbox"`
+	AgentsDir    string         `json:"agentsDir"`
+	Self         string         `json:"self"`
+	HiveRoot     string         `json:"hiveRoot,omitempty"`
+	HiveWritable []string       `json:"hiveWritable,omitempty"`
 }
 
 // SandboxFor decides the OS sandbox of an agent of this kind, or fails
@@ -264,7 +264,9 @@ func uniq(xs []string) []string {
 	return out
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " — ")), " ") }
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " — ")), " ")
+}
 
 func orDefault(s, d string) string {
 	if strings.TrimSpace(s) == "" {
@@ -357,8 +359,8 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"controls":  ControlPatterns(h.Root, cwd),
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
-		Sandboxed: mode != "none",
-		Sandbox:   mode,
+		Sandboxed:    mode != "none",
+		Sandbox:      mode,
 		AgentsDir:    filepath.Join(h.Root, "agents"),
 		Self:         o.Name,
 		HiveRoot:     h.Root,
@@ -417,10 +419,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		prof := sandbox.Profile{
 			Writable:      append(append([]string{}, writable...), toolStateDirs(o.Kind, home)...),
 			WritableFiles: writableFiles,
-			ReadOnly: []string{filepath.Join(h.Root, "agents")},
-			Controls: controlsNow(h, cwd, o.Name),
-			Home:     home,
-			Expose:   o.Expose,
+			ReadOnly:      []string{filepath.Join(h.Root, "agents")},
+			Controls:      controlsNow(h, cwd, o.Name),
+			Home:          home,
+			Expose:        o.Expose,
 		}
 		switch mode {
 		case "bwrap":

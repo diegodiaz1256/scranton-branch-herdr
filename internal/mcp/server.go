@@ -12,9 +12,9 @@ import (
 
 // Tool is one MCP tool.
 type Tool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string                                    `json:"name"`
+	Description string                                    `json:"description"`
+	InputSchema map[string]any                            `json:"inputSchema"`
 	Handler     func(args map[string]any) (string, error) `json:"-"`
 }
 
