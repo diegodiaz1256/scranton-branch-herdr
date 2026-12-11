@@ -122,13 +122,15 @@ func syncConnectors(h *hive.Hive) error {
 }
 
 func cmdInit(args []string) error {
-	c, h, err := openHive()
-	if err != nil {
-		return err
-	}
-	// Restore the sidebar view after a server restart (startup hook).
+	c := herdr.New()
+	// Restore the sidebar view after a server restart (startup hook). Silent:
+	// no pane opens and no agent starts; an office runs only once opened.
 	_ = c.Call("agent.view.set", map[string]any{"source": "plugin:scranton-branch", "label": "Office",
 		"sort": []any{map[string]any{"field": map[string]any{"token": "sb_inbox"}, "order": "desc"}}}, nil)
+	_, h, err := openHive()
+	if err != nil {
+		return nil // no office open: nothing to route
+	}
 	_, _ = office.RouteAndWake(c, h)
 	return nil
 }

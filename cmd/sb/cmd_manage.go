@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -128,7 +129,7 @@ func pad(s string, n int) string {
 
 var manageHelp = [2]string{
 	"↑↓ select · Enter focus pane · m message (chat) · i inbox · r restart/resume · f fire",
-	"a hire · o orchestrator · s memory · c connectors · x stop all · q/Esc close",
+	"a hire · o orchestrator · O switch office · s memory · c connectors · x stop all · q/Esc close",
 }
 
 // renderManage draws the whole view. Pure: no I/O, so it is tested.
@@ -138,7 +139,7 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 	}
 	var b strings.Builder
 	line := func(s string) { b.WriteString(s + "\x1b[K\r\n") }
-	line(fmt.Sprintf("\x1b[1mScranton Branch · Office\x1b[0m  session %s  ·  %d agent(s)  ·  your inbox %d", hive.Clean(session, 24), len(rows), humanUnread))
+	line(fmt.Sprintf("\x1b[1mScranton Branch · Office %s\x1b[0m  ·  %d agent(s)  ·  your inbox %d", hive.Clean(session, 24), len(rows), humanUnread))
 	line("")
 	taskW := width - (2 + 13 + 15 + 15 + 9 + 7 + 15)
 	line("\x1b[2m  " + col("AGENT", 13) + col("ROLE", 15) + col("ENGINE", 15) + col("STATE", 9) + col("UNREAD", 7) + col("SANDBOX", 15) + pad("TASK", taskW) + "\x1b[0m")
@@ -254,12 +255,19 @@ func readLineRaw(prompt string, height int) (string, bool) {
 
 func cmdManage(args []string) error {
 	c, h, err := openHive()
+	if errors.Is(err, hive.ErrNoOffice) && term.IsTerminal(0) {
+		// No office for this workspace: pick one first.
+		if !officePicker(c, bufio.NewReader(os.Stdin), os.Getenv("SB_WORKSPACE"), os.Getenv("SB_CWD"), "") {
+			return nil
+		}
+		c, h, err = openHive()
+	}
 	if err != nil {
 		return err
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.
-		fmt.Print(renderManage(herdr.SessionName(c.Socket), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, ""))
+		fmt.Print(renderManage(h.Name(), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, ""))
 		fmt.Println()
 		return nil
 	}
@@ -299,7 +307,7 @@ func cmdManage(args []string) error {
 	status := "ready"
 	setStatus := func(s string) { mu.Lock(); status = s; mu.Unlock() }
 	getStatus := func() string { mu.Lock(); defer mu.Unlock(); return status }
-	session := herdr.SessionName(c.Socket)
+	session := h.Name()
 	sel := 0
 	var rows []manageRow
 	// sub runs an interactive dialog in cooked mode on a clean screen.
@@ -465,6 +473,14 @@ func cmdManage(args []string) error {
 					setStatus("orchestrator is up")
 				}
 			}()
+		case "O":
+			ws := p.WorkspaceID
+			sub(func(in *bufio.Reader) { officePicker(c, in, ws, p.cwd(), "") })
+			if c2, h2, err := openHive(); err == nil {
+				c, h, session = c2, h2, h2.Name()
+				sel = 0
+				setStatus("office " + session)
+			}
 		case "s":
 			sub(func(*bufio.Reader) { _ = cmdMemory(nil) })
 		case "c":

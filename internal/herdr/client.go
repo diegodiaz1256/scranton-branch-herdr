@@ -78,6 +78,17 @@ func SessionName(sock string) string {
 	return "default"
 }
 
+// ServerID identifies the running herdr server: its socket file's inode and
+// change time. A restarted server makes a new socket, so a new identity.
+// "" when there is no socket.
+func (c *Client) ServerID() string {
+	st, err := os.Stat(c.Socket)
+	if err != nil {
+		return ""
+	}
+	return serverID(st)
+}
+
 // New returns a client for the resolved socket.
 func New() *Client { return &Client{Socket: SocketPath()} }
 

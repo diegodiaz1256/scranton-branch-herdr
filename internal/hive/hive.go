@@ -42,25 +42,13 @@ const HopCap = 12
 // Hive is one hive directory.
 type Hive struct{ Root string }
 
-// DefaultRoot: SB_HIVE, else <state>/scranton-branch-herdr/<session>/hive
-// where state is SB_HOME, XDG_STATE_HOME or ~/.local/state.
+// DefaultRoot: SB_HIVE, else the "default" office of the session
+// (<state>/scranton-branch-herdr/<session>/hive, see offices.go).
 func DefaultRoot(session string) string {
 	if r := os.Getenv("SB_HIVE"); r != "" {
 		return r
 	}
-	base := os.Getenv("SB_HOME")
-	if base == "" {
-		st := os.Getenv("XDG_STATE_HOME")
-		if st == "" {
-			home, _ := os.UserHomeDir()
-			st = filepath.Join(home, ".local", "state")
-		}
-		base = filepath.Join(st, "scranton-branch-herdr")
-	}
-	if session == "" {
-		session = "default"
-	}
-	return filepath.Join(base, session, "hive")
+	return OfficeRoot(session, DefaultOffice)
 }
 
 // Open returns a hive at root, creating its skeleton.
@@ -102,6 +90,16 @@ type Office struct {
 	// StallSeconds: how long the floor may sit quiet with work open before
 	// the office nudges (0: 60s; negative: never). SB_STALL_SECS overrides.
 	StallSeconds int `json:"stallSeconds,omitempty"`
+	// The office's name, its project folder (workers' default folder) and
+	// the herdr workspace it was last opened in.
+	Name      string `json:"name,omitempty"`
+	Project   string `json:"project,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	LastUsed  string `json:"lastUsed,omitempty"`
+	// AutoApproveHires: hire requests from the orchestrator start at once
+	// instead of waiting for the human's review (default false).
+	// SB_AUTO_APPROVE_HIRES overrides it.
+	AutoApproveHires bool `json:"auto_approve_hires,omitempty"`
 }
 
 func (h *Hive) Office() Office {
@@ -118,6 +116,13 @@ func (h *Hive) Office() Office {
 
 func (h *Hive) SetOffice(o Office) error {
 	return WriteJSONAtomic(filepath.Join(h.Root, "office.json"), o)
+}
+
+// UpdateOffice changes office.json in place, keeping every other field.
+func (h *Hive) UpdateOffice(fn func(*Office)) error {
+	o := h.Office()
+	fn(&o)
+	return h.SetOffice(o)
 }
 
 // Role is agents/<name>/role.json: what herdr cannot hold for an agent.

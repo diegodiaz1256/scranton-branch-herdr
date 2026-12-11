@@ -1,0 +1,260 @@
+package main
+
+// Offices, like the original app's: each office is its own hive with its
+// own god and workers, bound to a herdr workspace. Nothing starts when
+// herdr opens; the human opens an office (Office: open), which starts or
+// resumes its orchestrator. One office runs at a time (herdr agent names
+// are unique per server); opening another one asks to close the running one.
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
+)
+
+func registerOfficeCmds() {
+	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | current", cmdOffice)
+}
+
+func cmdOffice(args []string) error {
+	sub := "list"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	c := herdr.New()
+	office.HireBin = sbBin()
+	s := office.Session(c)
+	switch sub {
+	case "list":
+		fmt.Print(officeListText(c))
+		return nil
+	case "current":
+		root, err := officeRoot(c)
+		if err != nil {
+			return err
+		}
+		fmt.Println((&hive.Hive{Root: root}).Name())
+		return nil
+	case "new", "open":
+		fs := flag.NewFlagSet("office "+sub, flag.ContinueOnError)
+		project := fs.String("project", "", "the office's project folder (workers' default folder)")
+		ws := fs.String("workspace", os.Getenv("HERDR_WORKSPACE_ID"), "herdr workspace to bind it to")
+		noGod := fs.Bool("no-orchestrator", false, "open it without starting its orchestrator")
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return fmt.Errorf("usage: sb office %s <name> [--project DIR]", sub)
+		}
+		name := args[0]
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if sub == "new" && hive.OfficeExists(s, name) {
+			return fmt.Errorf("office %q exists: sb office open %s", name, name)
+		}
+		if sub == "open" && !hive.OfficeExists(s, name) && *project == "" {
+			return fmt.Errorf("no office %q: sb office new %s --project DIR", name, name)
+		}
+		if live := office.LiveOffice(c); live != "" && live != name {
+			return fmt.Errorf("office %s is running: close it first (sb office close %s)", live, live)
+		}
+		h, msg, err := openOffice(c, name, *project, *ws, !*noGod)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("office %s open (%s): %s\n", name, h.Root, msg)
+		return nil
+	case "close":
+		var root string
+		if len(args) > 0 {
+			if !hive.OfficeExists(s, args[0]) {
+				return fmt.Errorf("no office %q", args[0])
+			}
+			root = hive.OfficeRoot(s, args[0])
+		} else {
+			r, err := officeRoot(c)
+			if err != nil {
+				return err
+			}
+			root = r
+		}
+		h := &hive.Hive{Root: root}
+		stopped, err := office.CloseOffice(c, h)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("office %s closed; stopped %d agent(s) %s\n", h.Name(), len(stopped), strings.Join(stopped, ", "))
+		return nil
+	}
+	return fmt.Errorf("unknown: sb office %s", sub)
+}
+
+// openOffice creates the office if needed, binds the workspace, marks it
+// open in this herdr server and (god) starts or resumes its orchestrator.
+func openOffice(c *herdr.Client, name, project, ws string, god bool) (*hive.Hive, string, error) {
+	s := office.Session(c)
+	if !hive.NameRe.MatchString(name) {
+		return nil, "", errors.New("office name must match [a-z][a-z0-9_-]{0,31}")
+	}
+	if project != "" {
+		abs, err := filepath.Abs(project)
+		if err != nil {
+			return nil, "", err
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			return nil, "", fmt.Errorf("project %s is not a folder", abs)
+		}
+		project = abs
+	}
+	var h *hive.Hive
+	var err error
+	if hive.OfficeExists(s, name) {
+		if h, err = hive.Open(hive.OfficeRoot(s, name)); err != nil {
+			return nil, "", err
+		}
+		if project != "" {
+			_ = h.UpdateOffice(func(o *hive.Office) { o.Project = project })
+		}
+	} else if h, err = hive.CreateOffice(s, name, project); err != nil {
+		return nil, "", err
+	}
+	office.BindOffice(c, h, ws)
+	office.Activate(c, h)
+	if !god {
+		return h, "orchestrator not started", nil
+	}
+	msg, err := startOrchestrator(c, h, ws)
+	return h, msg, err
+}
+
+// startOrchestrator starts or resumes the office's god; a short note.
+func startOrchestrator(c *herdr.Client, h *hive.Hive, ws string) (string, error) {
+	god := h.Office().Orchestrator
+	if a, err := c.AgentGet(god); err == nil && a != nil && a.Name == god {
+		_ = c.Call("agent.focus", map[string]any{"target": god}, nil)
+		return god + " is " + a.Status, nil
+	}
+	if _, err := h.Role(god); err == nil {
+		res, err := office.Restart(c, h, god, 60*time.Second)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s resumed (%s)", res.Name, res.Status), nil
+	}
+	res, err := office.Hire(c, h, office.HireOpts{Name: god, Role: "orchestrator", Orchestrator: true, Workspace: ws, Timeout: 60 * time.Second, SbBin: sbBin()})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s started (%s, sandbox %s)", res.Name, res.Status, res.Sandbox), nil
+}
+
+func officeListText(c *herdr.Client) string {
+	s := office.Session(c)
+	active := hive.ActiveOffice(s, c.ServerID())
+	if active == "" {
+		active = office.LiveOffice(c)
+	}
+	list := hive.ListOffices(s)
+	if len(list) == 0 {
+		return "  (no offices yet)\n"
+	}
+	var b strings.Builder
+	for i, o := range list {
+		mark := " "
+		if o.Name == active {
+			mark = "●"
+		}
+		used := "never"
+		if !o.LastUsed.IsZero() {
+			used = o.LastUsed.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(&b, " %s %d) %-16s %2d agent(s)  last used %s  %s\n", mark, i+1, hive.Clean(o.Name, 32), o.Agents, used, hive.Clean(o.Project, 80))
+	}
+	return b.String()
+}
+
+// officePicker is the Office: open popup: pick an office (number or name)
+// or make a new one (n). It runs `then` (a plugin action) in the office
+// afterwards. true if an office was opened.
+func officePicker(c *herdr.Client, in *bufio.Reader, ws, cwd, then string) bool {
+	s := office.Session(c)
+	fmt.Print("\x1b[1mScranton Branch · offices\x1b[0m  (● open now)\n\n")
+	fmt.Print(officeListText(c))
+	fmt.Print("\nNumber or name opens it · n new office · Enter or Esc cancels\n> ")
+	line, ok := readLine(in)
+	if !ok {
+		return false
+	}
+	list := hive.ListOffices(s)
+	name, project := "", ""
+	if strings.EqualFold(line, "n") {
+		fmt.Print("office name ([a-z][a-z0-9_-]{0,31}): ")
+		if name, ok = readLine(in); !ok {
+			return false
+		}
+		if home, _ := os.UserHomeDir(); cwd == home {
+			cwd = ""
+		}
+		fmt.Printf("project folder [%s]: ", cwd)
+		project, _ = readLine(in)
+		if project == "" {
+			project = cwd
+		}
+		if project == "" {
+			fmt.Println("a project folder is required")
+			pause(in)
+			return false
+		}
+		if hive.OfficeExists(s, name) {
+			fmt.Printf("office %s exists: opening it\n", name)
+		}
+	} else if n, err := strconv.Atoi(line); err == nil && n >= 1 && n <= len(list) {
+		name = list[n-1].Name
+	} else {
+		name = line
+		if !hive.OfficeExists(s, name) {
+			fmt.Printf("no office %q (n makes a new one)\n", name)
+			pause(in)
+			return false
+		}
+	}
+	if live := office.LiveOffice(c); live != "" && live != name {
+		fmt.Printf("office %s is running. Close it (its agents stop; folders, mail and memory stay)? Type y and Enter: ", live)
+		if l, ok := readLine(in); !ok || !strings.EqualFold(l, "y") {
+			return false
+		}
+		if _, err := office.CloseOffice(c, &hive.Hive{Root: hive.OfficeRoot(s, live)}); err != nil {
+			fmt.Println("close:", err)
+			pause(in)
+			return false
+		}
+	}
+	fmt.Printf("opening %s…\n", name)
+	h, msg, err := openOffice(c, name, project, ws, true)
+	if err != nil {
+		fmt.Println(err)
+		pause(in)
+		return false
+	}
+	toast(c, "Office "+name+" open", msg)
+	if then != "" && then != "open" && then != "manage" {
+		os.Setenv("SB_OFFICE", h.Name())
+		if err := runAction(c, h, then, pluginCtx{FocusedPaneCwd: cwd, WorkspaceID: ws}); err != nil {
+			toast(c, "Scranton Branch: "+then, err.Error())
+		}
+	}
+	return true
+}
+
+func pause(in *bufio.Reader) {
+	fmt.Print("press Enter to close")
+	_, _ = in.ReadString('\n')
+}

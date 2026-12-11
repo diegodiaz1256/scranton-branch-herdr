@@ -8,7 +8,8 @@ platforms = ["linux", "macos"]
 [[build]]
 command = ["./scripts/build.sh"]
 
-# One-shot: create the hive, restore the sidebar view, deliver pending mail.
+# One-shot, silent: restore the sidebar view. It starts no agent and opens
+# no pane: an office runs only after the human opens it (Office: open).
 [[startup]]
 command = ["./bin/sb", "init"]
 
@@ -23,6 +24,18 @@ command = ["./bin/sb", "route"]
 # asks one thing and exits. The roster, state, inbox and current task are
 # sidebar tokens ($sb_role, $sb_inbox, $sb_task, $sb_sandbox); news arrives
 # as herdr toasts. One view gathers it all: Office: manage.
+
+[[actions]]
+id = "open"
+title = "Office: open… (pick an office or make a new one)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "open"]
+
+[[actions]]
+id = "close"
+title = "Office: close (stop this office's agents, keep its data)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "close"]
 
 [[actions]]
 id = "manage"
@@ -98,6 +111,14 @@ title = "Scranton Branch"
 placement = "popup"
 width = "70%"
 height = 8
+command = ["./bin/sb", "popup"]
+
+[[panes]]
+id = "office"
+title = "Offices"
+placement = "popup"
+width = "80%"
+height = "60%"
 command = ["./bin/sb", "popup"]
 
 [[panes]]

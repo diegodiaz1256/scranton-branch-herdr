@@ -36,6 +36,9 @@ func registerHookCmds() {
 
 func cmdRoute(args []string) error {
 	c, h, err := openHive()
+	if errors.Is(err, hive.ErrNoOffice) {
+		return nil // no office open: nothing runs, nothing to route
+	}
 	if err != nil {
 		return err
 	}

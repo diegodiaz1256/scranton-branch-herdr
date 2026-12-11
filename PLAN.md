@@ -373,3 +373,48 @@ behaviour; invent nothing unless herdr forces it.
 - Temps (`spawn-requests/`), heartbeat standups, `humanQA` ASK board,
   usage-limit detection, cost breaker, deliverables/automations/skills
   pages, voice.
+
+## Revision 3: offices, nothing starts by itself
+
+From the user's own herdr:
+
+- **A typed shell line in agent panes.** Restart reused an old agent's
+  bare-shell pane and typed `exec sb run …` into it. Now a pane always
+  gets the supervisor as its command (`layout.apply` argv). A pane left
+  behind is closed first. Agent panes run `~/.local/bin/sb` when it exists;
+  `scripts/build.sh` refreshes a real copy there (a repo under `/mnt/c`
+  is slow on WSL).
+- **Claude's trust dialog on every god start.** The orchestrator action
+  used the focused pane's folder, here `$HOME`. Claude trusts `$HOME` only
+  per session, so the dialog came back on every resume. Now:
+  - God works in its own hive folder, like the original app's office folder.
+  - sb accepts the trust dialog for folders it owns, in Claude's config
+    (`projects[<dir>].hasTrustDialogAccepted`, atomic write). It never
+    does this for `$HOME` or the user's projects.
+  - A worker never starts in `$HOME`. It uses the office's project, else
+    its hive folder.
+  - A Claude session belongs to its folder, so a moved agent starts a
+    fresh session.
+- **Everything opened with herdr.** Offices, like the original app:
+  - `offices/<name>/hive` next to the old `hive/`, which becomes `default`.
+  - `offices.json` holds the workspace bindings and the open office.
+  - The open office is valid only for the herdr server that opened it.
+    The server's identity is its socket inode and time.
+  - The startup hook is silent. A supervisor starts its CLI only with a
+    one-shot start token from this server (written by a hire, a restart,
+    a message or Office: open), or in an office opened in this server.
+  - Otherwise it shows one line and waits for Enter or q.
+  - `sb route` is a no-op with no office open.
+  - Actions resolve the office from the workspace, else the picker opens.
+- **One office runs at a time.** herdr agent names are unique per server,
+  and hive ids are the herdr names. Running two offices at once would need
+  a name mapping, so opening another office asks to close the running one.
+
+Verified with the fake Claude in an isolated server (22 checks):
+- no office means no start, and the router does nothing;
+- `office new` starts god in its hive folder, trusted, with no typed line;
+- a hire takes its office from the workspace and works in the project;
+- after a server restart nothing runs and no office is open;
+- a restored supervisor shows the idle line;
+- a message starts god in that same pane;
+- close, then open, resumes god.

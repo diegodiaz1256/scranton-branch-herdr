@@ -152,7 +152,7 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 	if o.SbBin == "" {
 		o.SbBin = HireBin
 	}
-	return launch(c, h, o, "", false)
+	return launch(c, h, o, false)
 }
 
 // WriteMCPConfig writes agents/<name>/mcp.json: the sb MCP server plus the

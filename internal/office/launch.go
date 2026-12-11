@@ -97,7 +97,11 @@ func SupervisorAlive(h *hive.Hive, name string) bool {
 	if err != nil {
 		return false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return false
+	}
+	pid, err := strconv.Atoi(f[0])
 	if err != nil || pid <= 1 {
 		return false
 	}
@@ -272,10 +276,10 @@ func deadPane(c *herdr.Client, name, recorded string) string {
 var ErrNotMember = errors.New("not a hive agent")
 
 // Restart brings an offline agent back with the options it was hired with,
-// resuming its session (claude). A live agent is left alone. A Claude
-// agent's dead pane (the shell an old-style agent dropped to) is reused in
-// place; for other CLIs, whose sandbox wraps the pane, the dead pane is
-// closed and a fresh sandboxed one opens.
+// resuming its session (claude). A live agent is left alone; a supervisor
+// that is up (between two starts, or waiting on a restored pane) is told
+// to go. Otherwise a pane it left behind is closed and a fresh one opens
+// with the supervisor as its command.
 func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) (*Result, error) {
 	r, err := h.Role(name)
 	if err != nil {
@@ -296,40 +300,52 @@ func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) 
 			o.Model = off.Model
 		}
 	}
-	if recorded != "" && SupervisorAlive(h, name) {
-		// Its supervisor is starting it again (an /exit a moment ago):
-		// wait for that start and name it, never open a second pane.
-		if a := waitAgentInPane(c, recorded, timeout); a != nil {
-			Claim(c, h)
-			return &Result{Name: name, Pane: recorded, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "its supervisor restarted it"}, nil
-		}
-		return nil, fmt.Errorf("%s: its supervisor in pane %s is running but no agent came up", name, recorded)
-	}
 	o.Timeout = timeout
 	if o.SbBin == "" || HireBin != "" {
 		o.SbBin = HireBin
 	}
-	reuse := ""
-	if p := deadPane(c, name, recorded); p != "" {
-		if o.Kind == "claude" {
-			reuse = p
-		} else {
-			_ = c.PaneClose(p)
-		}
+	if pane := SupervisorPane(h, name); pane != "" {
+		recorded = pane
 	}
-	return launch(c, h, o, reuse, true)
+	if SupervisorAlive(h, name) {
+		// Its supervisor is up: between two starts (an /exit a moment ago)
+		// or waiting on a restored pane for the human. Let it go and name
+		// the agent it starts; never open a second pane on the session.
+		Activate(c, h)
+		_ = WriteGo(c, h, name)
+		if recorded != "" {
+			if a := waitAgentInPane(c, recorded, timeout); a != nil {
+				Claim(c, h)
+				return &Result{Name: name, Pane: recorded, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "its supervisor started it"}, nil
+			}
+		}
+		return nil, fmt.Errorf("%s: its supervisor (pane %s) is running but no agent came up", name, recorded)
+	}
+	// A pane it left behind (an old-style agent's bare shell) is closed: a
+	// fresh pane runs the supervisor as its command, so nothing is ever
+	// typed into a shell.
+	if p := deadPane(c, name, recorded); p != "" {
+		_ = c.PaneClose(p)
+	}
+	return launch(c, h, o, true)
 }
 
-// launch prepares the agent's folder and starts its supervisor in a new
-// tab, or (reuse) in an existing shell pane with exec.
-func launch(c *herdr.Client, h *hive.Hive, o HireOpts, reuse string, resume bool) (*Result, error) {
+// launch prepares the agent's folder and starts its supervisor as the
+// command of a new pane (a new tab in the office's workspace).
+func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, error) {
+	o.Cwd = AgentCwd(h, o)
+	if o.Cwd == h.AgentDir(o.Name) {
+		_ = os.MkdirAll(o.Cwd, 0o755)
+	}
 	pr, err := Prepare(h, o)
 	if err != nil {
 		return nil, err
 	}
 	h.Log(map[string]any{"kind": map[bool]string{true: "restart", false: "hire"}[resume], "agent": o.Name, "engine": o.Kind, "sandbox": pr.Mode, "cwd": pr.Cwd, "orchestrator": o.Orchestrator})
 	if o.Orchestrator {
-		_ = h.SetOffice(hive.Office{Orchestrator: o.Name, AllowUnsandboxed: o.Unsafe, Model: o.Model, Auto: o.Auto, StallSeconds: h.Office().StallSeconds})
+		_ = h.UpdateOffice(func(off *hive.Office) {
+			off.Orchestrator, off.AllowUnsandboxed, off.Model, off.Auto = o.Name, o.Unsafe, o.Model, o.Auto
+		})
 	}
 	spec := &LaunchSpec{Name: o.Name, Kind: o.Kind, Bin: binFor(o.Kind), Args: pr.Args, Env: pr.Env, Cwd: pr.Cwd, Opts: o}
 	spec.Opts.Timeout = 0
@@ -338,61 +354,57 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, reuse string, resume bool
 	}
 	prev, prevErr := LoadSpec(h, o.Name)
 	if o.Kind == "claude" {
+		// A Claude session belongs to its folder: a different folder than
+		// last time (god moved off $HOME) starts a fresh session.
+		sameCwd := prevErr == nil && (prev.Cwd == "" || prev.Cwd == pr.Cwd)
 		switch {
-		case resume && prevErr == nil && prev.SessionID != "":
+		case resume && sameCwd && prev.SessionID != "":
 			spec.SessionID = prev.SessionID
-		case resume && prevErr == nil && prev.Continue:
+		case resume && sameCwd && prev.Continue:
 			spec.Continue = true
-		case resume && prevErr != nil:
+		case resume && prevErr != nil && legacyCwd(h, o.Name) == pr.Cwd && !cwdShared(h, o.Name, pr.Cwd):
 			// Legacy agent: no session id on record. --continue resumes the
 			// folder's latest session, unless another agent shares the folder.
-			spec.Continue = !cwdShared(h, o.Name, pr.Cwd)
+			spec.Continue = true
 		default:
 			spec.SessionID = newUUID()
 		}
-	}
-	_ = os.Remove(StopPath(h, o.Name))
-	run := []string{o.SbBin, "run", "--hive", h.Root, o.Name}
-	res := &Result{Name: o.Name, Sandbox: pr.Mode}
-	if reuse != "" {
-		spec.Pane = reuse
-		if err := SaveSpec(h, spec); err != nil {
-			return nil, err
-		}
-		line := "exec"
-		for _, a := range run {
-			line += " " + shellQuote(a)
-		}
-		if err := c.Call("pane.send_text", map[string]any{"pane_id": reuse, "text": line + "\r"}, nil); err != nil {
-			return nil, fmt.Errorf("restarting in pane %s: %w", reuse, err)
-		}
-		res.Pane, res.Note = reuse, "resumed in its old pane"
-	} else {
-		ws := o.Workspace
-		if ws == "" {
-			ws = os.Getenv("HERDR_WORKSPACE_ID")
-		}
-		if ws == "" {
-			if list, err := c.Workspaces(); err == nil && len(list) > 0 {
-				ws = list[0]
-			} else if ws, err = c.WorkspaceCreate(pr.Cwd, "office"); err != nil {
-				return nil, err
+		if strings.HasPrefix(pr.Cwd, h.Root+string(filepath.Separator)) {
+			// A folder sb owns (the agent's hive folder): accept Claude's
+			// trust dialog for it, so a start never blocks on it.
+			if err := TrustClaudeFolder(h, pr.Cwd); err != nil {
+				h.Log(map[string]any{"kind": "trust-failed", "agent": o.Name, "error": err.Error()})
 			}
 		}
-		// Save first (the supervisor reads it at once), then record the pane.
-		if err := SaveSpec(h, spec); err != nil {
-			return nil, err
-		}
-		pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: append(append([]string{}, pr.PaneCmd...), run...), Cwd: pr.Cwd, Env: pr.Env, Label: o.Name})
-		if err != nil {
-			return nil, fmt.Errorf("opening a pane: %w", err)
-		}
-		spec.Pane = pane
-		if err := SaveSpec(h, spec); err != nil {
-			return nil, err
-		}
-		res.Pane = pane
 	}
+	_ = os.Remove(StopPath(h, o.Name))
+	Activate(c, h)
+	if err := WriteGo(c, h, o.Name); err != nil {
+		return nil, err
+	}
+	run := []string{o.SbBin, "run", "--hive", h.Root, o.Name}
+	res := &Result{Name: o.Name, Sandbox: pr.Mode}
+	ws := officeWorkspace(c, h, o.Workspace)
+	if ws == "" {
+		var err error
+		if ws, err = c.WorkspaceCreate(pr.Cwd, h.Name()); err != nil {
+			return nil, err
+		}
+		BindOffice(c, h, ws)
+	}
+	// Save first (the supervisor reads it at once), then record the pane.
+	if err := SaveSpec(h, spec); err != nil {
+		return nil, err
+	}
+	pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: append(append([]string{}, pr.PaneCmd...), run...), Cwd: pr.Cwd, Env: pr.Env, Label: o.Name})
+	if err != nil {
+		return nil, fmt.Errorf("opening a pane: %w", err)
+	}
+	spec.Pane = pane
+	if err := SaveSpec(h, spec); err != nil {
+		return nil, err
+	}
+	res.Pane = pane
 	timeout := o.Timeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second

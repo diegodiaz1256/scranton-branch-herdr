@@ -27,7 +27,7 @@ case "${1:-}" in
     echo "$SOCK"
     ;;
   env)
-    echo "export HOME=$SBTEST_HOME HERDR_SOCKET_PATH=$SOCK SB_TEST_SOCKET=$SOCK"
+    echo "export HOME=$SBTEST_HOME HERDR_SOCKET_PATH=$SOCK SB_TEST_SOCKET=$SOCK SB_OFFICE=${SB_OFFICE:-default}"
     ;;
   down)
     h session stop sbtest >/dev/null 2>&1 || HOME="$SBTEST_HOME" herdr session stop sbtest >/dev/null 2>&1 || true

@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -101,13 +100,19 @@ func toast(c *herdr.Client, title, body string) {
 // errors go to a herdr toast.
 func cmdAction(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: sb action <manage|orchestrator|hire|message-god|message-agent|inbox|fire|status|memory|connectors|stop-all>")
-	}
-	c, h, err := openHive()
-	if err != nil {
-		return err
+		return errors.New("usage: sb action <open|close|manage|review-hires|orchestrator|hire|message-god|message-agent|inbox|fire|status|memory|connectors|stop-all>")
 	}
 	p := readPluginCtx()
+	c, h, err := openHive()
+	if args[0] == "open" || errors.Is(err, hive.ErrNoOffice) {
+		// No office for this workspace yet: the human picks one, then the
+		// action runs in it.
+		return openPopup(c, "office", p, map[string]string{"SB_POPUP": "office", "SB_THEN": args[0]})
+	}
+	if err != nil {
+		toast(c, "Scranton Branch: "+args[0], err.Error())
+		return err
+	}
 	err = runAction(c, h, args[0], p)
 	if err != nil {
 		toast(c, "Scranton Branch: "+args[0], err.Error())
@@ -118,29 +123,15 @@ func cmdAction(args []string) error {
 func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 	switch id {
 	case "orchestrator":
-		god := h.Office().Orchestrator
-		if a, err := c.AgentGet(god); err == nil && a != nil && a.Name == god {
-			toast(c, "Orchestrator already running", god+" is "+a.Status+" (pane "+a.PaneID+")")
-			_ = c.Call("agent.focus", map[string]any{"target": god}, nil)
-			return nil
-		}
-		if _, err := h.Role(god); err == nil {
-			// Hired before and offline now (it quit, or its pane is a bare
-			// shell): bring it back, resuming its session.
-			res, err := office.Restart(c, h, god, 60*time.Second)
-			if err != nil {
-				return err
-			}
-			toast(c, "Orchestrator resumed", fmt.Sprintf("%s: %s (%s)", res.Name, res.Status, res.Note))
-			return nil
-		}
-		o := &office.HireOpts{Name: god, Role: "orchestrator", Orchestrator: true, Cwd: p.cwd(), Workspace: p.WorkspaceID, Timeout: 60 * time.Second, SbBin: sbBin()}
-		res, err := office.Hire(c, h, *o)
+		office.BindOffice(c, h, p.WorkspaceID)
+		msg, err := startOrchestrator(c, h, p.WorkspaceID)
 		if err != nil {
 			return err
 		}
-		toast(c, "Orchestrator started", fmt.Sprintf("%s: %s, sandbox %s", res.Name, res.Status, res.Sandbox))
+		toast(c, "Orchestrator · office "+h.Name(), msg)
 		return nil
+	case "close":
+		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "office-close", "SB_OFFICE": h.Name()})
 	case "hire":
 		return openPopup(c, "hire", p, nil)
 	case "message-god":
@@ -207,12 +198,33 @@ func cmdPopup(args []string) error {
 	if len(args) > 1 {
 		target = args[1]
 	}
+	in := bufio.NewReader(os.Stdin)
+	if mode == "office" {
+		c := herdr.New()
+		office.HireBin = sbBin()
+		officePicker(c, in, os.Getenv("SB_WORKSPACE"), os.Getenv("SB_CWD"), os.Getenv("SB_THEN"))
+		return nil
+	}
 	c, h, err := openHive()
 	if err != nil {
+		fmt.Println(err)
+		pause(in)
 		return err
 	}
-	in := bufio.NewReader(os.Stdin)
 	switch mode {
+	case "office-close":
+		fmt.Printf("\x1b[1mClose office %s?\x1b[0m Its agents stop; folders, mail and memory stay. Nothing of it starts until you open it again.\n\nType y and Enter to confirm: ", hive.Clean(h.Name(), 32))
+		line, ok := readLine(in)
+		if !ok || !strings.EqualFold(line, "y") {
+			return nil
+		}
+		stopped, err := office.CloseOffice(c, h)
+		if err != nil {
+			toast(c, "Close office", err.Error())
+			return nil
+		}
+		toast(c, "Office "+h.Name()+" closed", fmt.Sprintf("%d agent(s) stopped", len(stopped)))
+		return nil
 	case "send":
 		if target == "" {
 			target = "god"

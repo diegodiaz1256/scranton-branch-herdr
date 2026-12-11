@@ -24,17 +24,66 @@ func registerAgentCmds() {
 	register("sandbox", "show which OS sandbox agents would get here", cmdSandbox)
 }
 
-// openHive opens the hive of the herdr session sb talks to.
+// openHive opens the hive of the office this command is for (officeRoot).
 func openHive() (*herdr.Client, *hive.Hive, error) {
 	c := herdr.New()
-	h, err := hive.Open(hive.DefaultRoot(herdr.SessionName(c.Socket)))
 	office.HireBin = sbBin()
+	root, err := officeRoot(c)
+	if err != nil {
+		return c, nil, err
+	}
+	h, err := hive.Open(root)
 	return c, h, err
 }
 
+// officeRoot finds the office a command is for, never a hidden default:
+// SB_HIVE (agents, supervisors), SB_OFFICE, the office bound to the
+// workspace (a popup's, the plugin action's, the pane's), the office open
+// in this herdr server, an office whose agents are running. Else
+// hive.ErrNoOffice: the human picks one (Office: open).
+func officeRoot(c *herdr.Client) (string, error) {
+	if r := os.Getenv("SB_HIVE"); r != "" {
+		return r, nil
+	}
+	s := office.Session(c)
+	if n := os.Getenv("SB_OFFICE"); n != "" {
+		if !hive.NameRe.MatchString(n) {
+			return "", fmt.Errorf("bad office name %q", n)
+		}
+		if n != hive.DefaultOffice && !hive.OfficeExists(s, n) {
+			return "", fmt.Errorf("no office %q (sb office new %s --project DIR)", n, n)
+		}
+		return hive.OfficeRoot(s, n), nil
+	}
+	for _, ws := range []string{os.Getenv("SB_WORKSPACE"), readPluginCtx().WorkspaceID, os.Getenv("HERDR_WORKSPACE_ID")} {
+		if n := hive.OfficeForWorkspace(s, ws); n != "" {
+			return hive.OfficeRoot(s, n), nil
+		}
+	}
+	if n := hive.ActiveOffice(s, c.ServerID()); n != "" {
+		return hive.OfficeRoot(s, n), nil
+	}
+	if n := office.LiveOffice(c); n != "" {
+		// Agents of this office run (started before offices existed): it
+		// is the open one.
+		_ = hive.SetActive(s, n, c.ServerID())
+		return hive.OfficeRoot(s, n), nil
+	}
+	return "", hive.ErrNoOffice
+}
+
+// sbBin is the sb binary agents are configured with: SB_BIN, else the
+// stable ~/.local/bin/sb when it exists (scripts/build.sh installs a copy
+// there: on WSL a repo under /mnt/c is slow to start from), else this one.
 func sbBin() string {
 	if p := os.Getenv("SB_BIN"); p != "" {
 		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		p := filepath.Join(home, ".local", "bin", "sb")
+		if st, err := os.Stat(p); err == nil && st.Mode()&0o111 != 0 {
+			return p
+		}
 	}
 	p, err := os.Executable()
 	if err != nil {

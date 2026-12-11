@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
+	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
 )
@@ -55,10 +56,19 @@ func cmdRun(args []string) error {
 	}
 	pidFile := office.PidPath(h, name)
 	_ = os.MkdirAll(filepath.Dir(pidFile), 0o755)
-	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+" "+os.Getenv("HERDR_PANE_ID")+"\n"), 0o644)
 	defer os.Remove(pidFile)
 	tty := term.IsTerminal(0)
 	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
+	c := herdr.New()
+	// Started by sb (a hire, a restart, a message) or in an office the human
+	// opened in this herdr server: go. Otherwise herdr's session restore
+	// brought the pane back: nothing starts until the human says so.
+	if !office.TakeGo(c, h, name) && !office.IsActive(c, h) {
+		if !waitForHuman(c, h, name, tty) {
+			return nil
+		}
+	}
 	var exits []time.Time
 	started := false
 	for {
@@ -117,6 +127,36 @@ func cmdRun(args []string) error {
 		fmt.Printf("\r\n\x1b[33m%s exited — resuming in %s.\x1b[0m Press q or Ctrl-C to really quit (it goes offline; a message to it starts it again).\r\n", name, resumeDelay)
 		if k := waitKey(tty, resumeDelay); k == 'q' || k == 3 {
 			return nil
+		}
+	}
+}
+
+// waitForHuman is a restored pane's idle screen: one line, then wait for
+// Enter (start, resumed), q / Ctrl-C (close the pane), or sb starting it
+// (a message, Office: open, r in Office: manage). false: do not start.
+func waitForHuman(c *herdr.Client, h *hive.Hive, name string, tty bool) bool {
+	fmt.Printf("\x1b[H\x1b[2J%s · office %s — press Enter to resume, q to close\r\n", name, h.Name())
+	for {
+		if office.Stopped(h, name) {
+			return false
+		}
+		if office.TakeGo(c, h, name) || office.IsActive(c, h) {
+			return true
+		}
+		if !tty {
+			time.Sleep(time.Second)
+			continue
+		}
+		switch waitKey(tty, time.Second) {
+		case '\r', '\n':
+			if live := office.LiveOffice(c); live != "" && live != h.Name() {
+				fmt.Printf("office %s is running: close it first (Office: close), then press Enter here\r\n", live)
+				continue
+			}
+			office.Activate(c, h)
+			return true
+		case 'q', 3, 4:
+			return false
 		}
 	}
 }

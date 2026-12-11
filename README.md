@@ -36,14 +36,44 @@ Run these from a pane inside herdr, or set `HERDR_SESSION` or
 `HERDR_SOCKET_PATH`.
 
 ```sh
-sb orchestrator --cwd ~/project          # god, in its own tab
-sb hire jim --role "backend dev" --cwd ~/project
+sb office new acme --project ~/project   # an office (its own hive), god starts
+sb hire jim --role "backend dev"         # works in the office's project
+sb hire bob --role reviewer --cwd ~/other-repo
 sb hire pam --kind codex --role tester   # any herdr agent kind
 sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search jwt
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
+sb office list | open <name> | close     # offices of this herdr session
 ```
+
+### Offices
+
+Like the original app, each office is its own hive (its own god, workers,
+mail and memory), named after a project and bound to a herdr workspace.
+**Nothing starts when herdr opens.** The startup hook only restores the
+sidebar view. An agent pane that herdr's session restore brings back shows
+one line, `god · office acme — press Enter to resume, q to close`, and
+waits. It starts when you press Enter, when you message it, or when you
+open its office.
+
+- **Office: open…** (palette, or `sb office open`) lists the offices with
+  their agent count and last use, plus `n` for a new one (name and project
+  folder). Opening one binds the focused workspace to it and starts or
+  resumes its orchestrator.
+- **Office: close** stops the office's agents. Folders, mail and memory
+  stay.
+- Every other action uses the office of the focused workspace. With none,
+  it opens the picker first. There is no hidden default office.
+- The office from before offices existed is listed as `default`.
+- One office runs at a time, because herdr agent names are unique per
+  server. Opening another one asks to close the running one first.
+
+The orchestrator works in its own hive folder, never in `$HOME`. sb
+accepts Claude's trust dialog for that folder in Claude's config
+(`projects[<dir>].hasTrustDialogAccepted`). It does this only for folders
+sb owns. Workers work in the folder you give them, else in the office's
+project. Claude asks once to trust a project folder of yours, as usual.
 
 ## Manage it from herdr's UI
 
@@ -54,8 +84,10 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 
 | Action (`scranton-branch.<id>`) | Context | What it does |
 |---|---|---|
+| `open` | workspace, pane | Pick an office or make a new one (see Offices) |
+| `close` | workspace, pane | Confirm, then stops the office's agents (data stays) |
 | `manage` | workspace, pane | The Office view (below) |
-| `orchestrator` | workspace | Starts god in the focused folder; a toast if it already runs |
+| `orchestrator` | workspace | Starts or resumes the office's god; a toast if it already runs |
 | `hire` | workspace | Popup: name, engine, role, goal, folder |
 | `message-god` | workspace, selection | Popup with one line for god; with a selection, sends it as is |
 | `message-agent` | pane, selection | Same, to the agent in the focused pane |
@@ -68,7 +100,9 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 
 ### Office: manage
 
-A large popup (`sb manage`), refreshed every second: the roster (god first;
+A large popup (`sb manage`), refreshed every second, for the focused
+workspace's office (its name in the header; the picker first if there is
+none): the roster (god first;
 agent, role, engine/model, state including `offline`, unread mail plus
 queued chat, sandbox, current task) and the latest messages for you. Keys
 on the selected row:
@@ -82,6 +116,7 @@ on the selected row:
 | r | offline: restart, resuming the session; idle: restart and continue (confirm) |
 | f | fire (confirm) |
 | a / o | hire / start or resume the orchestrator |
+| O | switch office (the picker) |
 | s / c | shared memory / connectors |
 | x | stop every agent (confirm) |
 | q / Esc | close |
@@ -111,6 +146,18 @@ config check` and reload with prefix+shift+r). These keys do not collide
 with herdr 0.9.5's defaults:
 
 ```toml
+[[keys.command]]
+key = "prefix+u"
+type = "plugin_action"
+command = "scranton-branch.open"
+description = "office: open (pick an office)"
+
+[[keys.command]]
+key = "prefix+shift+u"
+type = "plugin_action"
+command = "scranton-branch.close"
+description = "office: close"
+
 [[keys.command]]
 key = "prefix+d"
 type = "plugin_action"
@@ -191,8 +238,15 @@ rows = [["state_icon", "agent", "$sb_inbox"], ["$sb_role", "$sb_task"]]
 | Shared memory | One SQLite database with an FTS5 index in the hive (pure Go). |
 | Connectors | `connectors.json` lists external MCP servers. Each one is written into the `mcp.json` of the agents allowed to use it, and the CLI loads it natively. |
 
-The hive is in `~/.local/state/scranton-branch-herdr/<session>/hive`. To put
-it elsewhere, set `SB_HIVE` or `SB_HOME`.
+Offices live in `~/.local/state/scranton-branch-herdr/<session>/`: the
+`default` office in `hive/`, the others in `offices/<name>/hive/`, and the
+workspace bindings plus the open office in `offices.json`. To put them
+elsewhere, set `SB_HOME`. `SB_OFFICE=<name>` picks an office for one
+command, and `SB_HIVE` points at a hive directly.
+
+Agent panes run `~/.local/bin/sb` when it exists. `scripts/build.sh`
+refreshes a copy there, because on WSL a repo under `/mnt/c` is slow to
+start from.
 
 Each agent writes only in its working folder, its own hive folder, the
 hive's `research/` and the temp dir. God can also write `board.md` and
