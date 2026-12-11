@@ -534,8 +534,8 @@ func cmdManage(args []string) error {
 			if !confirm("Restart "+hive.Clean(name, 32)+" and continue its session?", ht) {
 				continue
 			}
-			// The supervisor starts it again, resumed, when the CLI exits.
-			if err := c.AgentPrompt(name, "/exit", 0); err != nil {
+			// Its supervisor ends the CLI (any engine) and starts it again, resumed.
+			if err := office.Recycle(h, name); err != nil {
 				setStatus("restart: " + err.Error())
 			} else {
 				setStatus(name + " is restarting, resuming its session")

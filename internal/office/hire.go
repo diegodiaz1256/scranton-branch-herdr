@@ -127,6 +127,9 @@ func SandboxFor(kind string, unsafe bool) (string, error) {
 		return "", fmt.Errorf("%w for a %s agent on %s: refusing to start it unsandboxed.\n%s\n(To run it anyway, knowingly without an OS sandbox, pass --unsafe-no-sandbox: the tool guard still applies, but its shell tool is refused.)",
 			ErrNoSandbox, kind, runtime.GOOS, sandbox.InstallHint())
 	}
+	if err := sandbox.Probe(); err != nil {
+		return "", fmt.Errorf("%w for a %s agent: %v", ErrNoSandbox, kind, err)
+	}
 	if kind == "claude" {
 		return "claude-native", nil
 	}

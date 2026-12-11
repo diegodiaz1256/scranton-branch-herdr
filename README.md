@@ -27,8 +27,10 @@ sudo apt install -y bubblewrap socat     # Fedora: dnf, Arch: pacman -S
 bin/sb sandbox                           # shows what agents will get
 ```
 
-Optional: `herdr integration install claude` lets herdr resume Claude
-sessions after a server restart.
+Do not let herdr resume sb's agents itself (`herdr integration install
+claude` with `resume_agents_on_restore`): herdr would start a bare `claude
+--resume`, without sb's `--settings` and `--mcp-config`, so without the
+sandbox, the tool guard or the hive tools. sb resumes its agents itself.
 
 ## Use
 
@@ -52,10 +54,13 @@ sb office list | open <name> | close     # offices of this herdr session
 Like the original app, each office is its own hive (its own god, workers,
 mail and memory), named after a project and bound to a herdr workspace.
 **Nothing starts when herdr opens.** The startup hook only restores the
-sidebar view. An agent pane that herdr's session restore brings back shows
-one line, `god · office acme — press Enter to resume, q to close`, and
-waits. It starts when you press Enter, when you message it, or when you
-open its office.
+sidebar view. After a herdr server restart, herdr 0.9.5 brings agent
+panes back as plain shells (it does not re-run their command); `Office:
+open` (or a message to an agent) starts them again in fresh panes,
+resumed. A pane whose `sb run` herdr does re-run shows one line,
+`god · office acme — press Enter to resume, q to close`, and waits.
+It starts when you press Enter, when you message it, or when you open its
+office.
 
 - **Office: open…** (palette, or `sb office open`) lists the offices with
   their agent count and last use, plus `n` for a new one (name and project

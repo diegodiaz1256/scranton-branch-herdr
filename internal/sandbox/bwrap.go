@@ -14,10 +14,14 @@
 package sandbox
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Profile is what one agent may touch (Linux paths, as the agent sees them).
@@ -211,4 +215,32 @@ func InstallHint() string {
 	return "Install bubblewrap (no sudo is done for you):\n" +
 		"  Ubuntu/Debian/WSL: sudo apt update && sudo apt install -y bubblewrap socat\n" +
 		"  Fedora: sudo dnf install bubblewrap socat   Arch: sudo pacman -S bubblewrap socat"
+}
+
+var (
+	probeOnce sync.Once
+	probeErr  error
+)
+
+// Probe runs a trivial sandbox once (Linux: `bwrap --ro-bind / / true`):
+// bwrap can be installed and still unusable (user namespaces blocked by
+// AppArmor, a container without them). nil elsewhere.
+func Probe() error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	probeOnce.Do(func() {
+		p, err := exec.LookPath("bwrap")
+		if err != nil {
+			probeErr = err
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, p, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true").CombinedOutput()
+		if err != nil {
+			probeErr = fmt.Errorf("bubblewrap cannot create a sandbox here (%v: %s). On Ubuntu 24.04+ AppArmor blocks unprivileged user namespaces: see https://github.com/containers/bubblewrap/issues/505", err, strings.TrimSpace(string(out)))
+		}
+	})
+	return probeErr
 }
