@@ -50,7 +50,8 @@ sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search "how do we sign tokens"   # semantic with mempalace, else keywords
 sb memory status                         # which mode, and why
-sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
+sb connectors catalog                    # presets: GitHub, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
+sb connectors add github --preset github --agent jim   # asks for the token (or --set KEY=op://…)
 sb office list | open <name> | close     # offices of this herdr session
 sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
@@ -191,7 +192,7 @@ dialog closes it. `:` or Ctrl+K opens a command palette with every action
 | 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read |
-| 9 Connectors | the office's MCP servers | n add · d remove |
+| 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
@@ -352,6 +353,52 @@ rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limi
 ```
 
 `stop-all` has no key on purpose: run it from the palette.
+
+## Connectors
+
+MCP servers and REST APIs for the agents, as in Scranton Branch
+(`mcpCatalog.ts`, `mcpGateway.ts`, `integrationBroker.ts`, `envVault.ts`).
+Agents use a connector's tools; they never see its keys.
+
+```sh
+sb connectors catalog                          # presets and what each needs (* = secret)
+sb connectors add gh --preset github --agent jim          # missing values are asked for (no echo)
+sb connectors add lin --preset linear --set Authorization=op://Dev/Linear/key
+sb connectors add db --preset postgres --set DATABASE_URI=env:STAGING_DB_URL
+sb connectors add api --rest https://api.example.com/v1 --token op://Dev/api/key --method POST --host uploads.example.com
+sb connectors add my --secret API_KEY=... --env REGION=eu -- npx -y some-mcp-server
+sb connectors grant gh pam · revoke gh jim · edit gh --set KEY=VALUE
+sb connectors test gh · show gh · list · log · remove gh
+```
+
+- **Secrets** are a literal (kept 0600 under
+  `~/.local/state/scranton-branch-herdr/secrets/<office>/`, a folder every
+  agent's sandbox and guard hide), `env:NAME` (read where the gateway runs)
+  or a 1Password reference `op://vault/item/field` (`op read` when used,
+  never stored). Values that look like keys (`*_TOKEN`, `ghp_…`,
+  `Bearer …`, `postgres://u:p@…`) are treated as secrets. Every output
+  (lists, tests, the gateway's answers and log) masks them, also base64-,
+  URL- and JSON-encoded.
+- **Gateway.** A connector with a key runs behind the office's gateway
+  (`sb mcp-gateway`, started by sb outside every sandbox, a unix socket
+  under the state folder). The agent's MCP config (Claude, Codex, Gemini)
+  names `sb connector-exec <id>`, a stdio bridge that presents the agent's
+  own token (0600, readable only by that agent). The gateway checks the
+  grant on every connection, starts the stdio server with its keys in the
+  server's environment only, or calls the remote MCP server with the auth
+  headers added (JSON or SSE answers, session kept). A keyless stdio
+  server still runs as the agent's child; a keyless remote one is named by
+  URL. Firing an agent deletes its token.
+- **REST broker.** REST connectors reach the agents as one MCP server,
+  `sb-integrations`: `integration_list` and
+  `integration_request(integration, method, path, body, headers)`. sb adds
+  the credential (bearer, a header, basic, GitHub); the path stays under
+  the base URL (a full URL only to a host the connector lists); reads only
+  unless the connector allows more methods (GraphQL queries and search
+  POSTs count as reads); redirects are not followed; answers are capped at
+  256 KB and masked; the log keeps who, what, method, path and status.
+- **Test** starts the server (or calls the API) with its keys in sb's own
+  process and saves the result: the list shows reachable or failing.
 
 ## Skills
 
@@ -517,7 +564,7 @@ agent seen working again, or a prompt it accepts, is no longer limited.
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
 | `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember` and `memory_search`. God also gets `hire_request`. |
 | Shared memory | `memory.db`, SQLite with an FTS5 index in the hive (pure Go), always there; and, when MemPalace is installed, a semantic palace per office (`hive/palace`). See [Semantic memory](#semantic-memory-mempalace). |
-| Connectors | The office's external MCP servers, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). A local server runs as `sb connector-exec <id>`, which injects its env (tokens) at start from that agent's own 0600 copy, so no token is written into the hive. A remote server's headers go into the agent's own `mcp.json` (0600, hidden from the other agents). |
+| Connectors | The office's MCP servers and REST APIs, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). Keyed ones run behind the office's MCP gateway (`sb mcp-gateway`); agents reach them through `sb connector-exec <id>` with a per-agent token and never hold a key. See Connectors. |
 
 Offices live in `~/.local/state/scranton-branch-herdr/<session>/`: the
 `default` office in `hive/`, the others in `offices/<name>/hive/`, and the
