@@ -147,7 +147,8 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 |---|---|---|
 | `open` | workspace, pane | Pick an office or make a new one (see Offices) |
 | `close` | workspace, pane | Confirm, then stops the office's agents (data stays) |
-| `manage` | workspace, pane | The Office view (below) |
+| `manage` | workspace, pane | The Office view (below), as a popup |
+| `dashboard` | workspace, pane | The same view live in a tab of its own (stays open) |
 | `orchestrator` | workspace | Starts or resumes the office's god; a toast if it already runs |
 | `hire` | workspace | Popup: name, engine, role, goal, folder |
 | `message-god` | workspace, selection | Popup with one line for god; with a selection, sends it as is |
@@ -176,7 +177,8 @@ on the selected row:
 | Key | Does |
 |---|---|
 | ↑ ↓ / j k | select |
-| Enter | focus the agent's pane (closes the view) |
+| Enter | focus the agent's pane (the popup closes; the dashboard stays) |
+| 1-4 / Tab | switch view: Agents, Activity, Conversations, Tasks & Deliverables |
 | m | message: typed into its session as chat; offline agents start first |
 | t | steer: a one-line note it gets mid-turn, before its mail (idle: its next prompt) |
 | h | halt its turn (it stays up; HALTED); on a HALTED row, unhalt (the breaker's halt stays) |
@@ -191,6 +193,42 @@ on the selected row:
 
 The roster scrolls to keep the selection visible, columns follow the popup's
 width (narrow popups drop sandbox, then cost, then engine), and the key help wraps.
+
+### Office: dashboard (and the views of Office: manage)
+
+`Office: manage` (prefix+d, a popup) and `Office: dashboard` (the same view
+in a herdr tab of its own, live; Enter focuses an agent and the tab stays
+open, `q` closes it) have four views, switched with `1`-`4` or Tab /
+Shift-Tab:
+
+1. **Agents**: the roster above. While an agent works, its TASK cell shows
+   what it does now (`▸ Bash go test ./... · 2m13s`: the current tool and
+   its file, command or pattern, and how long the turn has run). Below the
+   roster, the selected agent: what it does, the last line it said (for
+   engines without hooks, the last line of its screen) and its last mail
+   each way.
+2. **Activity**: every agent's turns, tool calls, refusals and mail, newest
+   first. Enter focuses that agent, `m` messages it.
+3. **Conversations**: hive mail grouped by conversation: status (`open`:
+   a request, query or proposal nobody answered yet; `answered`; `info`),
+   when, who asked whom, how many messages, subject; ★ marks threads with
+   you. Enter reads the whole thread (scroll with ↑↓, PgUp/PgDn), `r`
+   replies as you, in the thread (an answer to a question, else a request).
+4. **Tasks & Deliverables**: the cards of `tasks.json` (doing, blocked,
+   todo, backlog, done, cancelled; owner, priority) and the files under
+   `research/`, newest first. Enter on a card shows all its fields; on a
+   file opens it in a pane beside (`$PAGER`, `less` by default; `q` closes
+   it). `.html`, `.pdf` and images open with the desktop app (`wslview`,
+   `explorer.exe` from WSL, `xdg-open`, `open`); `o` does that for any
+   file, `d` opens the file's folder.
+
+The activity comes from each agent's hook: `sb hook` appends one line per
+prompt, tool call, refusal and stop to `agents/<name>/activity.jsonl` in
+the agent's own folder (bounded: about 200 lines). The dashboard reads only
+small files every second (the tails of those feeds and of `log.jsonl`, the
+mail folders with each message parsed once, `tasks.json`, a shallow walk of
+`research/`). While it runs it also sets a `$sb_doing` sidebar token on
+each working agent (its current tool and target).
 
 Messages from you (`m`, the message actions, `sb send`) are one chat turn:
 newlines become spaces and text past 4000 characters is cut, with a
@@ -212,7 +250,8 @@ What herdr shows natively:
 - Sidebar tokens on each agent's pane: `$sb_role`, `$sb_inbox` (unread
   mail), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
   `$sb_cost` (its spend today) and `$sb_limit` (`halted`, or
-  `limited→15:00`). The plugin's agent view sorts agents with mail first.
+  `limited→15:00`), and `$sb_doing` (what it is doing now, set while the
+  dashboard runs). The plugin's agent view sorts agents with mail first.
 - Toasts: mail written to `human` or flagged `needs_human` (it also lands in
   `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), and
   a stalled office.

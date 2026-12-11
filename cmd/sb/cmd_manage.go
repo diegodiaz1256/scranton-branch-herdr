@@ -30,7 +30,8 @@ import (
 )
 
 func registerManageCmds() {
-	register("manage", "Office: manage (the popup view: roster, notes and per-agent actions)", cmdManage)
+	register("manage", "Office: manage (the popup view: roster, activity, conversations, tasks; --dashboard: a tab of its own)", cmdManage)
+	register("view", "show a file in $PAGER or a folder listing (the dashboard's viewer pane)", cmdView)
 }
 
 // manageRow is one roster line.
@@ -125,9 +126,9 @@ func manageNotes(h *hive.Hive, max int) []manageNote {
 // manageHelp is the key help, full and short; it wraps to the width and
 // falls back to the short form when the full one needs more than 3 lines.
 var manageHelp = [2][]string{
-	{"↑↓/jk select", "Enter focus pane", "m message", "t steer mid-turn", "h halt/unhalt", "i inbox", "r restart/resume", "f fire",
+	{"1-4/Tab view", "↑↓/jk select", "Enter focus pane", "m message", "t steer mid-turn", "h halt/unhalt", "i inbox", "r restart/resume", "f fire",
 		"a hire", "o orchestrator", "O switch office", "s memory", "c connectors", "x stop all", "q/Esc close"},
-	{"↑↓ sel", "⏎ focus", "m msg", "t steer", "h halt", "i inbox", "r restart", "f fire", "a hire", "o god", "O office",
+	{"1-4/Tab", "↑↓ sel", "⏎ focus", "m msg", "t steer", "h halt", "i inbox", "r restart", "f fire", "a hire", "o god", "O office",
 		"s mem", "c conn", "x stop", "q quit"},
 }
 
@@ -198,18 +199,22 @@ type manageLayout struct {
 	hireLines            int // hire requests shown (0: none waiting)
 	noteLines, rowsAvail int
 	showNotes            bool
+	detailLines          int // the selected agent's block (0: none)
 	promptRow            int // 1-based: the status line, where prompts go
 }
 
-func layoutManage(nHires, nRows, nNotes, width, height int) manageLayout {
-	l := manageLayout{help: helpLines(width - 1), hireLines: min(nHires, 5), noteLines: max(min(nNotes, 5), 1), showNotes: true}
-	// Title, blank, [hires title, hires, blank], header, rows, blank,
-	// [notes title, notes, blank], status, help. Notes shrink first, then
-	// the hire list, then the notes go.
+func layoutManage(nHires, nRows, nNotes, nDetail, width, height int) manageLayout {
+	l := manageLayout{help: helpLines(width - 1), hireLines: min(nHires, 5), noteLines: max(min(nNotes, 5), 1), showNotes: true, detailLines: nDetail}
+	// Title, tab bar, [hires title, hires, blank], header, rows, blank,
+	// [detail, blank], [notes title, notes, blank], status, help. Notes
+	// shrink first, then the detail, then the hire list, then the notes go.
 	fixed := func() int {
 		f := 5 + len(l.help)
 		if l.hireLines > 0 {
 			f += 2 + l.hireLines
+		}
+		if l.detailLines > 0 {
+			f += 1 + l.detailLines
 		}
 		if l.showNotes {
 			f += 2 + l.noteLines
@@ -220,11 +225,17 @@ func layoutManage(nHires, nRows, nNotes, width, height int) manageLayout {
 	for height-fixed() < want && l.noteLines > 1 {
 		l.noteLines--
 	}
+	for height-fixed() < want && l.detailLines > 1 {
+		l.detailLines--
+	}
 	for height-fixed() < want && l.hireLines > 1 {
 		l.hireLines--
 	}
 	if height-fixed() < min(want, 3) {
 		l.showNotes = false
+	}
+	if height-fixed() < min(want, 3) {
+		l.detailLines = 0
 	}
 	for height-fixed() < 1 && len(l.help) > 1 {
 		l.help = l.help[:len(l.help)-1] // a tiny popup: less help
@@ -257,9 +268,28 @@ func orDefaultStr(s, d string) string {
 // requests first, then the roster; both lists scroll to keep it visible.
 // Pure: no I/O, so it is tested.
 func renderManage(session string, hires []office.PendingHire, rows []manageRow, notes []manageNote, humanUnread, sel, width, height int, status string) string {
+	return renderDash(dashView{Session: session, Hires: hires, Rows: rows, Notes: notes, HumanUnread: humanUnread, Sel: sel, Width: width, Height: height, Status: status})
+}
+
+// agentsDetail is the selected agent's block in the Agents view (none
+// while a hire request is selected).
+func agentsDetail(v dashView, w int) []string {
+	i := v.Sel - len(v.Hires)
+	if i < 0 || i >= len(v.Rows) {
+		return nil
+	}
+	return agentDetail(v.Rows[i], v.Now[v.Rows[i].Name], v.Clock, w)
+}
+
+// renderAgents is the Agents view: the hire requests, the roster (what
+// each agent does now in TASK while it works), the selected agent's
+// detail and the latest notes for the human.
+func renderAgents(v dashView) string {
+	session, hires, rows, notes, humanUnread, sel, width, height, status := v.Session, v.Hires, v.Rows, v.Notes, v.HumanUnread, v.Sel, v.Width, v.Height, v.Status
 	width, height = max(width, 40), max(height, 10)
 	w := width - 1
-	l := layoutManage(len(hires), len(rows), len(notes), width, height)
+	detail := agentsDetail(v, w)
+	l := layoutManage(len(hires), len(rows), len(notes), len(detail), width, height)
 	rsel := sel - len(hires)
 	top := manageTop(max(rsel, 0), len(rows), l.rowsAvail)
 	end := min(top+l.rowsAvail, len(rows))
@@ -277,8 +307,9 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 	if top > 0 || end < len(rows) {
 		count = fmt.Sprintf("agents %d–%d of %d", top+1, end, len(rows))
 	}
-	line("\x1b[1m" + cutWidth(fmt.Sprintf("Scranton Branch · Office %s · %s · your inbox %d", hive.Clean(session, 24), count, humanUnread), w) + "\x1b[0m")
-	line("")
+	_, _ = session, humanUnread
+	line(dashTitle(v, count))
+	line(tabBar(v, w))
 	c := manageColumns(w)
 	if l.hireLines > 0 {
 		head := fmt.Sprintf("Hire requests (%d)", len(hires))
@@ -339,7 +370,11 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 		if i == rsel {
 			cells = strings.ReplaceAll(cells, "\x1b[0m", "\x1b[0m\x1b[7m")
 		}
-		rest := col(unread, c.unread) + col(hive.Clean(r.Cost, 40), c.cost) + col(hive.Clean(r.Sandbox, 16), c.sandbox) + pad(hive.Clean(r.Task, 200), c.task)
+		task := hive.Clean(r.Task, 200)
+		if d := v.Now[r.Name].doing(v.Clock); d != "" && r.Live {
+			task = "▸ " + hive.Clean(d, 200)
+		}
+		rest := col(unread, c.unread) + col(hive.Clean(r.Cost, 40), c.cost) + col(hive.Clean(r.Sandbox, 16), c.sandbox) + pad(task, c.task)
 		if i == rsel {
 			line("\x1b[7m▶ " + cells + rest + "\x1b[0m")
 		} else {
@@ -347,6 +382,12 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 		}
 	}
 	line("")
+	if l.detailLines > 0 {
+		for _, d := range detail[:l.detailLines] {
+			line(d)
+		}
+		line("")
+	}
 	if l.showNotes {
 		line("\x1b[1mLatest for you\x1b[0m")
 		if len(notes) == 0 {
@@ -433,6 +474,14 @@ func readLineRaw(prompt string, row, width int) (string, bool) {
 }
 
 func cmdManage(args []string) error {
+	// The dashboard (Office: dashboard) is this view in a tab of its own:
+	// it stays open when it focuses an agent.
+	dash := os.Getenv("SB_DASHBOARD") != ""
+	for _, a := range args {
+		if a == "--dashboard" {
+			dash = true
+		}
+	}
 	c, h, err := openHive()
 	if errors.Is(err, hive.ErrNoOffice) && term.IsTerminal(0) {
 		// No office for this workspace: pick one first.
@@ -540,13 +589,29 @@ func cmdManage(args []string) error {
 			}
 		}()
 	}
+	// The dashboard's other views and their data (dash_data.go): each is
+	// reloaded on its own clock, only what the current view needs.
+	v := dashView{Dashboard: dash}
+	var mc mailCache
+	var loadedConv, loadedTasks, loadedScreen time.Time
+	screens := map[string]string{}
+	doingSent := map[string]string{}
 	for {
 		// Reload once a second or after an action; keys that only move the
 		// selection (autorepeat) redraw from what is loaded.
 		if time.Since(loaded) >= time.Second {
 			hires, rows = office.PendingHires(h), manageRows(c, h)
-			notes, humanUnread = manageNotes(h, 5), len(h.Pending("human"))
+			msgs := readLogMsgs(h)
+			notes, humanUnread = notesFrom(msgs, 5), len(h.Pending("human"))
+			v.Now, v.Feed = loadNow(h, h.Members(), msgs, 300)
+			pushDoing(c, rows, v.Now, doingSent)
 			loaded = time.Now()
+		}
+		if time.Since(loadedConv) >= 3*time.Second {
+			v.Threads, loadedConv = mc.threads(h), time.Now()
+		}
+		if v.Tab == tabTasks && time.Since(loadedTasks) >= 5*time.Second {
+			v.Tasks, v.Delivs, loadedTasks = loadTasks(h), loadDeliverables(h, 300), time.Now()
 		}
 		if sel >= len(hires)+len(rows) {
 			sel = len(hires) + len(rows) - 1
@@ -554,14 +619,80 @@ func cmdManage(args []string) error {
 		if sel < 0 {
 			sel = 0
 		}
+		// Engines without hooks report nothing: show the tail of the
+		// selected agent's screen instead (one pane read every 2s).
+		if r := selected(); v.Tab == tabAgents && r != nil && r.Live && time.Since(loadedScreen) >= 2*time.Second {
+			if n := v.Now[r.Name]; n.LastReply == "" && n.Tool == "" {
+				screens[r.Name] = paneTail(c, r.Pane)
+			}
+			loadedScreen = time.Now()
+		}
+		for name, s := range screens {
+			if n, ok := v.Now[name]; ok {
+				n.Screen = s
+				v.Now[name] = n
+			}
+		}
+		v.FeedSel = clampInt(v.FeedSel, 0, max(len(v.Feed)-1, 0))
+		v.ThreadSel = clampInt(v.ThreadSel, 0, max(len(v.Threads)-1, 0))
+		v.TaskSel = clampInt(v.TaskSel, 0, max(len(v.Tasks)+len(v.Delivs)-1, 0))
 		w, ht, err := term.GetSize(0)
 		if err != nil {
 			w, ht = 100, 30
 		}
-		width, promptRow = max(w, 40)-1, layoutManage(len(hires), len(rows), len(notes), max(w, 40), max(ht, 10)).promptRow
-		fmt.Print("\x1b[H" + renderManage(session, hires, rows, notes, humanUnread, sel, w, ht, getStatus()) + "\x1b[J")
+		v.Session, v.Hires, v.Rows, v.Notes, v.HumanUnread, v.Sel, v.Width, v.Height, v.Status, v.Clock =
+			session, hires, rows, notes, humanUnread, sel, w, ht, getStatus(), time.Now()
+		nDetail := 0
+		if v.Tab == tabAgents {
+			nDetail = len(agentsDetail(v, max(w, 40)-1))
+		}
+		// Prompts go to the status line: height - help lines.
+		width, promptRow = max(w, 40)-1, layoutManage(len(hires), len(rows), len(notes), nDetail, max(w, 40), max(ht, 10)).promptRow
+		if v.Tab != tabAgents || v.Reader != nil {
+			promptRow = max(ht, 10) - 3
+		}
+		fmt.Print("\x1b[H" + renderDash(v) + "\x1b[J")
 		k := nextKey(time.Second)
 		if k == "" {
+			continue
+		}
+		if v.Reader != nil {
+			if readerKey(&v, k, ht) {
+				continue
+			}
+			if k == "r" && v.Reader.Thread != nil {
+				replyInThread(c, h, *v.Reader.Thread, ask, setStatus)
+				loadedConv = time.Time{}
+			}
+			continue
+		}
+		switch k {
+		case "1", "2", "3", "4":
+			v.Tab = int(k[0] - '1')
+			continue
+		case "\t":
+			v.Tab = (v.Tab + 1) % nTabs
+			continue
+		case "\x1b[Z":
+			v.Tab = (v.Tab + nTabs - 1) % nTabs
+			continue
+		}
+		if v.Tab != tabAgents {
+			if k == "q" || k == "\x1b" || k == "\x03" {
+				return nil
+			}
+			if dashKey(&v, k, dashEnv{c: c, h: h, ask: ask, setStatus: setStatus, dash: dash, focus: func(name string) bool {
+				for _, r := range rows {
+					if r.Name == name {
+						return focusRow(c, r, setStatus)
+					}
+				}
+				setStatus(name + " is not on the roster")
+				return false
+			}}) {
+				return nil
+			}
+			loadedConv = time.Time{}
 			continue
 		}
 		if k != "k" && k != "j" && k != "\x1b[A" && k != "\x1b[B" && k != "\x1bOA" && k != "\x1bOB" {
@@ -643,15 +774,9 @@ func cmdManage(args []string) error {
 			if !need() {
 				continue
 			}
-			if !r.Live {
-				setStatus(r.Name + " is offline: r restarts it (resumed), m starts it with your message")
-				continue
+			if focusRow(c, *r, setStatus) && !dash {
+				return nil
 			}
-			if err := c.Call("agent.focus", map[string]any{"target": orDefaultStr(r.Pane, r.Name)}, nil); err != nil {
-				setStatus("focus: " + err.Error())
-				continue
-			}
-			return nil
 		case "m":
 			if !need() {
 				continue

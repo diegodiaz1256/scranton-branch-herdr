@@ -125,6 +125,7 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		}
 		return reply(v)
 	}
+	recordActivity(h, env.Agent, event, p)
 	switch event {
 	case "PreToolUse":
 		tool, _ := p["tool_name"].(string)
@@ -135,6 +136,7 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		}
 		if reason := decideInTime(func() string { return PreToolUse(h, env, tool, input, cwd) }); reason != "" {
 			h.Log(map[string]any{"kind": "guard-refused", "agent": env.Agent, "tool": tool, "reason": reason})
+			_ = h.AppendActivity(env.Agent, hive.Activity{Kind: "denied", Tool: tool, Text: reason})
 			return reply(deny(reason))
 		}
 		return reply(map[string]any{})

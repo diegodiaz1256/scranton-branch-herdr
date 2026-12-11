@@ -23,7 +23,8 @@ command = ["./bin/sb", "route"]
 # palette, keybindings). Actions that need input open a small popup that
 # asks one thing and exits. The roster, state, inbox and current task are
 # sidebar tokens ($sb_role, $sb_inbox, $sb_task, $sb_sandbox); news arrives
-# as herdr toasts. One view gathers it all: Office: manage.
+# as herdr toasts. One view gathers it all: Office: manage (a popup) or
+# Office: dashboard (the same view, live in a tab of its own).
 
 [[actions]]
 id = "open"
@@ -42,6 +43,12 @@ id = "manage"
 title = "Office: manage (roster, notes, per-agent actions)"
 contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "manage"]
+
+[[actions]]
+id = "dashboard"
+title = "Office: dashboard (live, in its own tab: agents, activity, conversations, tasks)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "dashboard"]
 
 [[actions]]
 id = "review-hires"
@@ -187,3 +194,19 @@ placement = "popup"
 width = "92%"
 height = "85%"
 command = ["./bin/sb", "manage"]
+
+# Office: dashboard. The same view as a tab of its own: it stays open,
+# refreshes every second, and Enter focuses an agent without closing it.
+[[panes]]
+id = "dashboard"
+title = "Office dashboard"
+placement = "tab"
+command = ["./bin/sb", "manage", "--dashboard"]
+
+# The dashboard's file viewer: a deliverable in $PAGER (less), beside the
+# active pane. q closes it.
+[[panes]]
+id = "viewer"
+title = "Deliverable"
+placement = "split"
+command = ["./bin/sb", "view"]
