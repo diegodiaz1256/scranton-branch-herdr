@@ -411,7 +411,19 @@ func waitEnter() error {
 // openDashboard opens Office: manage as a live dashboard in a tab of its
 // own (it stays open; q closes it).
 func openDashboard(c *herdr.Client, p pluginCtx) error {
-	env := map[string]string{"SB_DASHBOARD": "1", "SB_CWD": p.cwd()}
+	// One dashboard per workspace: a second Alt+D focuses the open one.
+	if panes, err := c.Panes(p.WorkspaceID); err == nil {
+		for _, pn := range panes {
+			if pn.Label == "Office dashboard" {
+				if c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil ||
+					c.Call("pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil ||
+					c.Call("tab.focus", map[string]any{"tab_id": pn.TabID}, nil) == nil {
+					return nil
+				}
+			}
+		}
+	}
+	env :=map[string]string{"SB_DASHBOARD": "1", "SB_CWD": p.cwd()}
 	params := map[string]any{"plugin_id": pluginID(), "entrypoint": "dashboard", "placement": "tab", "focus": true, "env": env}
 	if p.WorkspaceID != "" {
 		env["SB_WORKSPACE"] = p.WorkspaceID
