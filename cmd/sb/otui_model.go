@@ -371,6 +371,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	if m.hiresMode && time.Since(m.started) < 1500*time.Millisecond && k != "ctrl+c" {
 		return nil // the popup opened under the human's typing: ignore it
 	}
+	if !m.hiresMode && time.Since(m.started) < 700*time.Millisecond && k != "ctrl+c" {
+		return nil // stray terminal replies right after start are not keys
+	}
 	if m.modal != nil {
 		return m.modalKey(msg)
 	}
@@ -384,6 +387,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		if m.nav == navConvs && m.convOpen {
 			m.convOpen = false
 			return nil
+		}
+		if m.dash {
+			return nil // the dashboard tab stays open: q closes it
 		}
 		return tea.Quit
 	case "?":
@@ -1083,6 +1089,7 @@ func helpText() []string {
 func runOfficeTUI(c *herdr.Client, h *hive.Hive, ctx pluginCtx, o tuiOpts) error {
 	setupColors()
 	m := newTUIModel(c, h, ctx, o.dash)
+	m.started = time.Now()
 	if o.hires {
 		m.hiresMode, m.started = true, time.Now()
 		m.nav = navHires

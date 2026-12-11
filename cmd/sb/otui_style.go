@@ -46,8 +46,14 @@ func noColor() bool {
 
 // setupColors picks the color profile once, before the program starts.
 func setupColors() {
+	// Never query the terminal (OSC 11 / cursor position): inside a herdr
+	// pane the replies arrive as keys, an Esc among them, and closed the
+	// dashboard a second after it opened. The profile comes from the env.
+	lipgloss.SetHasDarkBackground(true)
 	if noColor() {
 		lipgloss.SetColorProfile(termenv.Ascii)
+	} else {
+		lipgloss.SetColorProfile(termenv.EnvColorProfile())
 	}
 }
 
