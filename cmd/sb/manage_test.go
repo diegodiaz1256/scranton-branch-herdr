@@ -13,7 +13,7 @@ func TestRenderManageSanitizes(t *testing.T) {
 		{Name: "alice", Role: "impl\x1b]0;pwned\x07", Engine: "claude", State: "offline", Task: "fix \x1b[2Jbug", Unread: 2, Queued: 1, Sandbox: "bwrap"},
 	}
 	notes := []manageNote{{When: "12:10", From: "god", Subject: "done\x1b[31m red"}}
-	out := renderManage("sbtest", rows, notes, 1, 1, 120, 20, "ready")
+	out := renderManage("sbtest", nil, rows, notes, 1, 1, 120, 20, "ready")
 	for _, bad := range []string{"\x1b]0;", "\x07", "\x1b[2J", "\x1b[31m red"} {
 		if strings.Contains(out, bad) {
 			t.Fatalf("unsanitized %q in output", bad)

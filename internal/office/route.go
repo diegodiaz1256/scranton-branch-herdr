@@ -41,7 +41,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	live := map[string]herdr.Agent{}
 	liveSet := map[string]bool{}
 	for _, a := range agents {
-		if a.Name != "" {
+		if a.Name != "" && Ours(h, a) {
 			live[a.Name] = a
 			liveSet[a.Name] = true
 		}
@@ -50,7 +50,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		if claimed := Claim(c, h); len(claimed) > 0 {
 			if agents, err = c.Agents(); err == nil {
 				for _, a := range agents {
-					if a.Name != "" {
+					if a.Name != "" && Ours(h, a) {
 						live[a.Name] = a
 						liveSet[a.Name] = true
 					}
@@ -95,7 +95,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			// UserPromptSubmit hook the nudge fires does not add it again.
 			// If the prompt fails, the wake is retried (not "nudged").
 			h.MarkSeen(name, "steered", pending)
-			if err := c.AgentPrompt(name, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
+			if err := c.AgentPrompt(a.PaneID, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
 				h.Log(map[string]any{"kind": "wake-failed", "agent": name, "error": err.Error()})
 				continue
 			}

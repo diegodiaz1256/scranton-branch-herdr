@@ -49,7 +49,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 	live := map[string]herdr.Agent{}
 	if as, err := c.Agents(); err == nil {
 		for _, a := range as {
-			if a.Name != "" {
+			if a.Name != "" && office.Ours(h, a) {
 				live[a.Name] = a
 			}
 		}
@@ -132,8 +132,11 @@ var manageHelp = [2]string{
 	"a hire · o orchestrator · O switch office · s memory · c connectors · x stop all · q/Esc close",
 }
 
-// renderManage draws the whole view. Pure: no I/O, so it is tested.
-func renderManage(session string, rows []manageRow, notes []manageNote, humanUnread, sel, width, height int, status string) string {
+const hireHelp = "y approve · n reject · e edit role/engine/folder · Y approve all"
+
+// renderManage draws the whole view. Pure: no I/O, so it is tested. The
+// selection runs over the waiting hire requests first, then the roster.
+func renderManage(session string, hires []office.PendingHire, rows []manageRow, notes []manageNote, humanUnread, sel, width, height int, status string) string {
 	if width < 60 {
 		width = 60
 	}
@@ -141,10 +144,30 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 	line := func(s string) { b.WriteString(s + "\x1b[K\r\n") }
 	line(fmt.Sprintf("\x1b[1mScranton Branch · Office %s\x1b[0m  ·  %d agent(s)  ·  your inbox %d", hive.Clean(session, 24), len(rows), humanUnread))
 	line("")
+	used := 2
+	if len(hires) > 0 {
+		line(fmt.Sprintf("\x1b[1;33mHire requests (%d)\x1b[0m  \x1b[2m%s\x1b[0m", len(hires), hireHelp))
+		for i, p := range hires {
+			engine := orDefaultStr(p.Kind, "claude")
+			if p.Model != "" {
+				engine += "/" + p.Model
+			}
+			cells := col(hive.Clean(p.Name, 32), 13) + col(hive.Clean(orDefaultStr(p.Role, "agent"), 60), 25) + col(hive.Clean(engine, 40), 15) +
+				col("from "+hive.Clean(p.From, 32), 15) + pad(hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 200), width-70)
+			if i == sel {
+				line("\x1b[7m▶ " + cells + "\x1b[0m")
+			} else {
+				line("  " + cells)
+			}
+		}
+		line("")
+		used += len(hires) + 2
+	}
 	taskW := width - (2 + 13 + 15 + 15 + 9 + 7 + 15)
 	line("\x1b[2m  " + col("AGENT", 13) + col("ROLE", 15) + col("ENGINE", 15) + col("STATE", 9) + col("UNREAD", 7) + col("SANDBOX", 15) + pad("TASK", taskW) + "\x1b[0m")
 	if len(rows) == 0 {
 		line("  (no agents yet: o starts the orchestrator, a hires an agent)")
+		used++
 	}
 	for i, r := range rows {
 		name := hive.Clean(r.Name, 32)
@@ -168,11 +191,12 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 			color = "\x1b[32m"
 		}
 		cells := col(name, 13) + col(hive.Clean(r.Role, 40), 15) + col(hive.Clean(r.Engine, 40), 15) + color + col(state, 9) + "\x1b[0m"
-		if i == sel {
+		mine := i+len(hires) == sel
+		if mine {
 			cells = strings.ReplaceAll(cells, "\x1b[0m", "\x1b[0m\x1b[7m")
 		}
 		rest := col(unread, 7) + col(hive.Clean(r.Sandbox, 16), 15) + pad(hive.Clean(r.Task, 120), taskW)
-		if i == sel {
+		if mine {
 			line("\x1b[7m▶ " + cells + rest + "\x1b[0m")
 		} else {
 			line("  " + cells + rest)
@@ -187,10 +211,7 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 		n := notes[i]
 		line("  \x1b[2m" + pad(hive.Clean(n.When, 5), 6) + "\x1b[0m" + pad(hive.Clean(n.From, 32)+":", 13) + pad(hive.Clean(n.Subject, 200), width-21))
 	}
-	used := 6 + len(rows) + max(len(notes), 1)
-	if len(rows) == 0 {
-		used++
-	}
+	used += 4 + len(rows) + max(len(notes), 1)
 	for ; used < height-4; used++ {
 		line("")
 	}
@@ -199,6 +220,13 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 	line("\x1b[2m" + pad(manageHelp[0], width) + "\x1b[0m")
 	b.WriteString("\x1b[2m" + pad(manageHelp[1], width) + "\x1b[0m\x1b[K")
 	return b.String()
+}
+
+func orDefaultStr(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
 }
 
 // keyReader reads raw key chunks from fd 0 with a timeout (poll), so the
@@ -267,7 +295,7 @@ func cmdManage(args []string) error {
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.
-		fmt.Print(renderManage(h.Name(), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, ""))
+		fmt.Print(renderManage(h.Name(), office.PendingHires(h), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, ""))
 		fmt.Println()
 		return nil
 	}
@@ -310,6 +338,7 @@ func cmdManage(args []string) error {
 	session := h.Name()
 	sel := 0
 	var rows []manageRow
+	var hires []office.PendingHire
 	// sub runs an interactive dialog in cooked mode on a clean screen.
 	sub := func(fn func(in *bufio.Reader)) {
 		cooked()
@@ -317,9 +346,16 @@ func cmdManage(args []string) error {
 		rawAgain()
 	}
 	selected := func() *manageRow {
-		if sel >= 0 && sel < len(rows) {
-			r := rows[sel]
+		if i := sel - len(hires); i >= 0 && i < len(rows) {
+			r := rows[i]
 			return &r
+		}
+		return nil
+	}
+	selectedHire := func() *office.PendingHire {
+		if sel >= 0 && sel < len(hires) {
+			p := hires[sel]
+			return &p
 		}
 		return nil
 	}
@@ -327,10 +363,29 @@ func cmdManage(args []string) error {
 		l, ok := readLineRaw(q+" Type y and Enter:", height)
 		return ok && strings.EqualFold(l, "y")
 	}
+	// After a decision, route at once: the requester's answer wakes it.
+	approveNow := func(name string) {
+		setStatus("approving " + name + "…")
+		res, err := office.ApproveHire(c, h, name, sbBin())
+		if err != nil {
+			setStatus("approve " + name + ": " + err.Error() + " (still waiting: e edits it, n rejects it)")
+			return
+		}
+		_, _ = office.RouteAndWake(c, h)
+		setStatus(fmt.Sprintf("%s hired: pane %s, %s, sandbox %s", name, res.Pane, res.Status, res.Sandbox))
+	}
+	approve := func(names ...string) {
+		go func() {
+			for _, n := range names {
+				approveNow(n)
+			}
+		}()
+	}
 	for {
+		hires = office.PendingHires(h)
 		rows = manageRows(c, h)
-		if sel >= len(rows) {
-			sel = len(rows) - 1
+		if sel >= len(hires)+len(rows) {
+			sel = len(hires) + len(rows) - 1
 		}
 		if sel < 0 {
 			sel = 0
@@ -339,10 +394,54 @@ func cmdManage(args []string) error {
 		if err != nil {
 			w, ht = 100, 30
 		}
-		fmt.Print("\x1b[H" + renderManage(session, rows, manageNotes(h, 5), len(h.Pending("human")), sel, w, ht, getStatus()) + "\x1b[J")
+		fmt.Print("\x1b[H" + renderManage(session, hires, rows, manageNotes(h, 5), len(h.Pending("human")), sel, w, ht, getStatus()) + "\x1b[J")
 		k := readKey(time.Second)
 		if k == "" {
 			continue
+		}
+		if ph := selectedHire(); ph != nil {
+			name := ph.Name
+			handled := true
+			switch k {
+			case "y":
+				approve(name)
+			case "Y":
+				if confirm(fmt.Sprintf("Approve all %d hire request(s)?", len(hires)), ht) {
+					var names []string
+					for _, p := range hires {
+						names = append(names, p.Name)
+					}
+					approve(names...)
+				}
+			case "n":
+				reason, ok := readLineRaw("Reject "+hive.Clean(name, 32)+": reason for the requester (optional), Enter rejects, Esc cancels:", ht)
+				if !ok && reason == "" {
+					// Esc cancels; an empty Enter rejects with no reason.
+					if !confirm("Reject "+hive.Clean(name, 32)+" with no reason?", ht) {
+						continue
+					}
+				}
+				if err := office.RejectHire(h, name, reason); err != nil {
+					setStatus("reject: " + err.Error())
+				} else {
+					_, _ = office.RouteAndWake(c, h)
+					setStatus(name + " rejected; " + hive.Clean(ph.From, 32) + " was told")
+				}
+			case "e":
+				role, _ := readLineRaw("Role ["+hive.Clean(orDefaultStr(ph.Role, "agent"), 60)+"] (Enter keeps):", ht)
+				kind, _ := readLineRaw("Engine ["+hive.Clean(orDefaultStr(ph.Kind, "claude"), 32)+"] (Enter keeps):", ht)
+				cwd, _ := readLineRaw("Folder ["+hive.Clean(orDefaultStr(ph.Cwd, "office project"), 120)+"] (Enter keeps):", ht)
+				if _, err := office.EditHire(h, name, role, kind, cwd); err != nil {
+					setStatus("edit: " + err.Error())
+				} else {
+					setStatus(name + " updated: y approves it")
+				}
+			default:
+				handled = false
+			}
+			if handled {
+				continue
+			}
 		}
 		r := selected()
 		need := func() bool {
@@ -360,7 +459,7 @@ func cmdManage(args []string) error {
 				sel--
 			}
 		case "\x1b[B", "\x1bOB", "j":
-			if sel < len(rows)-1 {
+			if sel < len(hires)+len(rows)-1 {
 				sel++
 			}
 		case "\r", "\n":

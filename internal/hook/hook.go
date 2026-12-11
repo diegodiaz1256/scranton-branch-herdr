@@ -166,7 +166,7 @@ func writeJSON(w io.Writer, v any) error {
 
 // LoadGuard reads agents/<name>/guard.json.
 func LoadGuard(h *hive.Hive, name string) (*GuardFile, error) {
-	b, err := os.ReadFile(filepath.Join(h.AgentDir(name), "guard.json"))
+	b, err := hive.ReadNoFollow(h.Root, filepath.Join(h.AgentDir(name), "guard.json"))
 	if err != nil {
 		return nil, err
 	}

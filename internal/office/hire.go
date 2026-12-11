@@ -63,7 +63,10 @@ func ControlPatterns(root, cwd string) []string {
 	for _, f := range controlFiles {
 		out = append(out, filepath.Join(root, "agents", "*", f))
 	}
-	out = append(out, filepath.Join(root, "bin"), filepath.Join(root, "office.json"))
+	out = append(out, filepath.Join(root, "bin"), filepath.Join(root, "office.json"),
+		// launch specs (run unsandboxed by the supervisor), pending hires,
+		// connector secrets.
+		filepath.Join(root, ".launch"), filepath.Join(root, ".hires"), filepath.Join(root, "connectors.json"))
 	if cwd != "" {
 		out = append(out, filepath.Join(cwd, ".claude", "settings.json"), filepath.Join(cwd, ".claude", "settings.local.json"))
 	}
@@ -140,14 +143,24 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 	if !hive.NameRe.MatchString(o.Name) {
 		return nil, fmt.Errorf("agent name %q must match [a-z][a-z0-9_-]{0,31}", o.Name)
 	}
+	defer h.Lock("start-" + o.Name)()
 	if o.Name == "human" || o.Name == "broadcast" {
 		return nil, fmt.Errorf("%q is a mail address, not an agent name", o.Name)
 	}
 	if live, err := c.AgentGet(o.Name); err == nil && live != nil && live.Name == o.Name {
-		if _, rerr := h.Role(o.Name); rerr == nil {
+		if !Ours(h, *live) {
+			if _, rerr := h.Role(o.Name); rerr == nil {
+				return nil, fmt.Errorf("%s: %w", o.Name, ErrOtherOffice)
+			}
+		} else {
 			return &Result{Name: o.Name, Pane: live.PaneID, Status: live.Status, Adopted: true, Note: "already running: adopted, not started again"}, nil
 		}
 		return nil, fmt.Errorf("a herdr agent named %q already exists and is not a hive agent", o.Name)
+	}
+	// Its supervisor is up (a hire a moment ago, still starting): adopt it,
+	// never a second pane on the same agent.
+	if _, err := h.Role(o.Name); err == nil && SupervisorAlive(h, o.Name) {
+		return &Result{Name: o.Name, Pane: SupervisorPane(h, o.Name), Adopted: true, Note: "already starting: its supervisor is running"}, nil
 	}
 	if o.SbBin == "" {
 		o.SbBin = HireBin
@@ -306,6 +319,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("cwd %s is not a folder", cwd)
 	}
+	if err := CheckCwd(h, cwd, o.Name); err != nil {
+		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "cwd", "cwd": cwd})
+		return nil, err
+	}
 	mode, err := SandboxFor(o.Kind, o.Unsafe)
 	if err != nil {
 		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "no-sandbox"})
@@ -414,11 +431,44 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			paneCmd = append(paneCmd, "--")
 		case "seatbelt":
 			sbFile := filepath.Join(dir, "sandbox.sb")
-			if err := os.WriteFile(sbFile, []byte(sandbox.SeatbeltProfile(prof)), 0o644); err != nil {
+			if err := hive.WriteNoFollow(h.Root, sbFile, []byte(sandbox.SeatbeltProfile(prof)), 0o644); err != nil {
 				return nil, err
 			}
 			paneCmd = []string{"sandbox-exec", "-f", sbFile}
 		}
 	}
 	return &Prepared{Cwd: cwd, Mode: mode, Prompt: prompt, Args: args, PaneCmd: paneCmd, Env: env}, nil
+}
+
+// CheckCwd refuses a working folder that would widen an agent's sandbox
+// over things it must not write: /, the home folder (or a folder above
+// it), the hive or a folder above it, and any folder inside the hive but
+// the agent's own. Symlinks are resolved first.
+func CheckCwd(h *hive.Hive, cwd, self string) error {
+	real := func(p string) string {
+		p = filepath.Clean(p)
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	under := func(p, dir string) bool {
+		rel, err := filepath.Rel(dir, p)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	c := real(cwd)
+	root := real(h.Root)
+	if c == string(filepath.Separator) || filepath.Dir(c) == c {
+		return fmt.Errorf("cwd %s: an agent cannot work in the filesystem root", cwd)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && under(real(home), c) {
+		return fmt.Errorf("cwd %s: an agent cannot work in the home folder or above it; pick a project folder", cwd)
+	}
+	if under(root, c) {
+		return fmt.Errorf("cwd %s: an agent cannot work in the hive folder or above it", cwd)
+	}
+	if under(c, root) && !under(c, real(h.AgentDir(self))) {
+		return fmt.Errorf("cwd %s: inside the hive only the agent's own folder is allowed", cwd)
+	}
+	return nil
 }

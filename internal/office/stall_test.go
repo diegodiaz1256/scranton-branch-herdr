@@ -75,6 +75,7 @@ func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerd
 					f.calls = append(f.calls, "notification.show "+t+" | "+b)
 				case "agent.prompt":
 					n, _ := req.Params["target"].(string)
+					n = strings.TrimPrefix(n, "p-") // sb targets the pane
 					txt, _ := req.Params["text"].(string)
 					f.prompts[n] = append(f.prompts[n], txt)
 				}

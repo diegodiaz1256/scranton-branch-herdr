@@ -1,37 +1,122 @@
 package office
 
+// Hire requests and the human's review of them, like the original app's
+// HireReviewQueue: an agent asks for a hire (god's hire_request tool, or a
+// file in its own hires/ folder); nothing starts until the human approves
+// it in Office: manage. A pending request lives in hive/.hires/, outside
+// every agent's writable set, so no agent can edit or approve it. With
+// auto_approve_hires (office.json) or SB_AUTO_APPROVE_HIRES, the
+// orchestrator's requests start at once as before; other agents' requests
+// always wait for the human. An approved hire is an ordinary hire: OS
+// sandbox and tool guard included.
+
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 )
 
-// HireRequest is what the orchestrator writes to agents/<self>/hires/<name>.json.
+// HireRequest is what an agent writes to agents/<self>/hires/<name>.json.
 type HireRequest struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
-	Goal string `json:"goal"`
-	Kind string `json:"kind"`
-	Cwd  string `json:"cwd"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
+	Goal  string `json:"goal"`
+	Kind  string `json:"kind"`
+	Cwd   string `json:"cwd"`
 	Model string `json:"model,omitempty"`
 }
 
-// ProcessHires starts the agents the orchestrator asked for. One request,
-// one agent: the file is moved out (hires/.done or hires/.failed) before
-// anything else can see it again, a live name is adopted, a slow start is
-// adopted, nothing is retried. The answer goes to the requester's inbox.
+// PendingHire is a request waiting for the human (hive/.hires/<name>.json).
+type PendingHire struct {
+	HireRequest
+	From        string `json:"from"`
+	RequestedAt string `json:"requested_at"`
+}
+
+// KindRe: a herdr agent kind as sb accepts it from a request.
+var KindRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// ErrNoPendingHire: no such request is waiting.
+var ErrNoPendingHire = errors.New("no such hire request is waiting")
+
+func pendingDir(h *hive.Hive) string { return filepath.Join(h.Root, ".hires") }
+
+func pendingPath(h *hive.Hive, name string) string {
+	return filepath.Join(pendingDir(h), name+".json")
+}
+
+// AutoApproveHires: may the orchestrator's requests start without review?
+func AutoApproveHires(h *hive.Hive) bool {
+	switch strings.ToLower(os.Getenv("SB_AUTO_APPROVE_HIRES")) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return h.Office().AutoApproveHires
+}
+
+// PendingHires lists the requests waiting for the human, oldest first.
+func PendingHires(h *hive.Hive) []PendingHire {
+	ents, _ := os.ReadDir(pendingDir(h))
+	var out []PendingHire
+	for _, e := range ents {
+		n := strings.TrimSuffix(e.Name(), ".json")
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || !hive.NameRe.MatchString(n) {
+			continue
+		}
+		if p, err := loadPending(h, n); err == nil {
+			out = append(out, *p)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].RequestedAt != out[j].RequestedAt {
+			return out[i].RequestedAt < out[j].RequestedAt
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func loadPending(h *hive.Hive, name string) (*PendingHire, error) {
+	if !hive.NameRe.MatchString(name) {
+		return nil, ErrNoPendingHire
+	}
+	b, err := os.ReadFile(pendingPath(h, name))
+	if err != nil {
+		return nil, ErrNoPendingHire
+	}
+	var p PendingHire
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, err
+	}
+	p.Name = name
+	return &p, nil
+}
+
+// ProcessHires takes the hire requests agents filed. One request, one
+// agent: the file is claimed (renamed) before anything else can see it
+// again, then moved out (hires/.queued, .done or .failed). By default a
+// request waits for the human (hive/.hires, a toast); with auto-approve
+// the orchestrator's request starts at once (a live name is adopted, a
+// slow start is adopted, nothing is retried). Answers go to the
+// requester's inbox. Returns the agents started.
 func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 	off := h.Office()
+	auto := AutoApproveHires(h)
 	var started []string
 	for _, who := range h.Members() {
 		dir := filepath.Join(h.AgentDir(who), "hires")
-		ents, err := os.ReadDir(dir)
+		ents, err := hive.ReadDirNoFollow(h.Root, dir) // never through a planted link
 		if err != nil {
 			continue
 		}
@@ -39,7 +124,7 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 		for _, e := range ents {
 			// A claimed file (.claimed-x.json) is another router's work in
 			// progress, not a new request (real-Claude E2E: it was hired again).
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") && !strings.HasPrefix(e.Name(), ".") {
+			if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".json") && !strings.HasPrefix(e.Name(), ".") {
 				names = append(names, e.Name())
 			}
 		}
@@ -50,49 +135,215 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 			if os.Rename(src, claim) != nil {
 				continue // another router took it
 			}
-			reply := func(ok bool, subject, body string) {
-				dest := ".done"
-				if !ok {
-					dest = ".failed"
+			file := func(dest string) {
+				if hive.RenameNoFollow(h.Root, claim, filepath.Join(dir, dest, f)) != nil {
+					_ = os.Remove(claim)
 				}
-				_ = os.MkdirAll(filepath.Join(dir, dest), 0o755)
-				_ = os.Rename(claim, filepath.Join(dir, dest, f))
-				h.Send(map[string]any{"to": who, "act": "inform", "subject": subject, "body": body, "requires_reply": false}, "system", nil)
+			}
+			refuse := func(name, why string) {
+				file(".failed")
+				h.Send(map[string]any{"to": who, "act": "inform", "subject": "[hire refused] " + name, "body": why, "requires_reply": false}, "system", nil)
 			}
 			var req HireRequest
-			b, _ := os.ReadFile(claim)
+			b, _ := hive.ReadNoFollow(h.Root, claim)
 			if err := json.Unmarshal(b, &req); err != nil {
-				reply(false, "[hire refused] "+f, "The hire request is not valid JSON: "+err.Error())
+				refuse(hive.Clean(f, 40), "The hire request is not valid JSON: "+err.Error())
 				continue
 			}
 			if req.Name == "" {
 				req.Name = strings.TrimSuffix(f, ".json")
 			}
-			if who != off.Orchestrator {
-				reply(false, "[hire refused] "+req.Name, "Only the orchestrator hires. Ask god for the agent you need.")
+			if !hive.NameRe.MatchString(req.Name) || req.Name == "human" || req.Name == "broadcast" {
+				refuse(hive.Clean(req.Name, 40), "The name must match [a-z][a-z0-9_-]{0,31} and not be human or broadcast.")
+				continue
+			}
+			if req.Kind != "" && !KindRe.MatchString(req.Kind) {
+				refuse(req.Name, "Unknown engine "+hive.Clean(req.Kind, 40)+".")
 				continue
 			}
 			if req.Cwd == "" {
-				if r, err := h.Role(who); err == nil {
+				if r, err := h.Role(who); err == nil && !r.Orchestrator {
 					req.Cwd = r.Cwd
 				}
+			} else if err := agentCwdAllowed(h, off.Project, req.Cwd, req.Name); err != nil {
+				// An agent asks for a folder: never one that widens the sandbox
+				// (the hive, home, /), and only inside the office project.
+				refuse(req.Name, err.Error())
+				continue
 			}
 			if req.Model == "" && (req.Kind == "" || req.Kind == "claude") {
 				req.Model = off.Model
 			}
-			res, err := Hire(c, h, HireOpts{Name: req.Name, Kind: req.Kind, Role: req.Role, Goal: req.Goal, Cwd: req.Cwd,
-				Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin})
-			if err != nil {
-				reply(false, "[hire refused] "+req.Name, err.Error())
+			if who == off.Orchestrator && auto {
+				res, err := startHire(c, h, req, sbBin)
+				if err != nil {
+					refuse(req.Name, err.Error())
+					continue
+				}
+				file(".done")
+				started = append(started, req.Name)
+				h.Send(map[string]any{"to": who, "act": "inform", "subject": "[hired] " + req.Name, "body": hiredBody(res), "requires_reply": false}, "system", nil)
 				continue
 			}
-			started = append(started, req.Name)
-			body := fmt.Sprintf("%s is on the floor in pane %s (state %s, sandbox %s).", res.Name, res.Pane, res.Status, res.Sandbox)
-			if res.Note != "" {
-				body += " " + res.Note
+			if _, err := os.Stat(pendingPath(h, req.Name)); err == nil {
+				refuse(req.Name, "A hire request for "+req.Name+" is already waiting for the human.")
+				continue
 			}
-			reply(true, "[hired] "+req.Name, body+" Dispatch work to it with hive_send.")
+			p := PendingHire{HireRequest: req, From: who, RequestedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+			_ = os.MkdirAll(pendingDir(h), 0o755)
+			if err := hive.WriteJSONAtomic(pendingPath(h, req.Name), p); err != nil {
+				refuse(req.Name, "Could not queue the request: "+err.Error())
+				continue
+			}
+			file(".queued")
+			h.Log(map[string]any{"kind": "hire-requested", "agent": req.Name, "from": who, "engine": req.Kind, "role": req.Role})
+			if c != nil {
+				_ = c.Call("notification.show", map[string]any{
+					"title": "Hire request: " + hive.Clean(req.Name, 32) + " (" + hive.Clean(orDefault(req.Role, "agent"), 40) + ")",
+					"body":  "from " + hive.Clean(who, 32) + " · prefix+d to review (Office: manage)", "sound": "request"}, nil)
+			}
 		}
 	}
 	return started
+}
+
+func startHire(c *herdr.Client, h *hive.Hive, req HireRequest, sbBin string) (*Result, error) {
+	off := h.Office()
+	return Hire(c, h, HireOpts{Name: req.Name, Kind: req.Kind, Role: req.Role, Goal: req.Goal, Cwd: req.Cwd,
+		Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin})
+}
+
+func hiredBody(res *Result) string {
+	body := fmt.Sprintf("%s is on the floor in pane %s (state %s, sandbox %s).", res.Name, res.Pane, res.Status, res.Sandbox)
+	if res.Note != "" {
+		body += " " + res.Note
+	}
+	return body + " Dispatch work to it with hive_send."
+}
+
+// claimPending takes a waiting request so only one decision applies.
+func claimPending(h *hive.Hive, name string) (*PendingHire, string, error) {
+	p, err := loadPending(h, name)
+	if err != nil {
+		return nil, "", err
+	}
+	claim := filepath.Join(pendingDir(h), ".deciding-"+name+".json")
+	if err := os.Rename(pendingPath(h, name), claim); err != nil {
+		return nil, "", ErrNoPendingHire
+	}
+	return p, claim, nil
+}
+
+func archivePending(h *hive.Hive, claim, dest, name string) {
+	d := filepath.Join(pendingDir(h), dest)
+	_ = os.MkdirAll(d, 0o755)
+	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+	_ = os.Rename(claim, filepath.Join(d, name+"-"+stamp+".json"))
+}
+
+// ApproveHire starts a waiting request (the human said yes). If the start
+// fails the request stays waiting, so the human can edit or reject it.
+func ApproveHire(c *herdr.Client, h *hive.Hive, name, sbBin string) (*Result, error) {
+	p, claim, err := claimPending(h, name)
+	if err != nil {
+		return nil, err
+	}
+	res, err := startHire(c, h, p.HireRequest, sbBin)
+	if err != nil {
+		_ = os.Rename(claim, pendingPath(h, name))
+		return nil, err
+	}
+	archivePending(h, claim, ".approved", name)
+	h.Log(map[string]any{"kind": "hire-approved", "agent": name, "from": p.From})
+	if p.From != "" {
+		h.Send(map[string]any{"to": p.From, "act": "inform", "subject": "[hired] " + name, "body": "The human approved the hire. " + hiredBody(res), "requires_reply": false}, "human", nil)
+	}
+	return res, nil
+}
+
+// RejectHire drops a waiting request and tells the requester (act=refuse).
+func RejectHire(h *hive.Hive, name, reason string) error {
+	p, claim, err := claimPending(h, name)
+	if err != nil {
+		return err
+	}
+	archivePending(h, claim, ".rejected", name)
+	h.Log(map[string]any{"kind": "hire-rejected", "agent": name, "from": p.From})
+	body := "The human declined the hire of " + name + "."
+	if r := strings.TrimSpace(reason); r != "" {
+		body += " Reason: " + hive.Clean(r, 500)
+	}
+	body += " Do not ask again for the same hire; use the agents on the floor or ask the human."
+	if p.From != "" {
+		h.Send(map[string]any{"to": p.From, "act": "refuse", "subject": "[hire refused] " + name, "body": body, "requires_reply": false}, "human", nil)
+	}
+	return nil
+}
+
+// EditHire changes a waiting request's role, engine or folder (empty
+// keeps the current value). A new engine drops the model, which belonged
+// to the old one.
+func EditHire(h *hive.Hive, name, role, kind, cwd string) (*PendingHire, error) {
+	p, err := loadPending(h, name)
+	if err != nil {
+		return nil, err
+	}
+	if role = strings.TrimSpace(role); role != "" {
+		p.Role = hive.Clean(role, 200)
+	}
+	if kind = strings.TrimSpace(kind); kind != "" {
+		if !KindRe.MatchString(kind) {
+			return nil, fmt.Errorf("engine %q: use a herdr agent kind (claude, codex, gemini, opencode, pi...)", kind)
+		}
+		if kind != orDefault(p.Kind, "claude") {
+			p.Model = ""
+		}
+		p.Kind = kind
+	}
+	if cwd = strings.TrimSpace(cwd); cwd != "" {
+		abs, err := filepath.Abs(cwd)
+		if err != nil {
+			return nil, err
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			return nil, fmt.Errorf("%s is not a folder", abs)
+		}
+		p.Cwd = abs
+	}
+	if err := hive.WriteJSONAtomic(pendingPath(h, name), p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// IsPending: is a request for name waiting for the human?
+func IsPending(h *hive.Hive, name string) bool {
+	_, err := loadPending(h, name)
+	return err == nil
+}
+
+// agentCwdAllowed: the folder an agent asks a new agent to work in must
+// pass CheckCwd and, when the office has a project, lie inside it.
+func agentCwdAllowed(h *hive.Hive, project, cwd, name string) error {
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return err
+	}
+	if err := CheckCwd(h, abs, name); err != nil {
+		return err
+	}
+	if project == "" {
+		return nil
+	}
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(real(project), real(abs))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("cwd %s is outside the office project %s; ask the human to hire it there", cwd, project)
+	}
+	return nil
 }

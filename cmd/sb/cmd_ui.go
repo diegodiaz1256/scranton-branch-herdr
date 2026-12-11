@@ -162,7 +162,7 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "fire", "SB_TARGET": name})
 	case "stop-all":
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "stop-all"})
-	case "manage":
+	case "manage", "review-hires":
 		return openPopup(c, "manage", p, nil)
 	case "status", "memory", "connectors":
 		return openPopup(c, id, p, map[string]string{"SB_POPUP": id})

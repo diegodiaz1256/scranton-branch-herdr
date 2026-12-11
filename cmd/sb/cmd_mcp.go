@@ -170,7 +170,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 			}},
 	}
 	if isGod {
-		tools = append(tools, mcp.Tool{Name: "hire_request", Description: "Start a new sandboxed agent in its own herdr pane (orchestrator only). One request is one agent.",
+		tools = append(tools, mcp.Tool{Name: "hire_request", Description: "Ask for a new sandboxed agent in its own herdr pane (orchestrator only). The human reviews the request unless the office auto-approves hires. One request is one agent.",
 			InputSchema: mcp.Obj([]string{"name", "role"}, map[string]any{"name": mcp.Str("herdr agent name [a-z][a-z0-9_-]{0,31}"), "role": mcp.Str("one-line role"),
 				"goal": mcp.Str("standing goal (optional)"), "kind": mcp.Str("claude (default), codex, gemini, opencode, pi..."), "cwd": mcp.Str("absolute folder it works in (optional)"), "model": mcp.Str("model (optional; default: the office's)")}),
 			Handler: func(a map[string]any) (string, error) {
@@ -179,15 +179,20 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 					return "", fmt.Errorf("name %q must match [a-z][a-z0-9_-]{0,31}", name)
 				}
 				dir := filepath.Join(h.AgentDir(self), "hires")
-				_ = os.MkdirAll(dir, 0o755)
+				if err := hive.SafeDir(h.Root, dir, true); err != nil {
+					return "", err
+				}
 				req := office.HireRequest{Name: name, Role: str(a, "role"), Goal: str(a, "goal"), Kind: str(a, "kind"), Cwd: str(a, "cwd"), Model: str(a, "model")}
 				if err := hive.WriteJSONAtomic(filepath.Join(dir, name+".json"), req); err != nil {
 					return "", err
 				}
 				if !h.CanRoute() {
-					return "Hire request filed; the answer comes to your inbox.", nil
+					return "Hire request filed. The human reviews it; the answer ([hired] or [hire refused]) comes to your inbox and wakes you. End your turn now.", nil
 				}
 				office.ProcessHires(c, h, office.HireBin)
+				if office.IsPending(h, name) {
+					return "Hire request filed. The human reviews it; the answer ([hired] or [hire refused]) comes to your inbox and wakes you. End your turn now; do not ask again.", nil
+				}
 				return "Hire request processed; the answer ([hired] or [hire refused]) is in your inbox now.", nil
 			}})
 	}
@@ -206,7 +211,9 @@ func rosterText(c *herdr.Client, h *hive.Hive) string {
 	live := map[string]herdr.Agent{}
 	if as, err := c.Agents(); err == nil {
 		for _, a := range as {
-			live[a.Name] = a
+			if office.Ours(h, a) {
+				live[a.Name] = a
+			}
 		}
 	}
 	var b strings.Builder

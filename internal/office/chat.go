@@ -43,8 +43,11 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 	if err := h.QueueChat(name, clean); err != nil {
 		return res, err
 	}
-	a, err := c.AgentGet(name)
-	if err != nil || a == nil || a.Name != name {
+	a, err := LiveAgent(c, h, name)
+	if err != nil {
+		return res, err
+	}
+	if a == nil {
 		if onStart != nil {
 			onStart(name)
 		}
@@ -54,8 +57,8 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 		}
 		res.Started, res.Pane = true, r.Pane
 		// A fresh CLI shows idle once it is ready; wait a little for it.
-		_ = c.CallTimeout("agent.wait", map[string]any{"target": name, "timeout_ms": 20000}, nil, 25*time.Second)
-		a, _ = c.AgentGet(name)
+		_ = c.CallTimeout("agent.wait", map[string]any{"target": r.Pane, "timeout_ms": 20000}, nil, 25*time.Second)
+		a, _ = LiveAgent(c, h, name)
 	}
 	if a != nil {
 		res.Pane = a.PaneID
@@ -63,17 +66,23 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 			res.Delivered = DeliverChat(c, h, name)
 		}
 	}
-	_ = c.Call("agent.focus", map[string]any{"target": name}, nil)
+	if a != nil {
+		_ = c.Call("agent.focus", map[string]any{"target": a.PaneID}, nil)
+	}
 	return res, nil
 }
 
 // DeliverChat types the oldest queued chat turn into an idle agent.
 func DeliverChat(c *herdr.Client, h *hive.Hive, name string) bool {
+	a, err := LiveAgent(c, h, name)
+	if err != nil || a == nil {
+		return false
+	}
 	text, ok := h.PopChat(name)
 	if !ok {
 		return false
 	}
-	if err := c.AgentPrompt(name, text, 0); err != nil {
+	if err := c.AgentPrompt(a.PaneID, text, 0); err != nil {
 		h.UnpopChat(name, text)
 		h.Log(map[string]any{"kind": "chat-failed", "agent": name, "error": err.Error()})
 		return false

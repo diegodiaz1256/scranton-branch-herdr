@@ -252,7 +252,7 @@ func sandboxRun(name string, rest []string) error {
 	if err != nil {
 		return err
 	}
-	b, err := os.ReadFile(filepath.Join(h.AgentDir(name), "settings.json"))
+	b, err := hive.ReadNoFollow(h.Root, filepath.Join(h.AgentDir(name), "settings.json"))
 	if err != nil {
 		return err
 	}

@@ -138,8 +138,10 @@ func openOffice(c *herdr.Client, name, project, ws string, god bool) (*hive.Hive
 // startOrchestrator starts or resumes the office's god; a short note.
 func startOrchestrator(c *herdr.Client, h *hive.Hive, ws string) (string, error) {
 	god := h.Office().Orchestrator
-	if a, err := c.AgentGet(god); err == nil && a != nil && a.Name == god {
-		_ = c.Call("agent.focus", map[string]any{"target": god}, nil)
+	if a, err := office.LiveAgent(c, h, god); err != nil {
+		return "", err
+	} else if a != nil {
+		_ = c.Call("agent.focus", map[string]any{"target": a.PaneID}, nil)
 		return god + " is " + a.Status, nil
 	}
 	if _, err := h.Role(god); err == nil {

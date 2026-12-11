@@ -140,7 +140,10 @@ type Role struct {
 }
 
 func (h *Hive) Role(name string) (*Role, error) {
-	b, err := os.ReadFile(filepath.Join(h.AgentDir(name), "role.json"))
+	if !NameRe.MatchString(name) {
+		return nil, fmt.Errorf("bad agent name %q", name)
+	}
+	b, err := ReadNoFollow(h.Root, filepath.Join(h.AgentDir(name), "role.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -171,21 +174,23 @@ func (h *Hive) EnsureAgent(r Role) error {
 	}
 	dir := h.AgentDir(r.Name)
 	for _, d := range []string{"inbox/.done", "outbox/.sent"} {
-		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+		if err := SafeDir(h.Root, filepath.Join(dir, d), true); err != nil {
 			return err
 		}
 	}
 	mem := filepath.Join(dir, "memory.md")
-	if _, err := os.Stat(mem); errors.Is(err, os.ErrNotExist) {
-		_ = os.WriteFile(mem, []byte("# Memory of "+r.Name+"\n\nRead at the start of a task; append what you learn.\n"), 0o644)
+	// Lstat: a link planted as memory.md (dangling or not) is replaced,
+	// never written through.
+	if st, err := os.Lstat(mem); errors.Is(err, os.ErrNotExist) || (err == nil && !st.Mode().IsRegular()) {
+		_ = WriteNoFollow(h.Root, mem, []byte("# Memory of "+r.Name+"\n\nRead at the start of a task; append what you learn.\n"), 0o644)
 	}
 	if r.CreatedAt == "" {
 		r.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	if err := WriteJSONAtomic(filepath.Join(dir, "role.json"), r); err != nil {
+	if err := h.writeJSON(filepath.Join(dir, "role.json"), r); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "identity.md"), []byte(identityMD(r)), 0o644)
+	return WriteNoFollow(h.Root, filepath.Join(dir, "identity.md"), []byte(identityMD(r)), 0o644)
 }
 
 func identityMD(r Role) string {
@@ -230,15 +235,9 @@ func WriteJSONAtomic(path string, v any) error {
 
 // WriteAtomic writes data via temp file + rename in the same folder.
 func WriteAtomic(path string, data []byte) error {
-	tmp := fmt.Sprintf("%s.tmp-%s", path, randHex(4))
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	// An exclusive, no-follow temp file: a link at path is replaced by the
+	// rename, never written through.
+	return writeTempRename(path, data, 0o644)
 }
 
 func randHex(n int) string {

@@ -2,6 +2,7 @@ package hive
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,10 +150,10 @@ func (h *Hive) Deliver(m Message, to string) bool {
 		return false
 	}
 	inbox := filepath.Join(h.AgentDir(to), "inbox")
-	if st, err := os.Stat(inbox); err != nil || !st.IsDir() {
+	if SafeDir(h.Root, inbox, false) != nil {
 		return false
 	}
-	return WriteJSONAtomic(filepath.Join(inbox, m.ID+".json"), m) == nil
+	return h.writeJSON(filepath.Join(inbox, m.ID+".json"), m) == nil
 }
 
 // Send routes a message written by the harness or a human (from "human").
@@ -223,7 +224,7 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 	// is written to them, or flagged needs_human, goes to hive/human/inbox.
 	if m.From != "human" && (m.To == "human" || m.NeedsHuman) && SafeMsgID.MatchString(m.ID) {
 		inbox := filepath.Join(h.HumanDir(), "inbox")
-		if os.MkdirAll(inbox, 0o755) == nil && WriteJSONAtomic(filepath.Join(inbox, m.ID+".json"), m) == nil {
+		if h.writeJSON(filepath.Join(inbox, m.ID+".json"), m) == nil {
 			delivered = append(delivered, "human")
 		}
 	}
@@ -288,7 +289,7 @@ func (h *Hive) Received(agent, id string) (Message, bool) {
 		return m, false
 	}
 	for _, p := range []string{filepath.Join(h.AgentDir(agent), "inbox", id+".json"), filepath.Join(h.AgentDir(agent), "inbox", ".done", id+".json")} {
-		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &m) == nil {
+		if b, err := ReadNoFollow(h.Root, p); err == nil && json.Unmarshal(b, &m) == nil {
 			return m, true
 		}
 	}
@@ -339,9 +340,14 @@ func (h *Hive) Route(live map[string]bool) []string {
 	var files []outFile
 	for _, a := range h.Members() {
 		dir := filepath.Join(h.AgentDir(a), "outbox")
-		ents, _ := os.ReadDir(dir)
+		ents, _ := ReadDirNoFollow(h.Root, dir) // an outbox that is a link is not read
 		for _, e := range ents {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			if e.Type()&os.ModeSymlink != 0 {
+				_ = os.Remove(filepath.Join(dir, e.Name())) // a planted link: drop the link itself
+				h.Log(map[string]any{"kind": "drop", "reason": "link-in-outbox", "from": a, "file": trunc(e.Name(), 128)})
+				continue
+			}
+			if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".json") {
 				continue
 			}
 			info, err := e.Info()
@@ -360,9 +366,15 @@ func (h *Hive) Route(live map[string]bool) []string {
 	got := map[string]bool{}
 	for _, f := range files {
 		sent := filepath.Join(filepath.Dir(f.path), ".sent")
-		_ = os.MkdirAll(sent, 0o755)
-		raw, err := os.ReadFile(f.path)
+		if SafeDir(h.Root, sent, true) != nil {
+			continue
+		}
+		raw, err := ReadNoFollow(h.Root, f.path)
 		if err != nil {
+			if errors.Is(err, ErrUnsafePath) {
+				h.Log(map[string]any{"kind": "drop", "reason": "unsafe-file", "from": f.agent, "file": f.name})
+				_ = os.Remove(f.path) // the entry itself (a hard link), never its target
+			}
 			continue
 		}
 		var partial map[string]any
@@ -370,7 +382,7 @@ func (h *Hive) Route(live map[string]bool) []string {
 			repaired := repairLineBreaks(string(raw))
 			if json.Unmarshal([]byte(repaired), &partial) != nil {
 				h.Log(map[string]any{"kind": "drop", "reason": "malformed-json", "from": f.agent, "file": f.name})
-				_ = os.Rename(f.path, filepath.Join(sent, "bad-"+f.name))
+				_ = RenameNoFollow(h.Root, f.path, filepath.Join(sent, "bad-"+f.name))
 				continue
 			}
 			h.Log(map[string]any{"kind": "outbox-repair", "from": f.agent, "file": f.name})
@@ -392,7 +404,7 @@ func (h *Hive) Route(live map[string]bool) []string {
 			}
 		}
 		b, _ := json.MarshalIndent(m, "", "  ")
-		_ = os.WriteFile(filepath.Join(sent, f.name), b, 0o644)
+		_ = WriteNoFollow(h.Root, filepath.Join(sent, f.name), b, 0o644)
 		_ = os.Remove(f.path)
 	}
 	out := make([]string, 0, len(got))
@@ -448,17 +460,17 @@ func (h *Hive) Pending(name string) []Message {
 	if name == "human" {
 		dir = filepath.Join(h.HumanDir(), "inbox")
 	}
-	return pendingIn(dir)
+	return h.pendingIn(dir)
 }
 
-func pendingIn(dir string) []Message {
-	ents, _ := os.ReadDir(dir)
+func (h *Hive) pendingIn(dir string) []Message {
+	ents, _ := ReadDirNoFollow(h.Root, dir)
 	var out []Message
 	for _, e := range ents {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := ReadNoFollow(h.Root, filepath.Join(dir, e.Name()))
 		if err != nil {
 			continue
 		}
@@ -481,7 +493,9 @@ func (h *Hive) MarkDone(name string, ids []string) int {
 	if name == "human" {
 		dir = filepath.Join(h.HumanDir(), "inbox")
 	}
-	_ = os.MkdirAll(filepath.Join(dir, ".done"), 0o755)
+	if SafeDir(h.Root, filepath.Join(dir, ".done"), true) != nil {
+		return 0
+	}
 	n := 0
 	all := len(ids) == 1 && ids[0] == "all"
 	want := map[string]bool{}
@@ -502,11 +516,11 @@ func (h *Hive) MarkDone(name string, ids []string) int {
 // name that sorts in write order.
 func (h *Hive) WriteOutbox(name string, partial map[string]any) (string, error) {
 	dir := filepath.Join(h.AgentDir(name), "outbox")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := SafeDir(h.Root, dir, true); err != nil {
 		return "", err
 	}
 	fn := stampOf(time.Now()) + "-" + strconv.FormatInt(time.Now().UnixNano()%1000000, 10) + "-" + randHex(2) + ".json"
-	return fn, WriteJSONAtomic(filepath.Join(dir, fn), partial)
+	return fn, h.writeJSON(filepath.Join(dir, fn), partial)
 }
 
 const nudgeHead = "[hive mail]"
@@ -551,9 +565,9 @@ type idSet struct {
 	At  string   `json:"at"`
 }
 
-func readIDSet(p string) map[string]bool {
+func (h *Hive) readIDSet(p string) map[string]bool {
 	var s idSet
-	if b, err := os.ReadFile(p); err == nil {
+	if b, err := ReadNoFollow(h.Root, p); err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
 	out := map[string]bool{}
@@ -563,8 +577,8 @@ func readIDSet(p string) map[string]bool {
 	return out
 }
 
-func addIDSet(p string, ids []string) {
-	old := readIDSet(p)
+func (h *Hive) addIDSet(p string, ids []string) {
+	old := h.readIDSet(p)
 	var s idSet
 	for id := range old {
 		s.IDs = append(s.IDs, id)
@@ -579,7 +593,7 @@ func addIDSet(p string, ids []string) {
 		s.IDs = s.IDs[len(s.IDs)-500:]
 	}
 	s.At = time.Now().UTC().Format(time.RFC3339)
-	_ = WriteJSONAtomic(p, s)
+	_ = h.writeJSON(p, s)
 }
 
 // SeenPath: where announced ids are kept ("steered": by the agent's own
@@ -598,7 +612,7 @@ func (h *Hive) SeenPath(name, kind string) string {
 
 // Unseen returns the pending messages not yet announced through kind.
 func (h *Hive) Unseen(name, kind string, pending []Message) []Message {
-	seen := readIDSet(h.SeenPath(name, kind))
+	seen := h.readIDSet(h.SeenPath(name, kind))
 	var out []Message
 	for _, m := range pending {
 		if !seen[m.ID] {
@@ -617,7 +631,7 @@ func (h *Hive) MarkSeen(name, kind string, msgs []Message) {
 	for i, m := range msgs {
 		ids[i] = m.ID
 	}
-	addIDSet(h.SeenPath(name, kind), ids)
+	h.addIDSet(h.SeenPath(name, kind), ids)
 }
 
 // Clean makes mail-derived text safe to type into a pane (agent.prompt) or
@@ -666,3 +680,7 @@ func Clean(s string, max int) string {
 	}
 	return out
 }
+
+// Lock takes an exclusive flock on hive/.<name>.lock (one start of an
+// agent at a time); it returns the unlock.
+func (h *Hive) Lock(name string) func() { return h.lock(name) }
