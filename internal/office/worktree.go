@@ -240,3 +240,40 @@ func SetHireWorktree(h *hive.Hive, name string, on bool) (*PendingHire, error) {
 	}
 	return p, nil
 }
+
+// worktreeGitScope: what a sandboxed agent working in a linked worktree on
+// branch sb/<name> must write for `git add` and `git commit` there, and
+// what in its worktree's git folder stays read-only. Everything else in
+// the repository's common git folder (hooks, config, info, other refs,
+// packed-refs) stays read-only, as the sandbox's read-only root leaves it.
+func worktreeGitScope(cwd string) (writable, readOnly []string) {
+	out, err := exec.Command("git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--git-common-dir", "--abbrev-ref", "HEAD").Output()
+	if err != nil {
+		return nil, nil
+	}
+	f := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(f) != 3 {
+		return nil, nil
+	}
+	gitDir, common, branch := f[0], f[1], f[2]
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(cwd, common)
+	}
+	gitDir, common = canonPath(gitDir), canonPath(common)
+	if gitDir == common || !strings.HasPrefix(branch, "sb/") {
+		return nil, nil // the main checkout, or not an sb branch: nothing opened
+	}
+	refs := filepath.Join(common, "refs", "heads", "sb")
+	logs := filepath.Join(common, "logs", "refs", "heads", "sb")
+	for _, d := range []string{refs, logs} {
+		_ = os.MkdirAll(d, 0o755) // a bind needs it there
+	}
+	// Files git reads from the worktree's own git folder that would point
+	// it (or the human's git, later) elsewhere: never the agent's to change.
+	cw := filepath.Join(gitDir, "config.worktree")
+	if _, err := os.Lstat(cw); os.IsNotExist(err) {
+		_ = os.WriteFile(cw, nil, 0o644) // read-only needs it to exist (bwrap)
+	}
+	readOnly = []string{filepath.Join(gitDir, "commondir"), filepath.Join(gitDir, "gitdir"), cw}
+	return []string{filepath.Join(common, "objects"), refs, logs, gitDir}, readOnly
+}

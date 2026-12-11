@@ -400,6 +400,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	// orchestrator the board and the task cards. Other agents' folders are
 	// never writable.
 	writable := uniq([]string{cwd, dir, filepath.Join(h.Root, "research")})
+	// In its own worktree (branch sb/<name>): the parts of the repository's
+	// git folder a commit there writes; the rest of it stays read-only.
+	gitWritable, gitReadOnly := worktreeGitScope(cwd)
+	writable = uniq(append(writable, gitWritable...))
 	var writableFiles []string
 	if o.Orchestrator {
 		writableFiles = []string{filepath.Join(h.Root, "board.md"), filepath.Join(h.Root, "tasks.json")}
@@ -411,7 +415,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"git":       true,
 			"contained": true,
 			"home":      home,
-			"controls":  ControlPatterns(h.Root, cwd),
+			"controls":  append(ControlPatterns(h.Root, cwd), gitReadOnly...),
 			"deny":      []string{SecretsDir(h)},
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
@@ -447,7 +451,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		settings := sandbox.ClaudeSettings(sandbox.ClaudeOpts{
 			HookCommand:     shellQuote(o.SbBin) + " hook claude",
 			Writable:        append(append([]string{}, writable...), writableFiles...),
-			ControlsNow:     append(controlsNow(h, cwd, o.Name), others...),
+			ControlsNow:     append(append(controlsNow(h, cwd, o.Name), others...), gitReadOnly...),
 			ControlPatterns: ControlPatterns(h.Root, cwd),
 			DenyRead:        existing(hiddenDirs),
 			DenyReadFiles:   existing(hiddenFiles),
@@ -497,7 +501,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Writable:      append(append([]string{}, writable...), ts.Dirs...),
 			WritableFiles: append(append([]string{}, writableFiles...), ts.Files...),
 			ReadOnly:      []string{filepath.Join(h.Root, "agents")},
-			Controls:      append(controlsNow(h, cwd, o.Name), ts.Controls...),
+			Controls:      append(append(controlsNow(h, cwd, o.Name), ts.Controls...), gitReadOnly...),
 			Home:          home,
 			Expose:        o.Expose,
 			Hide:          []string{secrets},
