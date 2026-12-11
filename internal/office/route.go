@@ -72,6 +72,10 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		if len(pending) > 0 {
 			tok["sb_inbox"] = strconv.Itoa(len(pending))
 		}
+		if r, err := h.Role(name); err == nil {
+			// The role with the agent's icon (internal/avatar), refreshed each pass.
+			tok["sb_role"] = AvatarOf(h, name).Prefix() + orDefault(hive.Clean(r.Role, 80), "agent")
+		}
 		if t := tasks[name]; t != "" {
 			tok["sb_task"] = t
 		}
@@ -156,7 +160,7 @@ func notifyHuman(c *herdr.Client, h *hive.Hive) {
 		return
 	}
 	m := fresh[len(fresh)-1]
-	title := "Mail from " + hive.Clean(m.From, 32)
+	title := "Mail from " + AvatarOf(h, m.From).Prefix() + hive.Clean(m.From, 32)
 	if len(fresh) > 1 {
 		title = strconv.Itoa(len(fresh)) + " new messages for you"
 	}

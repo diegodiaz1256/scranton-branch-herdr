@@ -74,7 +74,7 @@ func TestHumanMailToastOnce(t *testing.T) {
 			toasts = append(toasts, x)
 		}
 	}
-	if len(toasts) != 1 || !strings.Contains(toasts[0], "Mail from god | shipped it") {
+	if len(toasts) != 1 || !strings.Contains(toasts[0], "god | shipped it") || !strings.Contains(toasts[0], "Mail from \U000f01a5 god") {
 		t.Fatalf("toasts %q", toasts)
 	}
 	if strings.ContainsRune(toasts[0], 0x1b) {
