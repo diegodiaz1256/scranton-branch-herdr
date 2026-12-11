@@ -342,6 +342,10 @@ func agentCwdAllowed(h *hive.Hive, project, cwd, name string) error {
 		}
 		return filepath.Clean(p)
 	}
+	// The hive's research/ (deliverables) is fine wherever the project is.
+	if r, err := filepath.Rel(real(filepath.Join(h.Root, "research")), real(abs)); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return nil
+	}
 	rel, err := filepath.Rel(real(project), real(abs))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("cwd %s is outside the office project %s; ask the human to hire it there", cwd, project)

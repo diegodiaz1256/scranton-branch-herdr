@@ -370,6 +370,13 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A deliverable folder research/<topic> is created on demand: one level
+	// only, with os.Mkdir (no link in between can be followed).
+	if filepath.Dir(cwd) == filepath.Join(h.Root, "research") {
+		if _, err := os.Lstat(cwd); os.IsNotExist(err) {
+			_ = os.Mkdir(cwd, 0o755)
+		}
+	}
 	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("cwd %s is not a folder", cwd)
 	}
@@ -550,8 +557,10 @@ func CheckCwd(h *hive.Hive, cwd, self string) error {
 	if under(root, c) {
 		return fmt.Errorf("cwd %s: an agent cannot work in the hive folder or above it", cwd)
 	}
-	if under(c, root) && !under(c, real(h.AgentDir(self))) {
-		return fmt.Errorf("cwd %s: inside the hive only the agent's own folder is allowed", cwd)
+	// research/ is already writable by every agent (deliverables), so working
+	// in it widens nothing; the rest of the hive stays off limits.
+	if under(c, root) && !under(c, real(h.AgentDir(self))) && !under(c, real(filepath.Join(h.Root, "research"))) {
+		return fmt.Errorf("cwd %s: inside the hive only the agent's own folder and research/<topic>/ are allowed; leave cwd empty to use the agent's own folder", cwd)
 	}
 	return nil
 }

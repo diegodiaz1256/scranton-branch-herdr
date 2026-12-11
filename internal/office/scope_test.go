@@ -36,10 +36,14 @@ func TestCheckCwd(t *testing.T) {
 			t.Fatalf("%s allowed", c)
 		}
 	}
-	for _, c := range []string{proj, h.AgentDir("jim")} {
+	research := filepath.Join(h.Root, "research", "xmas")
+	for _, c := range []string{proj, h.AgentDir("jim"), research} {
 		if err := CheckCwd(h, c, "jim"); err != nil {
 			t.Fatalf("%s refused: %v", c, err)
 		}
+	}
+	if err := agentCwdAllowed(h, proj, research, "jim"); err != nil {
+		t.Fatalf("research/<topic> refused for a hire request: %v", err)
 	}
 	if err := agentCwdAllowed(h, proj, t.TempDir(), "jim"); err == nil {
 		t.Fatal("a folder outside the office project allowed")
