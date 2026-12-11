@@ -436,3 +436,13 @@ func openDashboard(c *herdr.Client, p pluginCtx) error {
 	}
 	return err
 }
+
+// openHireReview opens the hire-review popup (Office: manage on the waiting
+// requests; it closes when none is left). Popups open over the active
+// pane: SB_HIVE takes it to this office whatever the workspace. It
+// takes focus (a popup without it cannot be answered); for its first
+// moments it ignores keys, so text typed into the pane is no decision.
+func openHireReview(c *herdr.Client, h *hive.Hive) error {
+	env := map[string]string{"SB_HIRES": "1", "SB_HIVE": h.Root}
+	return c.Call("plugin.pane.open", map[string]any{"plugin_id": pluginID(), "entrypoint": "hires", "focus": true, "env": env}, nil)
+}

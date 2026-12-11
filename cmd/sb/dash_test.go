@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
 )
 
 // fakeDash is a full dashboard: roster, feed, threads, cards and files,
@@ -195,4 +197,43 @@ func TestWrapText(t *testing.T) {
 	if got := wrapText("aa bb cc dd ee ff gg hh ii jj", 8, 2); len(got) != 2 || !strings.HasSuffix(got[1], "…") {
 		t.Fatalf("%q", got)
 	}
+}
+
+// Avatars at 80x24 in every icon mode: the roster and the hire requests
+// carry the icon, the selected one its portrait, and the frame still fits.
+func TestRenderAvatarsFit(t *testing.T) {
+	for _, m := range []avatar.Mode{avatar.Nerd, avatar.ASCII, avatar.None} {
+		for _, sz := range [][2]int{{80, 24}, {200, 50}} {
+			for _, sel := range []int{0, 1, 2} {
+				v := fakeDash(tabAgents)
+				v.Icons, v.Width, v.Height, v.Sel = m, sz[0], sz[1], sel
+				v.Hires = fakeHires()
+				for i := range v.Rows {
+					v.Rows[i].Icon = avatar.For(v.Rows[i].Name, v.Rows[i].Role, v.Rows[i].Engine, v.Rows[i].God, m).Prefix()
+				}
+				out := renderDash(v)
+				lines := visibleLines(out)
+				if len(lines) != sz[1] {
+					t.Fatalf("%s %v sel %d: %d lines", m, sz, sel, len(lines))
+				}
+				for _, l := range lines {
+					if strWidth(l) > sz[0]-1 {
+						t.Fatalf("%s %v sel %d: wide %q", m, sz, sel, l)
+					}
+				}
+				plain := csiRe.ReplaceAllString(out, "")
+				if m == avatar.ASCII && !strings.Contains(plain, "* god") {
+					t.Fatalf("%s: no crown on god:\n%s", m, plain)
+				}
+				if m != avatar.None && sel < 2 && !strings.Contains(plain, "|") {
+					t.Fatalf("%s sel %d: no portrait", m, sel)
+				}
+			}
+		}
+	}
+}
+
+func fakeHires() []office.PendingHire {
+	return []office.PendingHire{{HireRequest: office.HireRequest{Name: "newbie", Role: "QA 测试员", Cwd: "/home/u/项目", Goal: "test it all"}, From: "god"},
+		{HireRequest: office.HireRequest{Name: "pam", Role: "designer"}, From: "god"}}
 }

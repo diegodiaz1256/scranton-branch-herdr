@@ -353,3 +353,41 @@ func agentCwdAllowed(h *hive.Hive, project, cwd, name string) error {
 	}
 	return nil
 }
+
+// HireReviewPopup opens the hire-review popup (set by the sb binary; nil
+// in tests and in processes without herdr's UI). An error such as
+// herdr's ui_busy (another popup is open) means it did not open.
+var HireReviewPopup func(c *herdr.Client, h *hive.Hive) error
+
+func poppedPath(h *hive.Hive) string { return filepath.Join(pendingDir(h), ".popped") }
+
+// PopHireReview opens the review popup once for each new waiting request:
+// requests already shown in a popup do not open it again (the human
+// closed it, or is in it); a popup that could not open is retried on the
+// next router pass. Called after every pass.
+func PopHireReview(c *herdr.Client, h *hive.Hive) bool {
+	if c == nil || HireReviewPopup == nil {
+		return false
+	}
+	pend := PendingHires(h)
+	if len(pend) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	if b, err := os.ReadFile(poppedPath(h)); err == nil {
+		for _, n := range strings.Fields(string(b)) {
+			seen[n] = true
+		}
+	}
+	var names []string
+	fresh := false
+	for _, p := range pend {
+		names = append(names, p.Name)
+		fresh = fresh || !seen[p.Name]
+	}
+	if !fresh || HireReviewPopup(c, h) != nil {
+		return false
+	}
+	_ = hive.WriteAtomic(poppedPath(h), []byte(strings.Join(names, "\n")+"\n"))
+	return true
+}

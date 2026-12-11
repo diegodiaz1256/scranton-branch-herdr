@@ -240,3 +240,14 @@ placement = "popup"
 width = "80%"
 height = 24
 command = ["./bin/sb", "popup", "keys"]
+
+# The hire-review popup: opened by the router when an agent files a hire
+# request that waits for the human (y approve, n reject, e edit, Y all);
+# it closes once every request is decided.
+[[panes]]
+id = "hires"
+title = "Hire requests"
+placement = "popup"
+width = "92%"
+height = "70%"
+command = ["./bin/sb", "manage", "--hires"]

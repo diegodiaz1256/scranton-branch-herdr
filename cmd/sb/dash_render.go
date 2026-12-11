@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
 )
@@ -60,7 +61,8 @@ type dashView struct {
 	Delivs    []deliverable
 	TaskSel   int // over the cards, then the deliverables
 	Reader    *reader
-	Dashboard bool // a tab of its own: Enter focuses and stays open
+	Dashboard bool        // a tab of its own: Enter focuses and stays open
+	Icons     avatar.Mode // the avatar icon set
 }
 
 // tabHelp: each view's keys, full and short.

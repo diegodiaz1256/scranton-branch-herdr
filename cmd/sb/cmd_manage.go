@@ -18,12 +18,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
+	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
@@ -31,6 +33,7 @@ import (
 
 func registerManageCmds() {
 	register("manage", "Office: manage (the popup view: roster, activity, conversations, tasks; --dashboard: a tab of its own)", cmdManage)
+	office.HireReviewPopup = openHireReview
 	register("view", "show a file in $PAGER or a folder listing (the dashboard's viewer pane)", cmdView)
 }
 
@@ -44,6 +47,8 @@ type manageRow struct {
 	// "limited" or "" (office.ManageCost). The two halts are separate.
 	HumanHalted     bool
 	Cost, CostState string
+	// Icon: the agent's avatar prefix ("<glyph> ", internal/avatar).
+	Icon string
 }
 
 // manageNote is one recent message for the human.
@@ -71,7 +76,8 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 		}
 		row := manageRow{Name: n, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
 			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god,
-			HumanHalted: office.HumanHalted(h, n), Cost: costs[n].Cell, CostState: costs[n].State}
+			HumanHalted: office.HumanHalted(h, n), Cost: costs[n].Cell, CostState: costs[n].State,
+			Icon: avatar.For(n, r.Role, r.Kind, n == god, office.IconMode(h)).Prefix()}
 		if b := office.WorktreeBranch(h, n); b != "" {
 			row.Task = strings.TrimSpace("[" + b + "] " + row.Task)
 		}
@@ -274,11 +280,55 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 // agentsDetail is the selected agent's block in the Agents view (none
 // while a hire request is selected).
 func agentsDetail(v dashView, w int) []string {
+	if v.Sel < len(v.Hires) {
+		// A hire request: its future face and what it asks for.
+		p := v.Hires[v.Sel]
+		av := avatar.For(p.Name, p.Role, p.Kind, false, v.Icons)
+		engine := orDefaultStr(p.Kind, "claude")
+		if p.Model != "" {
+			engine += "/" + p.Model
+		}
+		text := []string{
+			"\x1b[1m" + cutWidth("hire request: "+av.Prefix()+hive.Clean(p.Name, 32)+" · "+hive.Clean(orDefaultStr(p.Role, "agent"), 80), w) + "\x1b[0m",
+			cutWidth("  engine "+hive.Clean(engine, 40)+" · from "+hive.Clean(p.From, 32), w),
+			cutWidth("  folder "+hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 200), w),
+			cutWidth("  goal "+hive.Clean(orDefaultStr(p.Goal, "-"), 300), w),
+		}
+		return withPortrait(av, text, w)
+	}
 	i := v.Sel - len(v.Hires)
 	if i < 0 || i >= len(v.Rows) {
 		return nil
 	}
-	return agentDetail(v.Rows[i], v.Now[v.Rows[i].Name], v.Clock, w)
+	r := v.Rows[i]
+	return withPortrait(avatar.For(r.Name, r.Role, r.Engine, r.God, v.Icons), agentDetail(r, v.Now[r.Name], v.Clock, w), w)
+}
+
+// withPortrait puts the avatar's ASCII face, in its color, left of the
+// text lines (cut to the room left); none in icon mode none or narrow views.
+func withPortrait(av avatar.Avatar, text []string, w int) []string {
+	face := av.Portrait()
+	if len(face) == 0 || w < 60 {
+		return text
+	}
+	n := max(len(face), len(text))
+	out := make([]string, n)
+	room := w - avatar.PortraitWidth - 1
+	for i := 0; i < n; i++ {
+		f := strings.Repeat(" ", avatar.PortraitWidth)
+		if i < len(face) {
+			f = av.Fg() + face[i] + "\x1b[0m"
+		}
+		t := ""
+		if i < len(text) {
+			t = text[i]
+			if strWidth(csiRe.ReplaceAllString(t, "")) > room {
+				t = cutWidth(csiRe.ReplaceAllString(t, ""), room)
+			}
+		}
+		out[i] = f + " " + t
+	}
+	return out
 }
 
 // renderAgents is the Agents view: the hire requests, the roster (what
@@ -325,7 +375,7 @@ func renderAgents(v dashView) string {
 			if p.Model != "" {
 				engine += "/" + p.Model
 			}
-			cells := col(hive.Clean(p.Name, 32), c.name) + col(hive.Clean(orDefaultStr(p.Role, "agent"), 80), c.role) + col(hive.Clean(engine, 40), c.engine) +
+			cells := col(avatar.For(p.Name, p.Role, p.Kind, false, v.Icons).Prefix()+hive.Clean(p.Name, 32), c.name) + col(hive.Clean(orDefaultStr(p.Role, "agent"), 80), c.role) + col(hive.Clean(engine, 40), c.engine) +
 				col("from "+hive.Clean(p.From, 32), c.state+c.unread) + pad(hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 200), folderW)
 			if i == sel {
 				line("\x1b[7m▶ " + cells + "\x1b[0m")
@@ -342,7 +392,7 @@ func renderAgents(v dashView) string {
 	}
 	for i := top; i < end; i++ {
 		r := rows[i]
-		name := hive.Clean(r.Name, 32)
+		name := r.Icon + hive.Clean(r.Name, 32)
 		if r.God {
 			name += " ★"
 		}
@@ -477,9 +527,17 @@ func cmdManage(args []string) error {
 	// The dashboard (Office: dashboard) is this view in a tab of its own:
 	// it stays open when it focuses an agent.
 	dash := os.Getenv("SB_DASHBOARD") != ""
+	// The hire-review popup (opened by the router when an agent files a
+	// hire request): the same view, closing once the queue is empty.
+	hiresMode := os.Getenv("SB_HIRES") != ""
+	started := time.Now()
+	var inflight atomic.Int32
 	for _, a := range args {
 		if a == "--dashboard" {
 			dash = true
+		}
+		if a == "--hires" {
+			hiresMode = true
 		}
 	}
 	c, h, err := openHive()
@@ -583,7 +641,9 @@ func cmdManage(args []string) error {
 		setStatus(fmt.Sprintf("%s hired: pane %s, %s, sandbox %s", name, res.Pane, displayState(res.Status), res.Sandbox))
 	}
 	approve := func(names ...string) {
+		inflight.Add(1)
 		go func() {
+			defer inflight.Add(-1)
 			for _, n := range names {
 				approveNow(n)
 			}
@@ -605,7 +665,11 @@ func cmdManage(args []string) error {
 			notes, humanUnread = notesFrom(msgs, 5), len(h.Pending("human"))
 			v.Now, v.Feed = loadNow(h, h.Members(), msgs, 300)
 			pushDoing(c, rows, v.Now, doingSent)
+			v.Icons = office.IconMode(h)
 			loaded = time.Now()
+		}
+		if hiresMode && len(hires) == 0 && inflight.Load() == 0 {
+			return nil // every request decided: the popup closes
 		}
 		if time.Since(loadedConv) >= 3*time.Second {
 			v.Threads, loadedConv = mc.threads(h), time.Now()
@@ -655,6 +719,9 @@ func cmdManage(args []string) error {
 		k := nextKey(time.Second)
 		if k == "" {
 			continue
+		}
+		if hiresMode && time.Since(started) < 1500*time.Millisecond {
+			continue // the popup opened on its own: keys typed for the pane behind it are not decisions
 		}
 		if v.Reader != nil {
 			if readerKey(&v, k, ht) {

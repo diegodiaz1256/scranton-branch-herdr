@@ -32,6 +32,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	var rep RouteReport
 	if HireBin != "" && h.CanRoute() {
 		rep.Hired = ProcessHires(c, h, HireBin)
+		PopHireReview(c, h)
 	}
 	agents, err := c.Agents()
 	if err != nil {
