@@ -1,13 +1,23 @@
-// Package memory is the office's shared memory: one SQLite database in the
-// hive with a full-text index (FTS5), pure Go (modernc.org/sqlite, no CGO).
-// Scranton Branch wrapped the MemPalace CLI and degraded to markdown; here
-// keyword recall is built in and needs nothing installed. Each agent's
-// memory.md stays its own.
+// Package memory is the office's shared memory. Two stores:
+//
+//   - memory.db: one SQLite database in the hive with a full-text index
+//     (FTS5), pure Go (modernc.org/sqlite, no CGO). Always there: keyword
+//     recall needs nothing installed, and it is where memory_remember
+//     writes.
+//   - the palace (palace.go): semantic recall through the MemPalace CLI,
+//     like Scranton Branch's src/main/memory.ts, when it is installed. sb
+//     mines the agents' folders, research/ and what they remembered into
+//     it (mine.go).
+//
+// Query (query.go) picks semantic when it can and falls back to keywords,
+// saying which. Each agent's memory.md stays its own.
 package memory
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,7 +36,14 @@ type Item struct {
 	Tags    string `json:"tags,omitempty"`
 	Created string `json:"created"`
 	Snippet string `json:"snippet,omitempty"`
+	// Set on search results: where it came from ("memory.db" for a
+	// remembered item, else the file, relative to the hive) and the
+	// semantic match (cosine; 0 for a keyword hit).
+	Source string  `json:"source,omitempty"`
+	Score  float64 `json:"score,omitempty"`
 }
+
+var errEmpty = errors.New("empty memory")
 
 // Path is hive/memory.db.
 func Path(hiveRoot string) string { return filepath.Join(hiveRoot, "memory.db") }
@@ -55,11 +72,32 @@ func Open(path string) (*DB, error) {
 
 func (m *DB) Close() error { return m.db.Close() }
 
+// OpenRead opens the database for reading. Inside an agent's sandbox the
+// hive root is read-only and the WAL cannot be opened for writing: then it
+// is read as an immutable snapshot (what the last checkpoint holds).
+func OpenRead(path string) (*DB, error) {
+	if m, err := Open(path); err == nil {
+		return m, nil
+	} else if _, serr := os.Stat(path); serr != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&immutable=1")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &DB{db: db}, nil
+}
+
 // Remember stores one memory.
 func (m *DB) Remember(agent, text, tags string) (int64, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return 0, fmt.Errorf("empty memory")
+		return 0, errEmpty
 	}
 	if len(text) > 8000 {
 		text = text[:8000]

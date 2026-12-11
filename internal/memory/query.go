@@ -1,0 +1,203 @@
+package memory
+
+// One way in for every reader (sb mcp, `sb memory`, the Office TUI):
+// semantic when the palace can answer, keywords otherwise, and always the
+// mode it used.
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"scranton-branch-herdr/internal/hive"
+)
+
+// Modes.
+const (
+	ModeSemantic = "semantic"
+	ModeKeyword  = "keyword"
+)
+
+// Labels shown to the human and the agents.
+const (
+	LabelSemantic = "semantic (mempalace)"
+	LabelNoCLI    = "keyword search (install mempalace for semantic)"
+	LabelNoModel  = "keyword search (mempalace installed; run `sb memory download-model` once for semantic)"
+	LabelNoPalace = "keyword search (the semantic palace is being built; first mine pending)"
+)
+
+// Status is the memory's state.
+type Status struct {
+	Mode         string    `json:"mode"`
+	Label        string    `json:"label"`
+	Bin          string    `json:"bin,omitempty"`
+	Palace       string    `json:"palace"`
+	PalaceExists bool      `json:"palace_exists"`
+	Model        string    `json:"model"`
+	ModelReady   bool      `json:"model_ready"`
+	Items        int       `json:"items"`
+	LastMine     time.Time `json:"last_mine,omitzero"`
+	NextMine     time.Time `json:"next_mine,omitzero"`
+	LastError    string    `json:"last_error,omitempty"`
+}
+
+// GetStatus reports the mode the next search would use, and why.
+func GetStatus(root string) Status {
+	p := OpenPalace(root)
+	st := Status{Bin: p.Bin, Palace: p.Path, Model: p.Model}
+	if fi, err := os.Stat(p.Path); err == nil && fi.IsDir() {
+		st.PalaceExists = true
+	}
+	if p.Installed() {
+		st.ModelReady = p.ModelReady()
+	}
+	if db, err := OpenRead(Path(root)); err == nil {
+		st.Items = db.Count()
+		db.Close()
+	}
+	ms := LoadState(root)
+	st.LastMine, st.NextMine, st.LastError = ms.LastMine, ms.NextAt, ms.LastError
+	st.Mode, st.Label = mode(p, st.PalaceExists)
+	return st
+}
+
+func mode(p *Palace, palaceExists bool) (string, string) {
+	switch {
+	case !p.Installed():
+		return ModeKeyword, LabelNoCLI
+	case !p.ModelReady():
+		return ModeKeyword, LabelNoModel
+	case !palaceExists:
+		return ModeKeyword, LabelNoPalace
+	}
+	return ModeSemantic, LabelSemantic
+}
+
+// Answer is a search's result.
+type Answer struct {
+	Items []Item `json:"items"`
+	Mode  string `json:"mode"`
+	Label string `json:"label"`
+	Note  string `json:"note,omitempty"` // why semantic fell back, if it did
+	Total int    `json:"total"`          // remembered items in memory.db
+}
+
+// Query searches the office memory. An empty query lists the newest
+// remembered items. Semantic hits come first; remembered items that match
+// by keyword fill up to limit (a memory saved minutes ago is not mined yet).
+func Query(root, q string, limit int) (Answer, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	p := OpenPalace(root)
+	palaceExists := false
+	if fi, err := os.Stat(p.Path); err == nil && fi.IsDir() {
+		palaceExists = true
+	}
+	var a Answer
+	a.Mode, a.Label = mode(p, palaceExists)
+	db, err := OpenRead(Path(root))
+	if err != nil {
+		return a, err
+	}
+	defer db.Close()
+	a.Total = db.Count()
+	q = strings.TrimSpace(q)
+	if q == "" {
+		a.Items, err = db.Recent(limit)
+		markRemembered(a.Items)
+		return a, err
+	}
+	if a.Mode == ModeSemantic {
+		hits, serr := p.Search(q, limit, "")
+		if serr != nil {
+			a.Mode, a.Label = ModeKeyword, "keyword search (semantic search failed)"
+			a.Note = serr.Error()
+		} else {
+			a.Items = hitsToItems(root, hits)
+		}
+	}
+	kw, err := db.Search(q, limit)
+	if err != nil {
+		return a, err
+	}
+	markRemembered(kw)
+	for _, it := range kw {
+		if len(a.Items) >= limit {
+			break
+		}
+		if !coveredBy(a.Items, it) {
+			a.Items = append(a.Items, it)
+		}
+	}
+	return a, nil
+}
+
+func markRemembered(items []Item) {
+	for i := range items {
+		items[i].Source = "memory.db"
+	}
+}
+
+// coveredBy: a semantic hit already shows this remembered item.
+func coveredBy(items []Item, it Item) bool {
+	for _, x := range items {
+		if x.ID != 0 && x.ID == it.ID {
+			return true
+		}
+		if strings.Contains(x.Text, strings.TrimSpace(it.Text)) {
+			return true
+		}
+	}
+	return false
+}
+
+var rememberedHead = regexp.MustCompile(`## #(\d+) · (\d{4}-\d{2}-\d{2})`)
+
+// hitsToItems maps palace hits back to the hive: the staged file to the
+// file it was copied from (its date), a remembered note to its id and day.
+func hitsToItems(root string, hits []Hit) []Item {
+	ms := LoadState(root)
+	stage := stageRoot(root)
+	var out []Item
+	for _, h := range hits {
+		it := Item{Agent: h.Wing, Text: h.Text, Score: h.Score, Source: h.Source}
+		rel := ""
+		src := filepath.Clean(h.Source)
+		if r, err := filepath.Rel(filepath.Join(stage, h.Wing), src); err == nil && filepath.IsAbs(src) && !strings.HasPrefix(r, "..") {
+			rel = filepath.ToSlash(r)
+		} else if man := ms.Manifest[h.Wing]; man != nil {
+			if _, ok := man[filepath.ToSlash(h.Source)]; ok {
+				rel = filepath.ToSlash(h.Source)
+			} else {
+				for k := range man {
+					if filepath.Base(k) == filepath.Base(h.Source) {
+						rel = k
+						break
+					}
+				}
+			}
+		}
+		if rel != "" {
+			if orig, ok := ms.Manifest[h.Wing][rel]; ok {
+				it.Source = orig
+				if orig != "memory.db" {
+					if fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(orig))); err == nil {
+						it.Created = fi.ModTime().UTC().Format(time.RFC3339)
+					}
+				}
+			}
+		}
+		if m := rememberedHead.FindStringSubmatch(h.Text); m != nil {
+			it.ID, _ = strconv.ParseInt(m[1], 10, 64)
+			it.Created = m[2]
+			it.Source = "memory.db"
+		}
+		it.Agent = hive.Clean(it.Agent, 32)
+		out = append(out, it)
+	}
+	return out
+}
