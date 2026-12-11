@@ -150,13 +150,21 @@ func day(ts string) string {
 // syncConnectors rewrites each agent's mcp.json; a running CLI loads the
 // change on its next start (the human restarts it, or god re-hires).
 func syncConnectors(h *hive.Hive) error {
+	if err := writeMCPConfigs(h); err != nil {
+		return err
+	}
+	fmt.Printf("MCP config rewritten for %d agent(s); running agents pick it up on their next start.\n", len(h.Members()))
+	return nil
+}
+
+// writeMCPConfigs rewrites every member's MCP config (its connectors).
+func writeMCPConfigs(h *hive.Hive) error {
 	for _, n := range h.Members() {
 		env := map[string]string{"SB_AGENT": n, "SB_HIVE": h.Root, "SB_AGENT_DIR": h.AgentDir(n), "SB_BIN": sbBin()}
 		if err := office.WriteMCPConfig(h, n, sbBin(), env); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("MCP config rewritten for %d agent(s); running agents pick it up on their next start.\n", len(h.Members()))
 	return nil
 }
 

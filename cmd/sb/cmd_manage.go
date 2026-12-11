@@ -32,7 +32,7 @@ import (
 )
 
 func registerManageCmds() {
-	register("manage", "Office: manage (the popup view: roster, activity, conversations, tasks; --dashboard: a tab of its own)", cmdManage)
+	register("manage", "Office: manage (the office TUI: agents, activity, conversations, tasks, hires, cost; --dashboard: a tab of its own; --plain: the line view)", cmdManage)
 	office.HireReviewPopup = openHireReview
 	register("view", "show a file in $PAGER or a folder listing (the dashboard's viewer pane)", cmdView)
 }
@@ -532,12 +532,17 @@ func cmdManage(args []string) error {
 	hiresMode := os.Getenv("SB_HIRES") != ""
 	started := time.Now()
 	var inflight atomic.Int32
+	// --plain (or SB_PLAIN): the line view below, kept for one release.
+	plainView := os.Getenv("SB_PLAIN") != ""
 	for _, a := range args {
 		if a == "--dashboard" {
 			dash = true
 		}
 		if a == "--hires" {
 			hiresMode = true
+		}
+		if a == "--plain" {
+			plainView = true
 		}
 	}
 	c, h, err := openHive()
@@ -550,6 +555,14 @@ func cmdManage(args []string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if !plainView && term.IsTerminal(0) && term.IsTerminal(1) {
+		// The Office TUI (otui_*.go).
+		p := pluginCtx{FocusedPaneCwd: os.Getenv("SB_CWD"), WorkspaceID: os.Getenv("SB_WORKSPACE")}
+		if p.FocusedPaneCwd == "" {
+			p = readPluginCtx()
+		}
+		return runOfficeTUI(c, h, p, tuiOpts{dash: dash, hires: hiresMode})
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.

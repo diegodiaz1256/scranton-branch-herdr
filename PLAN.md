@@ -438,3 +438,33 @@ Not done: cost for Codex, Gemini and other CLIs (no hook and other
 transcript formats); the velocity and error-storm arms of `breaker.ts`;
 `StopFailure` (Claude's hook for API errors), because an unknown hook name
 in settings could break older Claude builds.
+
+## Revision 5: Office: manage as a real TUI (Bubble Tea)
+
+The hand-drawn line view (cmd_manage.go, dash_*.go) read as text, not as
+the app. Office: manage (popup, prefix+d / Alt+Q), the dashboard tab
+(Alt+D) and the hire-review popup are now one Bubble Tea program
+(cmd/sb/otui_*.go) laid out like the app's Pro shell: a maroon header
+(office, workspace, working/idle, today's cost, unread for you), a
+sidebar of views (Agents, Activity, Conversations, Tasks, Deliverables,
+Hires, Cost / Limits, Memory, Connectors), bordered panels and a footer
+of the view's keys. Agents: a roster with avatar, state pill and what
+each agent does now, and a detail pane (portrait, goal, branch, cost,
+what it said, its mail, recent activity, buttons). Conversations: thread
+list and message bubbles with a reply box; Tasks: a kanban; Deliverables:
+list and preview; dialogs (hire form, message, steer, confirms, command
+palette on : or Ctrl+K) are modal boxes.
+
+Every action works by key and by mouse: View records the click zones of
+what it drew; buttons show their key; a right click on an agent opens its
+menu; a click outside a dialog closes it; the wheel scrolls what is under
+it. Data loads in a tea.Cmd once a second; herdr calls never run in
+Update. `sb manage --plain` (or SB_PLAIN=1) keeps the line view for one
+release, and a pipe still gets one plain frame.
+
+New dependencies, justified: github.com/charmbracelet/bubbletea (v1),
+lipgloss and bubbles (textinput, help, key). Pure Go, so the binary stays
+static (CGO_ENABLED=0); they bring their own small deps (termenv,
+x/ansi, go-runewidth, uniseg). Colors are the app's tokens as Lip Gloss
+CompleteColors (truecolor, 256 and 16 fallbacks); NO_COLOR or TERM=dumb
+drop color and the view reads by its markers.
