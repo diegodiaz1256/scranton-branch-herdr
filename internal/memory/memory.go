@@ -106,6 +106,9 @@ func (m *DB) Remember(agent, text, tags string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Into the main file now: a sandboxed reader opens it immutable
+	// (OpenRead) and would not see what is still only in the WAL.
+	_, _ = m.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
 	return r.LastInsertId()
 }
 

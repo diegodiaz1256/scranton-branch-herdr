@@ -467,3 +467,34 @@ func TestMaybeMine(t *testing.T) {
 		t.Fatal("without mempalace")
 	}
 }
+
+// A sandboxed reader (hive and files read-only) still sees a memory saved
+// a moment ago while a writer is open.
+func TestOpenReadSeesFreshMemory(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() // a writer stays open, as `sb mcp` of another agent would
+	if _, err := db.Remember("jim", "fresh fact", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Read-only like a bwrap bind: the folder and every file in it.
+	for _, f := range []string{"memory.db", "memory.db-wal", "memory.db-shm"} {
+		_ = os.Chmod(filepath.Join(dir, f), 0o444)
+		defer os.Chmod(filepath.Join(dir, f), 0o644)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	ro, err := OpenRead(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if items, err := ro.Search("fresh", 5); err != nil || len(items) != 1 {
+		t.Fatal(err, items)
+	}
+}
