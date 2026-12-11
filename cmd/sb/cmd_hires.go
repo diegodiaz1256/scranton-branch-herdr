@@ -57,16 +57,20 @@ func cmdHires(args []string) error {
 		return nil
 	case "edit":
 		if len(args) < 1 {
-			return errors.New("usage: sb hires edit <name> [--role R] [--kind K] [--cwd DIR]")
+			return errors.New("usage: sb hires edit <name> [--role R] [--kind K] [--cwd DIR] [--worktree on|off]")
 		}
 		fs := flag.NewFlagSet("hires edit", flag.ContinueOnError)
 		role := fs.String("role", "", "new role")
 		kind := fs.String("kind", "", "new engine (herdr agent kind)")
 		cwd := fs.String("cwd", "", "new folder")
+		wt := fs.String("worktree", "", "on/off: its own git worktree")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		p, err := office.EditHire(h, args[0], *role, *kind, *cwd)
+		if err == nil && *wt != "" {
+			p, err = office.SetHireWorktree(h, args[0], *wt == "on" || *wt == "true" || *wt == "y")
+		}
 		if err != nil {
 			return err
 		}

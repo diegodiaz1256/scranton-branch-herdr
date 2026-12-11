@@ -50,9 +50,26 @@ sb status                                # roster, herdr state, inbox
 sb memory search jwt
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
 sb office list | open <name> | close     # offices of this herdr session
-sb fire jim [--remove-worktree]          # close its pane, archive its folder
+sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
 ```
+
+**Worktree per agent.** `--worktree` (also `worktree: true` in the
+orchestrator's `hire_request`, a y/N question in the interactive hire and
+in the hire review's `e` edit, `sb hires edit <name> --worktree on|off`)
+gives the agent its own `git worktree` of the folder's repository, on branch
+`sb/<name>` from the project's current HEAD (branch and commit are recorded),
+outside both the hive and the project; the agent works there. Only offered
+when the folder is a git repository with a commit. A re-hire reuses the
+registered worktree on `sb/<name>` (a checkout on another branch, or a stray
+folder at that path, is refused). If the agent fails to start, a worktree
+made for it is removed again, and its new branch too. Firing keeps the
+worktree unless asked (`--remove-worktree`, or y in the fire popup);
+uncommitted changes block the removal unless `--force`, and the branch is
+never deleted. `sb manage` shows the branch in the task column. herdr's own
+`worktree.*` API opens a workspace per worktree, which does not fit agents
+that live as panes in the office's workspace, so sb runs `git worktree`
+itself.
 
 ### Offices
 

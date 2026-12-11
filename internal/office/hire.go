@@ -178,12 +178,17 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 		if base == "" {
 			base = h.Office().Project
 		}
-		wt, err := AddWorktree(h, o.Name, base)
+		wt, made, err := addWorktree(h, o.Name, base)
 		if err != nil {
 			return nil, err
 		}
 		o.Cwd = wt
 		h.Log(map[string]any{"kind": "worktree", "agent": o.Name, "path": wt})
+		res, err := launch(c, h, o, false)
+		if err != nil {
+			rollbackWorktree(h, o.Name, made) // the original app's rollback on a failed start
+		}
+		return res, err
 	}
 	return launch(c, h, o, false)
 }

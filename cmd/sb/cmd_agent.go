@@ -22,7 +22,7 @@ func registerAgentCmds() {
 	register("hire", "start a sandboxed hive agent in its own herdr pane", cmdHire)
 	register("orchestrator", "start the orchestrator (god) agent", cmdOrchestrator)
 	register("sandbox", "show which OS sandbox agents would get here", cmdSandbox)
-	register("fire", "fire an agent: close its pane, archive its folder (sb fire <name>)", cmdFire)
+	register("fire", "fire an agent: close its pane, archive its folder (sb fire <name> [--remove-worktree [--force]])", cmdFire)
 	register("stop-all", "stop every agent of the office; folders, mail and memory stay", cmdStopAll)
 }
 
@@ -272,6 +272,12 @@ func interactiveHire() error {
 		}
 		break
 	}
+	if office.IsGitRepo(o.Cwd) {
+		o.Worktree = strings.EqualFold(ask("own git worktree (branch sb/"+name+")? y/N", "n"), "y")
+		if cancelled {
+			return nil
+		}
+	}
 	if err := runHire(o, false); err != nil {
 		fmt.Println("\n" + err.Error())
 	}
@@ -354,12 +360,13 @@ func sandboxRun(name string, rest []string) error {
 }
 
 func cmdFire(args []string) error {
-	rmWT := len(args) == 2 && args[1] == "--remove-worktree"
-	if rmWT {
-		args = args[:1]
+	rmWT, force := false, false
+	for len(args) > 1 && (args[len(args)-1] == "--remove-worktree" || args[len(args)-1] == "--force") {
+		rmWT, force = rmWT || args[len(args)-1] == "--remove-worktree", force || args[len(args)-1] == "--force"
+		args = args[:len(args)-1]
 	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: sb fire <name> [--remove-worktree]")
+		return errors.New("usage: sb fire <name> [--remove-worktree [--force]]")
 	}
 	c, h, err := openHive()
 	if err != nil {
@@ -373,7 +380,7 @@ func cmdFire(args []string) error {
 	if wt := office.Worktree(h, args[0]); wt != "" {
 		if !rmWT {
 			fmt.Printf("its worktree stays: %s (branch sb/%s); to remove it: git worktree remove %s\n", wt, args[0], wt)
-		} else if err := office.RemoveWorktree(h, args[0], false); err != nil {
+		} else if err := office.RemoveWorktree(h, args[0], force); err != nil {
 			return fmt.Errorf("worktree kept: %w", err)
 		} else {
 			fmt.Println("worktree removed (branch sb/" + args[0] + " kept)")
