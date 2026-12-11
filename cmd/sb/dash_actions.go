@@ -423,7 +423,7 @@ func openDashboard(c *herdr.Client, p pluginCtx) error {
 			}
 		}
 	}
-	env :=map[string]string{"SB_DASHBOARD": "1", "SB_CWD": p.cwd()}
+	env := map[string]string{"SB_DASHBOARD": "1", "SB_CWD": p.cwd()}
 	params := map[string]any{"plugin_id": pluginID(), "entrypoint": "dashboard", "placement": "tab", "focus": true, "env": env}
 	if p.WorkspaceID != "" {
 		env["SB_WORKSPACE"] = p.WorkspaceID
