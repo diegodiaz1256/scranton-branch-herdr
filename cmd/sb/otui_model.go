@@ -108,6 +108,7 @@ type tuiModel struct {
 	memTotal   int
 	memErr     string
 	memLoaded  bool
+	connCat    bool   // Connectors: the catalog instead of the installed list
 	memMode    string // semantic | keyword (the badge)
 	memLabel   string
 	memNote    string
@@ -216,7 +217,7 @@ func (m *tuiModel) listLen(nav int) int {
 	case navMemory:
 		return len(m.memItems)
 	case navConns:
-		return len(office.ConnectorIDs(m.d.Conns))
+		return m.connLen()
 	case navSkills:
 		return len(m.sk.list)
 	}
@@ -586,16 +587,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			return nil, true
 		}
 	case navConns:
-		switch k {
-		case "n", "+":
-			m.openConnector()
-			return nil, true
-		case "d", "-", "delete":
-			ids := office.ConnectorIDs(m.d.Conns)
-			if i := m.sel[navConns]; i < len(ids) {
-				m.removeConnector(ids[i])
-			}
-			return nil, true
+		if cmd, ok := m.connKey(k); ok {
+			return cmd, true
 		}
 	case navSkills:
 		return m.skillsKey(k)
@@ -891,68 +884,6 @@ func (m *tuiModel) openHire() {
 	})
 }
 
-// openConnector opens the new-connector form.
-func (m *tuiModel) openConnector() {
-	fields := []field{textField("Id", "", "a-z, 0-9, _ -"), textField("Command or URL", "", "npx -y @modelcontextprotocol/server-github  or  https://…"),
-		textField("Agents", "", "comma separated; empty: everyone")}
-	m.modal = newForm("Add a connector (MCP server)", fields, func(m *tuiModel, v []string) tea.Cmd {
-		f := strings.Fields(v[1])
-		if v[0] == "" || len(f) == 0 {
-			m.modal.err = "give an id and a command or URL"
-			return nil
-		}
-		c := office.Connector{}
-		if strings.HasPrefix(f[0], "http://") || strings.HasPrefix(f[0], "https://") {
-			c.URL = f[0]
-		} else {
-			c.Command, c.Args = f[0], f[1:]
-		}
-		for _, a := range strings.Split(v[2], ",") {
-			if a = strings.TrimSpace(a); a != "" {
-				c.Agents = append(c.Agents, a)
-			}
-		}
-		if err := checkConnector(m.h, v[0], c); err != nil {
-			m.modal.err = err.Error()
-			return nil
-		}
-		id := v[0]
-		return m.run(func() statusMsg {
-			all, err := office.LoadConnectors(m.h)
-			if err == nil {
-				all[id] = c
-				err = office.SaveConnectors(m.h, all)
-			}
-			if err == nil {
-				err = writeMCPConfigs(m.h)
-			}
-			if err != nil {
-				return statusMsg{text: "connector: " + err.Error()}
-			}
-			return statusMsg{text: "connector " + id + " added; agents get it on their next start", reload: true}
-		})
-	})
-}
-
-func (m *tuiModel) removeConnector(id string) {
-	m.modal = newConfirm("Remove connector", "Remove connector "+hive.Clean(id, 40)+"?", func(m *tuiModel) tea.Cmd {
-		return m.run(func() statusMsg {
-			all, err := office.LoadConnectors(m.h)
-			if err == nil {
-				delete(all, id)
-				err = office.SaveConnectors(m.h, all)
-			}
-			if err == nil {
-				err = writeMCPConfigs(m.h)
-			}
-			if err != nil {
-				return statusMsg{text: "connector: " + err.Error()}
-			}
-			return statusMsg{text: "connector " + id + " removed", reload: true}
-		})
-	})
-}
-
 // delivAction: Enter opens (viewer pane, or the system app for rich
 // files), o the system app, d the folder.
 func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
@@ -1112,7 +1043,7 @@ func helpText() []string {
 		"Deliverables: Enter open (viewer pane / system app) · o system app · d folder",
 		"Cost: Enter go to the agent · h halt/unhalt",
 		"Memory: / or Enter search · Esc leaves the box",
-		"Connectors: n add · d remove",
+		"Connectors: n add (preset) · e edit · g grants · t test · d remove · Enter details · v catalog",
 		"Skills: n add · e agents · d remove · Enter read SKILL.md · R reload (marketplaces: sb skills market)",
 		"",
 		"Dialogs: Tab/↑↓ fields · ←→ Space choices · Enter next/OK · Ctrl+S OK · Esc or a click outside cancels",

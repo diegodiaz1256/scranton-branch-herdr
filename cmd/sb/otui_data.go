@@ -35,6 +35,7 @@ type tuiData struct {
 	HumanUnread int
 	Notes       []manageNote // the newest messages for the human
 	Conns       map[string]office.Connector
+	ConnStates  map[string]connState
 	Icons       avatar.Mode
 	At          time.Time
 }
@@ -117,6 +118,7 @@ func (l *loader) load(sel string) tuiData {
 		d.Branches[n] = office.WorktreeBranch(h, n)
 	}
 	d.Conns, _ = office.LoadConnectors(h)
+	d.ConnStates = loadConnStates(h, d.Conns)
 	// Engines without hooks report nothing: the tail of the selected
 	// agent's screen instead (one pane read every 2s).
 	for _, r := range d.Rows {

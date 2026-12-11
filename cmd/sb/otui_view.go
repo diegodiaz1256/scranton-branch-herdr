@@ -20,7 +20,6 @@ import (
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/memory"
-	"scranton-branch-herdr/internal/office"
 )
 
 // panel is a rounded box of exactly w x h cells with a title; body
@@ -355,7 +354,7 @@ func (m *tuiModel) bindings() []key.Binding {
 	case navMemory:
 		b = []key.Binding{kb("/", "search"), kb("⏎", "read")}
 	case navConns:
-		b = []key.Binding{kb("n", "add"), kb("d", "remove")}
+		b = []key.Binding{kb("n", "add"), kb("e", "edit"), kb("g", "grants"), kb("t", "test"), kb("d", "remove"), kb("v", "catalog")}
 	case navSkills:
 		b = []key.Binding{kb("n", "add"), kb("e", "agents"), kb("d", "remove"), kb("⏎", "read")}
 	}
@@ -1218,43 +1217,4 @@ func memBadge(mode string) string {
 		return stGold.Render("[semantic]")
 	}
 	return stDim.Render("[keyword]")
-}
-
-// ---- Connectors ----
-
-func (m *tuiModel) viewConns(x0, y0, w, h int) []string {
-	cw := w - 4
-	ids := office.ConnectorIDs(m.d.Conns)
-	btns, zs := flowButtons([]btnSpec{{"n", "Add", "cbtn:n", true}, {"d", "Remove", "cbtn:d", false}}, cw)
-	body := []string{stDim.Render(clip("External MCP servers for the agents; they get them on their next start.", cw)), ""}
-	if len(ids) == 0 {
-		body = append(body, stDim.Render("No connectors yet: n adds one (a command or an https URL)."))
-	}
-	sel := m.sel[navConns]
-	room := h - 2 - len(body) - len(btns) - 1
-	top := listTop(sel, len(ids), room)
-	for i := top; i < min(top+room, len(ids)); i++ {
-		c := m.d.Conns[ids[i]]
-		who := "everyone"
-		if len(c.Agents) > 0 {
-			who = strings.Join(c.Agents, ",")
-		}
-		target := c.URL
-		if target == "" {
-			target = strings.Join(append([]string{c.Command}, c.Args...), " ")
-		}
-		line := "  " + stGold.Render(fit(hive.Clean(ids[i], 32), 16)) + stDim.Render(fit(hive.Clean(who, 60), 16)) + hive.Clean(target, 300)
-		if i == sel {
-			line = selLine(line, cw)
-		}
-		m.z.add(x0+1, y0+1+len(body), w-2, 1, "conn:"+itoa(i))
-		body = append(body, line)
-	}
-	for len(body) < h-2-len(btns)-1 {
-		body = append(body, "")
-	}
-	body = append(body, "")
-	m.addZones(x0+2, y0+1+len(body), zs)
-	body = append(body, btns...)
-	return panel(fmt.Sprintf("Connectors · %d", len(ids)), w, h, body, true, 1)
 }

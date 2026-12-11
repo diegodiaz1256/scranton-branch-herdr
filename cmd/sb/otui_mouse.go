@@ -10,8 +10,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-
-	"scranton-branch-herdr/internal/office"
 )
 
 func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
@@ -183,16 +181,10 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 			return cmd
 		}
 		m.sel[navMemory] = i
-	case "conn":
-		m.sel[navConns] = i
+	case "conn", "ccat", "cbtn", "ctab":
+		return m.connClick(kind, rest, double)
 	case "skill", "skbtn":
 		return m.skillsClick(kind, rest, i, double)
-	case "cbtn":
-		if rest == "n" {
-			m.openConnector()
-		} else if ids := office.ConnectorIDs(m.d.Conns); m.sel[navConns] < len(ids) {
-			m.removeConnector(ids[m.sel[navConns]])
-		}
 	}
 	m.clampSel()
 	return nil
