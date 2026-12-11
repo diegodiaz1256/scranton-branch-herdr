@@ -98,7 +98,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "fire", "status", "memory", "connectors", "stop-all"}
+var actionIDs = []string{"open", "close", "manage", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
 // errors go to a herdr toast.
@@ -163,6 +163,20 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 			name = "human" // not on an agent: the human's own mail
 		}
 		return openPopup(c, "inbox", p, map[string]string{"SB_POPUP": "inbox", "SB_TARGET": name})
+	case "halt":
+		name := focusedAgent(c, h, p)
+		if name == "" {
+			return errors.New("focus the pane of the hive agent to halt first")
+		}
+		msg := toggleHalt(c, h, manageRow{Name: name, HumanHalted: office.HumanHalted(h, name)})
+		toast(c, "Office: halt", msg)
+		return nil
+	case "steer":
+		name := focusedAgent(c, h, p)
+		if name == "" {
+			return errors.New("focus the pane of the hive agent to steer first")
+		}
+		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "steer", "SB_TARGET": name})
 	case "fire":
 		name := focusedAgent(c, h, p)
 		if name == "" {
@@ -254,6 +268,19 @@ func cmdPopup(args []string) error {
 			return nil
 		}
 		return sendFromHuman(c, h, target, line)
+	case "steer":
+		fmt.Printf("\x1b[1mNote for %s, mid-turn\x1b[0m  (it gets it at its next step, before its mail; idle: as its next prompt · Enter sends · empty line or Esc cancels)\n\n> ", hive.Clean(target, 32))
+		line, ok := readLine(in)
+		if !ok {
+			return nil
+		}
+		msg, err := office.Steer(c, h, target, line)
+		if err != nil {
+			toast(c, "Steer "+target, err.Error())
+			return nil
+		}
+		toast(c, "Steer "+target, msg)
+		return nil
 	case "fire":
 		fmt.Printf("\x1b[1mFire %s?\x1b[0m Closes its pane and moves its folder to the hive archive.\n\nType y and Enter to confirm: ", hive.Clean(target, 32))
 		line, ok := readLine(in)

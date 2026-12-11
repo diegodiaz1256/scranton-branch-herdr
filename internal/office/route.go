@@ -92,6 +92,9 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		switch a.Status {
 		case "idle", "done":
+			if HumanHalted(h, name) {
+				continue // the human halted it: its mail waits for the unhalt
+			}
 			fresh := h.Unseen(name, "nudged", pending)
 			if len(fresh) == 0 {
 				continue // already woken for these; the inbox stays authoritative

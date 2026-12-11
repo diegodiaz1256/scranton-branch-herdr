@@ -38,6 +38,11 @@ type manageRow struct {
 	Name, Role, Engine, State, Task, Sandbox, Pane string
 	Unread, Queued                                 int
 	God, Live                                      bool
+	// HumanHalted: halted by the human (h, sb halt) until unhalted.
+	// Cost is the COST cell; CostState is the breaker's "halted",
+	// "limited" or "" (office.ManageCost). The two halts are separate.
+	HumanHalted     bool
+	Cost, CostState string
 }
 
 // manageNote is one recent message for the human.
@@ -55,6 +60,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 		}
 	}
 	tasks := office.CurrentTasks(h)
+	costs := office.ManageCost(h, time.Now())
 	god := h.Office().Orchestrator
 	var rows []manageRow
 	for _, n := range h.Members() {
@@ -63,7 +69,8 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 			continue
 		}
 		row := manageRow{Name: n, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
-			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god}
+			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god,
+			HumanHalted: office.HumanHalted(h, n), Cost: costs[n].Cell, CostState: costs[n].State}
 		if b := office.WorktreeBranch(h, n); b != "" {
 			row.Task = strings.TrimSpace("[" + b + "] " + row.Task)
 		}
@@ -118,9 +125,9 @@ func manageNotes(h *hive.Hive, max int) []manageNote {
 // manageHelp is the key help, full and short; it wraps to the width and
 // falls back to the short form when the full one needs more than 3 lines.
 var manageHelp = [2][]string{
-	{"↑↓/jk select", "Enter focus pane", "m message", "i inbox", "r restart/resume", "f fire",
+	{"↑↓/jk select", "Enter focus pane", "m message", "t steer mid-turn", "h halt/unhalt", "i inbox", "r restart/resume", "f fire",
 		"a hire", "o orchestrator", "O switch office", "s memory", "c connectors", "x stop all", "q/Esc close"},
-	{"↑↓ sel", "⏎ focus", "m msg", "i inbox", "r restart", "f fire", "a hire", "o god", "O office",
+	{"↑↓ sel", "⏎ focus", "m msg", "t steer", "h halt", "i inbox", "r restart", "f fire", "a hire", "o god", "O office",
 		"s mem", "c conn", "x stop", "q quit"},
 }
 
@@ -159,7 +166,7 @@ func helpLines(w int) []string {
 // manageCols are the roster's column widths in cells (gutter included);
 // 0 hides a column. They follow the width: narrow views drop the sandbox,
 // then the engine, then the task.
-type manageCols struct{ name, role, engine, state, unread, sandbox, task int }
+type manageCols struct{ name, role, engine, state, unread, cost, sandbox, task int }
 
 func clampInt(v, lo, hi int) int { return max(lo, min(v, hi)) }
 
@@ -169,12 +176,15 @@ func manageColumns(w int) manageCols {
 	if w >= 72 {
 		c.engine = clampInt(avail*14/100, 9, 24)
 	}
+	if w >= 90 {
+		c.cost = clampInt(avail*10/100, 8, 20)
+	}
 	if w >= 110 {
 		c.sandbox = clampInt(avail*9/100, 8, 16)
 	}
 	c.name = clampInt(avail*16/100, 10, 24)
 	c.role = clampInt(avail*18/100, 8, 30)
-	c.task = avail - (c.name + c.role + c.engine + c.state + c.unread + c.sandbox)
+	c.task = avail - (c.name + c.role + c.engine + c.state + c.unread + c.cost + c.sandbox)
 	if c.task < 6 {
 		c.role += max(c.task, 0)
 		c.task = 0
@@ -294,7 +304,7 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 		}
 		line("")
 	}
-	hdr := "  " + col("AGENT", c.name) + col("ROLE", c.role) + col("ENGINE", c.engine) + col("STATE", c.state) + col("UNREAD", c.unread) + col("SANDBOX", c.sandbox) + pad("TASK", c.task)
+	hdr := "  " + col("AGENT", c.name) + col("ROLE", c.role) + col("ENGINE", c.engine) + col("STATE", c.state) + col("UNREAD", c.unread) + col("COST", c.cost) + col("SANDBOX", c.sandbox) + pad("TASK", c.task)
 	line("\x1b[2m" + cutWidth(hdr, w) + "\x1b[0m")
 	if len(rows) == 0 {
 		line(cutWidth("  (no agents yet: o starts the orchestrator, a hires an agent)", w))
@@ -309,9 +319,13 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 		if r.Queued > 0 {
 			unread += fmt.Sprintf("+%dq", r.Queued)
 		}
-		state := displayState(hive.Clean(r.State, 12))
+		state := rowState(r)
 		color := ""
 		switch state {
+		case "HALTED", "breaker":
+			color = "\x1b[1;31m"
+		case "limited":
+			color = "\x1b[35m"
 		case "offline":
 			color = "\x1b[2m"
 		case "working", "starting":
@@ -325,7 +339,7 @@ func renderManage(session string, hires []office.PendingHire, rows []manageRow, 
 		if i == rsel {
 			cells = strings.ReplaceAll(cells, "\x1b[0m", "\x1b[0m\x1b[7m")
 		}
-		rest := col(unread, c.unread) + col(hive.Clean(r.Sandbox, 16), c.sandbox) + pad(hive.Clean(r.Task, 200), c.task)
+		rest := col(unread, c.unread) + col(hive.Clean(r.Cost, 40), c.cost) + col(hive.Clean(r.Sandbox, 16), c.sandbox) + pad(hive.Clean(r.Task, 200), c.task)
 		if i == rsel {
 			line("\x1b[7m▶ " + cells + rest + "\x1b[0m")
 		} else {
@@ -661,6 +675,28 @@ func cmdManage(args []string) error {
 					setStatus(name + " is busy: your message is typed in when it is idle")
 				}
 			}()
+		case "h":
+			if !need() {
+				continue
+			}
+			setStatus(toggleHalt(c, h, *r))
+		case "t":
+			if !need() {
+				continue
+			}
+			text, ok := ask("Note for " + hive.Clean(r.Name, 32) + ", mid-turn (Enter sends, Esc cancels):")
+			if !ok {
+				continue
+			}
+			name := r.Name
+			setStatus("steering " + name + "…")
+			go func() {
+				msg, err := office.Steer(c, h, name, text)
+				if err != nil {
+					msg = "steer: " + err.Error()
+				}
+				setStatus(msg)
+			}()
 		case "i":
 			if !need() {
 				continue
@@ -766,4 +802,43 @@ func col(s string, w int) string {
 		return "" // a hidden column
 	}
 	return pad(s, w-1) + " "
+}
+
+// rowState is the STATE cell: offline wins (nothing runs); then the
+// human's halt (HALTED, until h again), unless the agent is working (it
+// got a message from you); then the cost breaker's halt and a usage
+// limit; else herdr's state.
+func rowState(r manageRow) string {
+	st := displayState(hive.Clean(r.State, 12))
+	switch {
+	case st == "offline":
+		return st
+	case r.HumanHalted && st != "working" && st != "starting":
+		return "HALTED"
+	case r.CostState == "halted":
+		return "breaker"
+	case r.CostState == "limited":
+		return "limited"
+	}
+	return st
+}
+
+// toggleHalt is h in Office: manage (and the halt action): halt the
+// agent, or lift the human's halt. The cost breaker's halt is untouched.
+func toggleHalt(c *herdr.Client, h *hive.Hive, r manageRow) string {
+	if r.HumanHalted {
+		msg, err := office.Unhalt(h, r.Name)
+		if err != nil {
+			return "unhalt: " + err.Error()
+		}
+		if c != nil {
+			go func() { _, _ = office.RouteAndWake(c, h) }() // its waiting mail
+		}
+		return msg
+	}
+	msg, err := office.Halt(h, r.Name)
+	if err != nil {
+		return "halt: " + err.Error()
+	}
+	return msg + " (h again unhalts)"
 }
