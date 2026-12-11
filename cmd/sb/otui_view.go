@@ -555,6 +555,25 @@ func (m *tuiModel) viewAgents(x0, y0, w, h int) []string {
 		m.z.add(x0+1, y0+1+len(body), rw-2, 1, "agent:"+itoa(i))
 		body = append(body, line)
 	}
+	// Spare room under the roster: the latest notes for the human.
+	if spare := room - len(rows); len(rows) > 0 && spare >= 5 {
+		for len(body) < 1+len(rows)+1 {
+			body = append(body, "")
+		}
+		body = append(body, stFaint.Render(strings.Repeat("─", cw)))
+		m.z.add(x0+1, y0+1+len(body), rw-2, 1, "nav:2")
+		body = append(body, stGold.Render("Latest for you")+stFaint.Render("  (click: Conversations)"))
+		if len(m.d.Notes) == 0 {
+			body = append(body, stDim.Render("  nothing yet; the agents answer your chat in their own pane"))
+		}
+		for i := len(m.d.Notes) - 1; i >= 0 && len(body) < rh-2; i-- {
+			nt := m.d.Notes[i]
+			role, eng := m.roleOf(nt.From)
+			m.z.add(x0+1, y0+1+len(body), rw-2, 1, "nav:2")
+			body = append(body, "  "+stFaint.Render(fit(hive.Clean(nt.When, 5), 6))+m.glyph(nt.From, role, eng)+
+				avatarFg(m.av(nt.From, role, eng).Color).Render(fit(hive.Clean(nt.From, 32), 12))+hive.Clean(nt.Subject, 300))
+		}
+	}
 	title := fmt.Sprintf("Agents · %d", len(rows))
 	if top > 0 || top+room < len(rows) {
 		title += fmt.Sprintf(" · %d–%d", top+1, min(top+room, len(rows)))
@@ -811,7 +830,7 @@ func (m *tuiModel) viewConvs(x0, y0, w, h int) []string {
 		l1 := star + " " + stBold.Render(hive.Clean(orDefaultStr(t.Subject, "(no subject)"), 200))
 		l2 := "  " + fit(threadPill(t.Status), 11) + stDim.Render(hive.Clean(t.who(), 80)+fmt.Sprintf(" · %d · %s", len(t.Msgs), ago(t.Last, m.clock)))
 		if i == sel {
-			l1, l2 = selLine("  "+hive.Clean(orDefaultStr(t.Subject, "(no subject)"), 200), cw), selLine(l2, cw)
+			l1, l2 = selLine("  "+hive.Clean(orDefaultStr(t.Subject, "(no subject)"), 200), cw), stSel.Render(fit(ansiStrip(l2), cw))
 		}
 		m.z.add(x0+1, y0+1+len(body), lw-2, 2, "thread:"+itoa(i))
 		body = append(body, l1, l2)

@@ -33,6 +33,7 @@ type tuiData struct {
 	Goals       map[string]string
 	Branches    map[string]string
 	HumanUnread int
+	Notes       []manageNote // the newest messages for the human
 	Conns       map[string]office.Connector
 	Icons       avatar.Mode
 	At          time.Time
@@ -98,6 +99,7 @@ func (l *loader) load(sel string) tuiData {
 	d.Hires, d.Rows = office.PendingHires(h), manageRows(c, h)
 	msgs := readLogMsgs(h)
 	d.HumanUnread = len(h.Pending("human"))
+	d.Notes = notesFrom(msgs, 10)
 	members := h.Members()
 	d.Now, d.Feed = loadNow(h, members, msgs, 300)
 	pushDoing(c, d.Rows, d.Now, l.doingSent)

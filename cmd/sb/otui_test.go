@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/office"
@@ -20,7 +22,7 @@ func fakeTUI(w, h int) *tuiModel {
 	m.w, m.ht, m.clock = w, h, v.Clock
 	m.d = tuiData{Session: "acme", Rows: v.Rows, Now: v.Now, Feed: v.Feed, Threads: v.Threads, Tasks: v.Tasks, Delivs: v.Delivs,
 		Costs: map[string]office.CostInfo{"w01": {Today: 1.25, Total: 9}}, Goals: map[string]string{"w01": "ship the \x1b[2J API"},
-		Branches: map[string]string{"w01": "sb/w01"}, HumanUnread: 2, Icons: avatar.ASCII,
+		Branches: map[string]string{"w01": "sb/w01"}, HumanUnread: 2, Icons: avatar.ASCII, Notes: []manageNote{{When: "11:58", From: "w01", Subject: "done \x1b[2J ✅"}},
 		Hires: []office.PendingHire{{HireRequest: office.HireRequest{Name: "pam", Role: "tester \x1b]0;pwn\x07"}, From: "god"}}}
 	m.d.Rows[1].Live, m.d.Rows[1].State = true, "working"
 	m.memLoaded = true
@@ -271,5 +273,34 @@ func TestTUIHiresMode(t *testing.T) {
 	_, cmd := m.Update(dataMsg{d: d})
 	if cmd == nil {
 		t.Fatal("no quit once the queue is empty")
+	}
+}
+
+// A dialog covers only its box: the view left and right of it stays put.
+func TestTUIModalOverlay(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(termenv.Ascii)
+	for _, w := range []int{120, 175, 200} {
+		m := fakeTUI(w, 40)
+		m.d.Icons = avatar.Nerd
+		m.sel[navAgents] = 1
+		bg := strings.Split(m.View(), "\n")
+		m.Update(tkey("a"))
+		fg := strings.Split(m.View(), "\n")
+		var box zone
+		for _, z := range m.z.list {
+			if z.id == "m:box" {
+				box = z
+			}
+		}
+		for y := box.y; y < box.y+box.h; y++ {
+			l, r := ansi.Strip(ansi.Cut(bg[y], 0, box.x)), ansi.Strip(ansi.Cut(bg[y], box.x+box.w, w))
+			if got := ansi.Strip(ansi.Cut(fg[y], 0, box.x)); strings.TrimRight(got, " ") != strings.TrimRight(l, " ") { // half a wide char: a space
+				t.Fatalf("w %d line %d left:\n%q\n%q", w, y, l, got)
+			}
+			if got := ansi.Strip(ansi.Cut(fg[y], box.x+box.w, w)); strings.TrimLeft(got, " ") != strings.TrimLeft(r, " ") {
+				t.Fatalf("w %d line %d right:\n%q\n%q", w, y, r, got)
+			}
+		}
 	}
 }
