@@ -2,6 +2,7 @@ package office
 
 import (
 	"strconv"
+	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -74,9 +75,13 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		if t := tasks[name]; t != "" {
 			tok["sb_task"] = t
 		}
+		for k, v := range routeTokens(h, name, a, time.Now()) {
+			tok[k] = v
+		}
 		_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": tok})
-		// The human's chat goes first, one turn per idle moment.
-		if (a.Status == "idle" || a.Status == "done") && h.ChatQueued(name) > 0 {
+		// The human's chat goes first, one turn per idle moment (it waits
+		// while the breaker halts the agent).
+		if (a.Status == "idle" || a.Status == "done") && h.ChatQueued(name) > 0 && !Halted(h, name) {
 			if DeliverChat(c, h, name) {
 				rep.Woken = append(rep.Woken, name)
 				continue
@@ -90,6 +95,12 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			fresh := h.Unseen(name, "nudged", pending)
 			if len(fresh) == 0 {
 				continue // already woken for these; the inbox stays authoritative
+			}
+			// A halted or provider-limited agent gets no automatic text until
+			// it is lifted (limits.go); the mail stays unread, not "nudged".
+			if HoldAuto(c, h, name, a, time.Now()) {
+				rep.Waiting = append(rep.Waiting, name)
+				continue
 			}
 			// The nudge itself lists the mail: mark it steered first, so the
 			// UserPromptSubmit hook the nudge fires does not add it again.

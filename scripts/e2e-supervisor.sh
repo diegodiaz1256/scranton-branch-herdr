@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# DISABLED (hard rule): this script copied ~/.claude/.credentials.json into
+# an isolated HOME. A claude there refreshes the OAuth token, which rotates
+# the refresh token and logs the user out. Never run real claude with copied
+# credentials; use the fake claude (scripts/e2e.sh). It fails closed.
+echo "$0 is disabled: it copied Claude credentials. Use scripts/e2e.sh (fake claude)." >&2
+exit 1
 # Real end-to-end check of supervised agent panes with Claude Code (default
 # model: haiku), in an isolated HOME and the `sbtest` herdr session:
 #

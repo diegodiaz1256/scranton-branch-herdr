@@ -79,7 +79,8 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 	}
 	live := map[string]herdr.Agent{}
 	for _, a := range agents {
-		if Ours(h, a) {
+		// A halted or provider-limited agent is not pinged (limits.go).
+		if Ours(h, a) && !Paused(h, a.Name, now) {
 			live[a.Name] = a
 		}
 	}

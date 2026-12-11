@@ -128,17 +128,24 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		tool, _ := p["tool_name"].(string)
 		input, _ := p["tool_input"].(map[string]any)
 		cwd, _ := p["cwd"].(string)
+		if s := spend(h, env, event, p); s.Deny != "" {
+			return reply(deny(s.Deny))
+		}
 		if reason := decideInTime(func() string { return PreToolUse(h, env, tool, input, cwd) }); reason != "" {
 			h.Log(map[string]any{"kind": "guard-refused", "agent": env.Agent, "tool": tool, "reason": reason})
 			return reply(deny(reason))
 		}
 		return reply(map[string]any{})
 	case "PostToolUse", "UserPromptSubmit", "SessionStart":
-		if ctx := Context(h, env.Agent, event); ctx != "" {
-			return reply(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": event, "additionalContext": ctx}})
+		// The breaker (cost) adds its note or stops the turn; the human's notes
+		// and the mail come from the context providers.
+		s := spend(h, env, event, p)
+		if s.Block != "" {
+			return reply(withSpend(event, "", s))
 		}
-		return reply(map[string]any{})
+		return reply(withSpend(event, Context(h, env.Agent, event), s))
 	case "Stop", "SubagentStop":
+		spend(h, env, event, p)
 		if event == "Stop" && Router != nil {
 			Router(h)
 		}
@@ -343,6 +350,9 @@ func translate(provider, event string, v map[string]any) map[string]any {
 		if r, ok := v["stopReason"]; ok {
 			out["stopReason"] = r
 		}
+	}
+	if d, ok := v["decision"]; ok {
+		out["decision"], out["reason"] = d, v["reason"] // the breaker's block
 	}
 	if hs, ok := v["hookSpecificOutput"].(map[string]any); ok {
 		if hs["permissionDecision"] == "deny" {

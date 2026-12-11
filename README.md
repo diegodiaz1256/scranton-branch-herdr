@@ -182,8 +182,9 @@ only for agent-to-agent work.
 What herdr shows natively:
 
 - Sidebar tokens on each agent's pane: `$sb_role`, `$sb_inbox` (unread
-  mail), `$sb_task` (its oldest unanswered request) and `$sb_sandbox`. The
-  plugin's agent view sorts agents with mail first.
+  mail), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
+  `$sb_cost` (its spend today) and `$sb_limit` (`halted`, or
+  `limited→15:00`). The plugin's agent view sorts agents with mail first.
 - Toasts: mail written to `human` or flagged `needs_human` (it also lands in
   `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), and
   a stalled office.
@@ -268,10 +269,85 @@ description = "office: connectors"
 
 # Sidebar: unread mail next to the name, role and current task below.
 [ui.sidebar.agents]
-rows = [["state_icon", "agent", "$sb_inbox"], ["$sb_role", "$sb_task"]]
+rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]
 ```
 
 `stop-all` has no key on purpose: run it from the palette.
+
+## Cost, the breaker and usage limits
+
+**Cost.** For Claude Code agents, `sb hook claude` reads the session
+transcript (`transcript_path` from the hook payload) incrementally on
+Stop, SubagentStop and at most every 10 s on PostToolUse. It prices each
+assistant message by its own model, counts a message written as several
+lines once, and stores the totals per agent, day (local) and model in
+`hive/cost.db` (pure Go SQLite). The read cursor moves in the same
+transaction, so a line is never counted twice. The transcript is read
+only below `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), never
+through a link. Prices live in `internal/cost/pricing.json` (ported from
+Scranton Branch's `pricing.ts`): ordered regexp rules, first match wins.
+To change a price without rebuilding, put rules of the same shape in
+`hive/pricing.json`. They are tried first.
+
+```sh
+sb cost                  # this office, per agent, all time
+sb cost --today          # today only
+sb cost --office         # one line per office of this herdr session
+sb cost --json
+```
+
+Other CLIs (Codex, Gemini...) have no hook here, so no cost is recorded
+for them yet.
+
+**Breaker** (`breaker.ts`). It runs in each agent's own hook, so it needs
+no daemon. The first step is a steer: a note added to the running turn.
+The second step is a halt:
+
+- the turn stops (`continue: false`);
+- every tool call is refused;
+- prompts are blocked;
+- nudges and the human's queued chat wait;
+- you get a toast.
+
+`sb limits reset <agent>` (or `--all`) lifts the halt. It also gives the
+agent a fresh allowance for the rest of the day: the caps count again from
+the reset. Caps are off unless you set them in `office.json`, with `sb
+limits set <key> <value>` or by hand:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `cost_cap_usd` | 0 (off) | What one agent may spend per day, in USD |
+| `office_cap_usd` | 0 (off) | What the whole office may spend per day; past it every agent halts |
+| `token_cap` | 0 (off) | Work tokens (input + output + cache writes, not cache reads) per agent per day |
+| `cap_warn_pct` | 80 | A cap steers at this percent, halts at 100 |
+| `runaway_repeat` | 8 | The same tool call with the same input N times in a row steers; 2N halts. Negative: off |
+| `runaway_tool_calls` | 0 (off) | N tool calls without progress (no file written, no hive message, no human prompt) steers; 2N halts |
+| `limit_wait_secs` | 900 / 120 | How long a limit without a reset time pauses nudges (usage limit / 429 or overload) |
+
+`sb limits` lists the caps and each agent's spend today and state.
+
+**Provider usage limits.** Before the router types any automatic text (an
+inbox nudge or a stall ping) into an idle agent, it checks two places:
+
+- the agent's transcript, for new API error records;
+- the last lines of its pane, with herdr `pane.read`.
+
+It looks for a Claude Code limit stop: "You've hit your session limit ·
+resets 3pm", "5-hour limit reached", "Usage limit reached · continuing
+automatically at…", "/rate-limit-options to re-arm". It also looks for a
+429, an overload, or the limit texts of Codex and Gemini. When it finds
+one, the agent is limited until the reset time. While it is limited:
+
+- `$sb_limit` shows `limited→15:00`;
+- a toast gives the reset time;
+- nudges and stall pings to it pause, and its mail stays unread;
+- your own chat is still typed in, as in the original app.
+
+A short-lived `sb limits wake` (one per office, under a flock) sleeps
+until the reset. It then checks the pane again. If the notice is gone,
+the limit is lifted, a toast says nudges resume, and a router pass
+delivers what waited. If the notice is still there, it waits again. An
+agent seen working again, or a prompt it accepts, is no longer limited.
 
 ## How it works
 
@@ -310,6 +386,7 @@ that someone else staged.
 go test ./...                     # unit tests (guard tests ported from Scranton Branch)
 scripts/sbtest.sh up              # isolated herdr server: HOME=/tmp/sbhome, session sbtest
 scripts/e2e.sh                    # end to end against it, with a fake claude herdr recognises
+scripts/e2e-cost.sh               # cost, breaker and usage limits, own server (HOME=/tmp/sbhome-cost)
 scripts/sbtest.sh down
 ```
 
