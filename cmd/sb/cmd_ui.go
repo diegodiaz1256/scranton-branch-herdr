@@ -266,6 +266,16 @@ func cmdPopup(args []string) error {
 			return nil
 		}
 		toast(c, target+" fired", "archived in "+dst)
+		if wt, br := office.Worktree(h, target), office.WorktreeBranch(h, target); wt != "" {
+			fmt.Printf("\nRemove worktree %s (%s)? Its branch stays. y/N: ", br, wt)
+			if line, ok := readLine(in); ok && strings.EqualFold(line, "y") {
+				if err := office.RemoveWorktree(h, target, false); err != nil {
+					toast(c, "worktree kept", err.Error())
+				} else {
+					toast(c, "worktree removed", "branch "+br+" kept")
+				}
+			}
+		}
 		return nil
 	case "stop-all":
 		fmt.Print("\x1b[1mStop every hive agent?\x1b[0m Their panes close; folders, mail and memory stay.\n\nType y and Enter to confirm: ")

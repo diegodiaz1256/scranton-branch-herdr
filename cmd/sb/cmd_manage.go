@@ -64,6 +64,9 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 		}
 		row := manageRow{Name: n, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
 			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god}
+		if b := office.WorktreeBranch(h, n); b != "" {
+			row.Task = strings.TrimSpace("[" + b + "] " + row.Task)
+		}
 		if s, err := office.LoadSpec(h, n); err == nil && s.Opts.Model != "" {
 			row.Engine += "/" + s.Opts.Model
 		}
@@ -585,7 +588,13 @@ func cmdManage(args []string) error {
 				if cwd != "" {
 					cwd = expandPath(cwd, p.cwd())
 				}
-				if _, err := office.EditHire(h, name, role, kind, cwd); err != nil {
+				p2, err := office.EditHire(h, name, role, kind, cwd)
+				if err == nil && office.IsGitRepo(orDefaultStr(p2.Cwd, h.Office().Project)) {
+					if wt, _ := ask("Own git worktree [" + map[bool]string{true: "y", false: "n"}[p2.Worktree] + "] y/n (Enter keeps):"); wt != "" {
+						_, err = office.SetHireWorktree(h, name, strings.EqualFold(wt, "y"))
+					}
+				}
+				if err != nil {
 					setStatus("edit: " + err.Error())
 				} else {
 					setStatus(name + " updated: y approves it")
@@ -707,6 +716,13 @@ func cmdManage(args []string) error {
 				setStatus("fire: " + err.Error())
 			} else {
 				setStatus(r.Name + " fired, archived in " + dst)
+				if office.Worktree(h, r.Name) != "" && confirm("Remove worktree "+office.WorktreeBranch(h, r.Name)+"? Its branch stays.") {
+					if err := office.RemoveWorktree(h, r.Name, false); err != nil {
+						setStatus("worktree kept: " + err.Error())
+					} else {
+						setStatus(r.Name + " fired; worktree removed (branch kept)")
+					}
+				}
 			}
 		case "x":
 			if !confirm("Stop every hive agent? Panes close; folders, mail and memory stay.") {
