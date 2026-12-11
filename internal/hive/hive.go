@@ -100,6 +100,8 @@ type Office struct {
 	// instead of waiting for the human's review (default false).
 	// SB_AUTO_APPROVE_HIRES overrides it.
 	AutoApproveHires bool `json:"auto_approve_hires,omitempty"`
+	// Spend caps and the runaway breaker (caps.go).
+	Caps
 }
 
 func (h *Hive) Office() Office {

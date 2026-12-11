@@ -1,0 +1,214 @@
+package main
+
+// sb cost and sb limits: the spend ledger, the breaker and provider usage
+// limits (internal/cost, internal/office/limits.go). Registered from init,
+// so no other command file changes.
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"scranton-branch-herdr/internal/cost"
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
+)
+
+func init() {
+	register("cost", "spend per agent from Claude transcripts: sb cost [--today] [--office] [--json]", cmdCost)
+	register("limits", "breaker and usage limits: list | reset <agent>|--all | set <key> <value> | wake", cmdLimits)
+	cost.Notify = func(title, body string) { _ = herdr.New().Notify(title, body) }
+}
+
+func cmdCost(args []string) error {
+	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
+	today := fs.Bool("today", false, "today only (local day)")
+	offices := fs.Bool("office", false, "one line per office of this herdr session")
+	asJSON := fs.Bool("json", false, "JSON output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	day := ""
+	if *today {
+		day = cost.Day(time.Now())
+	}
+	if *offices {
+		return costOffices(day, *asJSON)
+	}
+	_, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	st, err := cost.OpenStore(h.Root)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	rows, err := st.ByAgent(day)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		if rows == nil {
+			rows = []cost.Row{}
+		}
+		return json.NewEncoder(os.Stdout).Encode(rows)
+	}
+	scope := "all time"
+	if day != "" {
+		scope = "today (" + day + ")"
+	}
+	fmt.Printf("Office %s · %s\n", hive.Clean(h.Name(), 32), scope)
+	fmt.Printf("%-14s %10s %12s %12s %14s %12s  %s\n", "AGENT", "USD", "INPUT", "OUTPUT", "CACHE READ", "CACHE WRITE", "MODELS")
+	var total float64
+	var tu cost.Usage
+	for _, r := range rows {
+		fmt.Printf("%-14s %10s %12d %12d %14d %12d  %s\n", hive.Clean(r.Agent, 14), fmt.Sprintf("$%.4f", r.USD),
+			r.Usage.Input, r.Usage.Output, r.Usage.CacheRead, r.Usage.CacheWrite, hive.Clean(strings.Join(r.Models, ","), 60))
+		total += r.USD
+		tu.Add(r.Usage)
+	}
+	fmt.Printf("%-14s %10s %12d %12d %14d %12d\n", "total", fmt.Sprintf("$%.4f", total), tu.Input, tu.Output, tu.CacheRead, tu.CacheWrite)
+	if c := h.Office().Caps; c.CostCapUSD > 0 || c.OfficeCapUSD > 0 || c.TokenCap > 0 {
+		fmt.Printf("\ncaps per day: agent $%.2f · office $%.2f · agent tokens %d (0 = off)\n", c.CostCapUSD, c.OfficeCapUSD, c.TokenCap)
+	}
+	return nil
+}
+
+func costOffices(day string, asJSON bool) error {
+	c := herdr.New()
+	type line struct {
+		Office string  `json:"office"`
+		USD    float64 `json:"usd"`
+	}
+	var out []line
+	for _, o := range hive.ListOffices(office.Session(c)) {
+		if _, err := os.Stat(cost.DBPath(o.Root)); err != nil {
+			out = append(out, line{Office: o.Name})
+			continue
+		}
+		st, err := cost.OpenStore(o.Root)
+		if err != nil {
+			return err
+		}
+		out = append(out, line{Office: o.Name, USD: st.Office(day)})
+		st.Close()
+	}
+	if asJSON {
+		return json.NewEncoder(os.Stdout).Encode(out)
+	}
+	fmt.Printf("%-24s %12s\n", "OFFICE", "USD")
+	for _, l := range out {
+		fmt.Printf("%-24s %12s\n", hive.Clean(l.Office, 24), fmt.Sprintf("$%.4f", l.USD))
+	}
+	return nil
+}
+
+// capKeys are the office.json keys `sb limits set` edits.
+var capKeys = []string{"cost_cap_usd", "office_cap_usd", "token_cap", "cap_warn_pct", "runaway_repeat", "runaway_tool_calls", "limit_wait_secs"}
+
+func cmdLimits(args []string) error {
+	sub := "list"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	switch sub {
+	case "list", "ls":
+		caps := h.Office().Caps
+		fmt.Printf("caps (office.json; 0 = off): cost_cap_usd=%g office_cap_usd=%g token_cap=%d cap_warn_pct=%d runaway_repeat=%d runaway_tool_calls=%d limit_wait_secs=%d\n\n",
+			caps.CostCapUSD, caps.OfficeCapUSD, caps.TokenCap, caps.CapWarnPct, caps.RunawayRepeat, caps.RunawayToolCalls, caps.LimitWaitSecs)
+		info := office.ManageCost(h, now)
+		names := make([]string, 0, len(info))
+		for n := range info {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		fmt.Printf("%-14s %10s %10s  %s\n", "AGENT", "TODAY", "TOTAL", "STATE")
+		for _, n := range names {
+			ci := info[n]
+			state := "ok"
+			switch ci.State {
+			case "halted":
+				state = "halted: " + hive.Clean(ci.Reason, 100)
+			case "limited":
+				state = "limited until " + ci.Until.Local().Format("Jan 2 15:04") + ": " + hive.Clean(ci.Reason, 80)
+			}
+			fmt.Printf("%-14s %10s %10s  %s\n", n, fmt.Sprintf("$%.2f", ci.Today), fmt.Sprintf("$%.2f", ci.Total), state)
+		}
+		return nil
+	case "reset":
+		if len(args) < 2 {
+			return errors.New("usage: sb limits reset <agent>|--all")
+		}
+		names := args[1:]
+		if args[1] == "--all" {
+			names = h.Members()
+		}
+		for _, n := range names {
+			if _, err := h.Role(n); err != nil {
+				return fmt.Errorf("%s: not an agent of this office", n)
+			}
+			cost.Reset(h, n, now)
+			fmt.Printf("%s: breaker reset, limit cleared, fresh allowance for today\n", n)
+		}
+		_, _ = office.RouteAndWake(c, h)
+		return nil
+	case "set":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: sb limits set <key> <value>; keys: %s", strings.Join(capKeys, ", "))
+		}
+		return setCap(h, args[1], args[2])
+	case "wake":
+		office.RunLimitWake(c, h, 12*time.Hour)
+		return nil
+	}
+	return fmt.Errorf("unknown: sb limits %s (list | reset <agent>|--all | set <key> <value>)", sub)
+}
+
+func setCap(h *hive.Hive, key, val string) error {
+	f, err := strconv.ParseFloat(val, 64)
+	if err != nil {
+		return fmt.Errorf("%s: %q is not a number", key, val)
+	}
+	i := int(f)
+	var bad error
+	err = h.UpdateOffice(func(o *hive.Office) {
+		switch key {
+		case "cost_cap_usd":
+			o.CostCapUSD = f
+		case "office_cap_usd":
+			o.OfficeCapUSD = f
+		case "token_cap":
+			o.TokenCap = int64(f)
+		case "cap_warn_pct":
+			o.CapWarnPct = i
+		case "runaway_repeat":
+			o.RunawayRepeat = i
+		case "runaway_tool_calls":
+			o.RunawayToolCalls = i
+		case "limit_wait_secs":
+			o.LimitWaitSecs = i
+		default:
+			bad = fmt.Errorf("unknown key %q; keys: %s", key, strings.Join(capKeys, ", "))
+		}
+	})
+	if bad != nil {
+		return bad
+	}
+	if err == nil {
+		fmt.Printf("%s = %s\n", key, val)
+	}
+	return err
+}
