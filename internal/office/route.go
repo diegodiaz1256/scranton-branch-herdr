@@ -2,6 +2,7 @@ package office
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"scranton-branch-herdr/internal/herdr"
@@ -71,19 +72,27 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		pending := h.Pending(name)
 		tok := map[string]any{"sb_inbox": nil, "sb_task": nil}
 		if len(pending) > 0 {
-			tok["sb_inbox"] = strconv.Itoa(len(pending))
+			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
 		}
+		role := ""
 		if r, err := h.Role(name); err == nil {
-			// The role with the agent's icon (internal/avatar), refreshed each pass.
-			tok["sb_role"] = AvatarOf(h, name).Prefix() + orDefault(hive.Clean(r.Role, 80), "agent")
+			role = ShortRole(r.Role)
+			tok["sb_role"] = role
 		}
+		// One clear second sidebar line: what it works on, else its role.
+		tok["sb_line"] = orDefault(role, "agent")
 		if t := tasks[name]; t != "" {
 			tok["sb_task"] = t
+			tok["sb_line"] = "▸ " + t
 		}
 		for k, v := range routeTokens(h, name, a, time.Now()) {
 			tok[k] = v
 		}
-		_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": tok})
+		meta := map[string]any{"tokens": tok}
+		if r, err := h.Role(name); err == nil {
+			meta["display_agent"] = AvatarOf(h, name).Prefix() + SidebarName(name, r.Orchestrator)
+		}
+		_ = c.ReportMetadata(a.PaneID, meta)
 		// The human's chat goes first, one turn per idle moment (it waits
 		// while the breaker halts the agent).
 		if (a.Status == "idle" || a.Status == "done") && h.ChatQueued(name) > 0 && !Halted(h, name) {
@@ -176,3 +185,21 @@ func notifyHuman(c *herdr.Client, h *hive.Hive) {
 
 // CurrentTasks is each agent's current task (its oldest open request).
 func CurrentTasks(h *hive.Hive) map[string]string { return currentTasks(h) }
+
+// SidebarName is the agent's first sidebar line: its name (god starred).
+func SidebarName(name string, god bool) string {
+	if god {
+		return name + " ★"
+	}
+	return name
+}
+
+// ShortRole cuts a role to its first clause, short enough for the sidebar:
+// "frontend web developer: builds small static…" → "frontend web developer".
+func ShortRole(role string) string {
+	role = hive.Clean(role, 80)
+	if i := strings.IndexAny(role, ":;,(—"); i > 0 {
+		role = strings.TrimSpace(role[:i])
+	}
+	return hive.Clean(role, 24)
+}

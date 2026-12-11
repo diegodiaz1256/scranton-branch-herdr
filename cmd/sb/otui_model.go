@@ -263,6 +263,14 @@ func (m *tuiModel) ensurePreview() {
 	}
 	p := m.d.Delivs[i].Path
 	if _, ok := m.previews[p]; !ok {
+		switch strings.ToLower(fileExt(p)) {
+		case ".html", ".htm":
+			m.previews[p] = htmlPreview(p, 400)
+			return
+		case ".png", ".jpg", ".jpeg", ".gif":
+			m.previews[p] = imagePreview(p, max(m.w*45/100-4, 10), max(m.ht-8, 4))
+			return
+		}
 		if isRich(p) {
 			m.previews[p] = []string{"(" + strings.TrimPrefix(strings.ToLower(fileExt(p)), ".") + " file: Enter or o opens it with the system app)"}
 		} else {

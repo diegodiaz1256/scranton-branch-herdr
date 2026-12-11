@@ -411,7 +411,41 @@ type deliverable struct {
 // loadDeliverables walks research/ (three levels, no links, no hidden
 // entries), newest first, at most max files.
 func loadDeliverables(h *hive.Hive, max int) []deliverable {
-	root := filepath.Join(h.Root, "research")
+	out := walkDeliverables(h, filepath.Join(h.Root, "research"), "", nil)
+	// Agents that work in their own hive folder build things there (a
+	// website, a report): list those too, by deliverable type only, so
+	// sb's own files (inbox, memory.md, settings…) never show up.
+	if ents, err := hive.ReadDirNoFollow(h.Root, filepath.Join(h.Root, "agents")); err == nil {
+		for _, e := range ents {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			out = append(out, walkDeliverables(h, h.AgentDir(e.Name()), e.Name()+"/", isDeliverableFile)...)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+// sbAgentFiles are what sb keeps in an agent's folder: never deliverables.
+var sbAgentFiles = map[string]bool{"inbox": true, "outbox": true, "hires": true, "control": true, "node_modules": true}
+
+// isDeliverableFile: the file types an agent hands to a human.
+func isDeliverableFile(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".html", ".htm", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".csv", ".xlsx", ".docx", ".pptx", ".zip":
+		return true
+	}
+	return false
+}
+
+// walkDeliverables lists regular files under root (three levels, no links,
+// no hidden entries); keep filters by file name (nil: all). label prefixes
+// the shown path.
+func walkDeliverables(h *hive.Hive, root, label string, keep func(string) bool) []deliverable {
 	var out []deliverable
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
@@ -420,28 +454,24 @@ func loadDeliverables(h *hive.Hive, max int) []deliverable {
 			return
 		}
 		for _, e := range ents {
-			if strings.HasPrefix(e.Name(), ".") {
+			if strings.HasPrefix(e.Name(), ".") || (keep != nil && sbAgentFiles[e.Name()]) {
 				continue
 			}
 			p := filepath.Join(dir, e.Name())
 			switch {
 			case e.IsDir() && depth < 3:
 				walk(p, depth+1)
-			case e.Type().IsRegular():
+			case e.Type().IsRegular() && (keep == nil || keep(e.Name())):
 				info, err := e.Info()
 				if err != nil {
 					continue
 				}
 				rel, _ := filepath.Rel(root, p)
-				out = append(out, deliverable{Rel: rel, Path: p, ModTime: info.ModTime(), Size: info.Size()})
+				out = append(out, deliverable{Rel: label + rel, Path: p, ModTime: info.ModTime(), Size: info.Size()})
 			}
 		}
 	}
 	walk(root, 1)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
-	if len(out) > max {
-		out = out[:max]
-	}
 	return out
 }
 
