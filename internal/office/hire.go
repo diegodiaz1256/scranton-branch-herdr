@@ -518,7 +518,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Expose:        o.Expose,
 			Hide:          []string{secrets},
 			HideFiles:     existing(hiddenFiles),
-			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name)}),
+			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
 		}
 		switch mode {
 		case "bwrap":

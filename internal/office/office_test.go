@@ -200,10 +200,71 @@ func TestConnectorSecretsOutsideTheHive(t *testing.T) {
 	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
 		t.Fatalf("mcp.json mode %v", st.Mode())
 	}
-	if own, _ := LoadAgentConnectors(h, "jim"); own["github"].Env["GITHUB_TOKEN"] != "s3cret" {
-		t.Fatal("jim has no copy of its connector")
+	// A keyed connector goes through the gateway: jim's own copy names it
+	// without the key, and jim has a 0600 token for the gateway.
+	if own, _ := LoadAgentConnectors(h, "jim"); own["github"].Via != "gateway" || own["github"].Env["GITHUB_TOKEN"] != "" {
+		t.Fatalf("jim's copy: %+v", own)
+	}
+	if st, err := os.Stat(AgentTokenPath(h, "jim")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("token: %v %v", st, err)
 	}
 	if own, _ := LoadAgentConnectors(h, "pam"); len(own) != 0 {
 		t.Fatal("pam got jim's connector")
+	}
+}
+
+// Routing: a keyless stdio server is exec'd from the agent's copy (its env
+// kept), a remote one with an auth header and a keyed one go through the
+// gateway (a stdio bridge in every engine's config, codex included), a
+// keyless remote one is named by URL, and REST APIs come as one
+// sb-integrations server for the agents granted one.
+func TestConnectorRouting(t *testing.T) {
+	h, _ := testHive(t)
+	t.Setenv("SB_HOME", t.TempDir())
+	started := 0
+	GatewayStarter = func(*hive.Hive, string) { started++ }
+	defer func() { GatewayStarter = nil }()
+	_ = SaveConnectors(h, map[string]Connector{
+		"fs":     {Command: "npx", Args: []string{"server-fs", "<cwd>"}, Env: map[string]string{"REGION": "eu"}},
+		"linear": {URL: "https://mcp.linear.app/mcp", Type: "http", Headers: map[string]string{"Authorization": "Bearer lin_api_SECRET"}},
+		"docs":   {URL: "https://example.com/mcp"},
+		"api":    {Type: "rest", BaseURL: "https://api.github.com", Auth: "github", Token: "op://Dev/gh/token", Agents: []string{"jim"}},
+	})
+	j := ConnectorServers(h, "jim", "/usr/bin/sb")
+	p := ConnectorServers(h, "pam", "/usr/bin/sb")
+	args := func(m map[string]any, id string) string {
+		e, _ := m[id].(map[string]any)
+		a, _ := e["args"].([]string)
+		return strings.Join(a, " ")
+	}
+	if args(j, "sb-fs") != "connector-exec fs" || args(j, "sb-linear") != "connector-exec linear" || args(j, "sb-integrations") != "connector-exec @integrations" {
+		t.Fatal(j)
+	}
+	if e, _ := j["sb-docs"].(map[string]any); e["url"] != "https://example.com/mcp" {
+		t.Fatal(j["sb-docs"])
+	}
+	if p["sb-integrations"] != nil || started == 0 {
+		t.Fatal("pam got the REST broker, or the gateway was not started", p, started)
+	}
+	own, _ := LoadAgentConnectors(h, "jim")
+	if own["fs"].Env["REGION"] != "eu" || own["fs"].Via != "" || own["linear"].Via != "gateway" || own["linear"].Headers["Authorization"] != "" {
+		t.Fatalf("%+v", own)
+	}
+	b, _ := json.Marshal(own)
+	if strings.Contains(string(b), "SECRET") {
+		t.Fatal("a key in the agent's copy:", string(b))
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "codex"})
+	home, err := installCodex(h, "jim", "/usr/bin/sb", map[string]string{"SB_AGENT": "jim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toml, _ := os.ReadFile(filepath.Join(home, "config.toml"))
+	if !strings.Contains(string(toml), `[mcp_servers."sb-linear"]`) || strings.Contains(string(toml), "lin_api") {
+		t.Fatalf("codex config: %s", toml)
+	}
+	RevokeAgentToken(h, "jim")
+	if _, err := os.Stat(AgentTokenPath(h, "jim")); err == nil {
+		t.Fatal("token survived revoke")
 	}
 }

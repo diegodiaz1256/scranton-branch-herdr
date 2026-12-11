@@ -3,11 +3,9 @@ package main
 import (
 	"bufio"
 	"errors"
-	"flag"
 	"fmt"
 	"net/url"
 	"os"
-	"strings"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -16,103 +14,10 @@ import (
 )
 
 func registerMiscCmds() {
-	register("connectors", "external MCP servers for agents: list | add | remove | sync", cmdConnectors)
+	register("connectors", "connectors for agents (MCP servers, REST APIs): list | catalog | add | edit | grant | revoke | test | show | remove | sync | log", cmdConnectors)
 	register("status", "the office: agents, herdr state, inbox (text; popup view)", cmdStatus)
 	register("memory", "shared memory: status | search [query] | add <text> | mine | download-model (interactive popup without args)", cmdMemory)
 	register("init", "plugin startup: create the hive and refresh every agent's MCP config", cmdInit)
-}
-
-func cmdConnectors(args []string) error {
-	_, h, err := openHive()
-	if err != nil {
-		return err
-	}
-	sub := "list"
-	if len(args) > 0 {
-		sub, args = args[0], args[1:]
-	}
-	m, err := office.LoadConnectors(h)
-	if err != nil {
-		return err
-	}
-	switch sub {
-	case "list":
-		if len(m) == 0 {
-			fmt.Println("No connectors. Add one: sb connectors add github --agent jim -- npx -y @modelcontextprotocol/server-github")
-			return nil
-		}
-		for _, id := range office.ConnectorIDs(m) {
-			c := m[id]
-			who := "everyone"
-			if len(c.Agents) > 0 {
-				who = strings.Join(c.Agents, ",")
-			}
-			target := c.URL
-			if target == "" {
-				target = strings.Join(append([]string{c.Command}, c.Args...), " ")
-			}
-			var envk []string
-			for k := range c.Env {
-				envk = append(envk, k)
-			}
-			fmt.Printf("%-14s %-10s %s  env=[%s]\n", id, who, target, strings.Join(envk, ","))
-		}
-		return nil
-	case "add":
-		if len(args) == 0 {
-			return errors.New("usage: sb connectors add <id> [--agent a]... [--env K=V]... [--url URL] [-- command args...]")
-		}
-		id := args[0]
-		fs := flag.NewFlagSet("connectors add", flag.ContinueOnError)
-		var agents, envs listFlag
-		fs.Var(&agents, "agent", "agent allowed to use it (repeatable; default everyone)")
-		fs.Var(&envs, "env", "K=V for the server (repeatable)")
-		url := fs.String("url", "", "remote MCP server URL (http)")
-		rest, cmd := splitDashDash(args[1:])
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		c := office.Connector{URL: *url, Agents: agents}
-		if len(cmd) > 0 {
-			c.Command, c.Args = cmd[0], cmd[1:]
-		}
-		if c.URL == "" && c.Command == "" {
-			return errors.New("a connector needs --url or a command after --")
-		}
-		if err := checkConnector(h, id, c); err != nil {
-			return err
-		}
-		for _, kv := range envs {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok {
-				return fmt.Errorf("--env %q: want K=V", kv)
-			}
-			if c.Env == nil {
-				c.Env = map[string]string{}
-			}
-			c.Env[k] = v
-		}
-		m[id] = c
-		if err := office.SaveConnectors(h, m); err != nil {
-			return err
-		}
-		return syncConnectors(h)
-	case "remove":
-		if len(args) == 0 {
-			return errors.New("usage: sb connectors remove <id>")
-		}
-		if _, ok := m[args[0]]; !ok {
-			return fmt.Errorf("no connector %q (sb connectors list)", args[0])
-		}
-		delete(m, args[0])
-		if err := office.SaveConnectors(h, m); err != nil {
-			return err
-		}
-		return syncConnectors(h)
-	case "sync":
-		return syncConnectors(h)
-	}
-	return fmt.Errorf("unknown: sb connectors %s", sub)
 }
 
 // checkConnector: the id is a plain name that is not sb's own server, a
@@ -132,6 +37,9 @@ func checkConnector(h *hive.Hive, id string, c office.Connector) error {
 		}
 	}
 	for _, a := range c.Agents {
+		if a == "*" || a == "-" || h == nil {
+			continue
+		}
 		if _, err := h.Role(a); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: no agent %q in office %s yet; the connector applies once one is hired\n", a, h.Name())
 		}

@@ -2,23 +2,34 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
+	"time"
 
+	"scranton-branch-herdr/internal/connect"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
 )
 
 func init() {
-	register("connector-exec", "(internal) start an agent's connector with its secret env: connector-exec <id>", cmdConnectorExec)
+	register("connector-exec", "(internal) start an agent's connector: connector-exec <id>", cmdConnectorExec)
+	register("mcp-gateway", "(internal) the office's MCP gateway: keyed connectors and the REST broker, keys never reach agents", cmdMCPGateway)
+	office.GatewayStarter = func(h *hive.Hive, sbBin string) {
+		if err := connect.Ensure(h, sbBin); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: MCP gateway:", err)
+		}
+	}
 }
 
-// cmdConnectorExec is what an agent's MCP config runs for a local
-// connector: it reads that agent's own 0600 connector copy (outside the
-// hive, hidden from agents' shells) and execs the server with its env, so
-// no token is ever written into the hive.
+// cmdConnectorExec is what an agent's MCP config runs for a connector. A
+// keyless stdio server is exec'd from the agent's own copy (no secrets in
+// it). A keyed one, a remote one with auth headers and the REST broker go
+// through the office's gateway: this process only pipes MCP lines to it
+// with the agent's token, so no key ever enters the agent's process tree.
 func cmdConnectorExec(args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: sb connector-exec <id>")
@@ -31,21 +42,81 @@ func cmdConnectorExec(args []string) error {
 	if err != nil {
 		return err
 	}
+	id := args[0]
+	if id == office.IntegrationsID {
+		return connect.Bridge(h, agent, id, os.Stdin, os.Stdout)
+	}
 	m, err := office.LoadAgentConnectors(h, agent)
 	if err != nil {
 		return err
 	}
-	c, ok := m[args[0]]
-	if !ok || !c.Allowed(agent) || c.Command == "" {
-		return fmt.Errorf("connector %q is not available to %s", args[0], agent)
+	c, ok := m[id]
+	if !ok || !c.Allowed(agent) {
+		return fmt.Errorf("connector %q is not available to %s", id, agent)
+	}
+	if c.Via == "gateway" {
+		return connect.Bridge(h, agent, id, os.Stdin, os.Stdout)
+	}
+	if c.Command == "" {
+		return fmt.Errorf("connector %q has no command", id)
 	}
 	bin, err := exec.LookPath(c.Command)
 	if err != nil {
 		return err
 	}
+	cwd, _ := os.Getwd()
 	env := os.Environ()
 	for k, v := range c.Env {
 		env = append(env, k+"="+v)
 	}
-	return syscall.Exec(bin, append([]string{c.Command}, c.Args...), env)
+	return syscall.Exec(bin, append([]string{c.Command}, connect.SubstCwd(c.Args, cwd)...), env)
+}
+
+// cmdMCPGateway runs the office's gateway until the hive is gone.
+func cmdMCPGateway(args []string) error {
+	fs := flag.NewFlagSet("mcp-gateway", flag.ContinueOnError)
+	root := fs.String("hive", os.Getenv("SB_HIVE"), "the office's hive folder")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var h *hive.Hive
+	var err error
+	if *root != "" {
+		h, err = hive.Open(*root)
+	} else {
+		_, h, err = openHive()
+	}
+	if err != nil {
+		return err
+	}
+	lock, err := connect.Lock(h)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	ln, err := connect.Listen(h)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(office.GatewaySocket(h))
+	g := &connect.Gateway{H: h, Log: connect.FileLogger(h)}
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+		t := time.NewTicker(30 * time.Second)
+		for {
+			select {
+			case <-sig:
+				ln.Close()
+				return
+			case <-t.C:
+				if _, err := os.Stat(h.Root); err != nil {
+					ln.Close() // the office is gone
+					return
+				}
+			}
+		}
+	}()
+	fmt.Fprintf(os.Stderr, "sb mcp-gateway: office %s on %s\n", h.Name(), office.GatewaySocket(h))
+	return g.Serve(ln)
 }

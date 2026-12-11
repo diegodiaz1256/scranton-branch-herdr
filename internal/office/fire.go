@@ -42,6 +42,9 @@ func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
 		_ = c.PaneClose(sp.Pane) // a supervisor between two starts
 	}
 	_ = os.Remove(SpecPath(h, name))
+	// Its gateway capability and its connector copy die with it.
+	RevokeAgentToken(h, name)
+	_ = os.Remove(AgentConnectorsPath(h, name))
 	for _, kind := range []string{"nudged", "notified"} {
 		_ = os.Remove(h.SeenPath(name, kind))
 	}

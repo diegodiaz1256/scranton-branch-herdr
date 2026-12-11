@@ -1,32 +1,163 @@
 package office
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"syscall"
 
 	"scranton-branch-herdr/internal/hive"
 )
 
-// Connector is one external MCP server the office offers to its agents
-// (GitHub, Slack, a database, any MCP server). It is written into each
-// allowed agent's own MCP config so the CLI loads it natively: sb never
-// proxies connector traffic.
+// Connector is one external service the office offers to its agents: an
+// MCP server (stdio or remote http) or a REST API reached through the
+// integration broker (Type "rest"). A connector without secrets is written
+// into each allowed agent's own MCP config and runs as the agent's child.
+// A keyed one (a secret env var, an auth header, a REST credential) runs
+// behind the office's MCP gateway (`sb mcp-gateway`, outside every
+// sandbox): the agent's config names `sb connector-exec <id>`, a stdio
+// bridge to the gateway holding a per-agent token, so the agent uses the
+// tools and never sees the key (mcpGateway.ts, integrationBroker.ts).
+//
+// A secret value is a literal (kept in the 0600 list), `env:NAME` (read
+// from the gateway's environment when used) or a 1Password reference
+// `op://vault/item/field` (`op read` when used, never stored or logged).
 type Connector struct {
+	Preset  string            `json:"preset,omitempty"` // catalog id it was added from
 	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
 	URL     string            `json:"url,omitempty"`  // remote (http) MCP server
-	Type    string            `json:"type,omitempty"` // stdio | http | sse
+	Type    string            `json:"type,omitempty"` // stdio | http | sse | rest
 	Headers map[string]string `json:"headers,omitempty"`
 	Agents  []string          `json:"agents,omitempty"` // who gets it; empty or "*" = everyone
 	Note    string            `json:"note,omitempty"`
+	// Secret names the env vars and headers whose values are secrets (also
+	// any that look like one, LooksSecret, and every reference).
+	Secret []string `json:"secret,omitempty"`
+	// UVOverrides: requirement lines for a uvx server whose pins no longer
+	// install (handed to uv through UV_OVERRIDE).
+	UVOverrides []string `json:"uv_overrides,omitempty"`
+
+	// REST integration (Type "rest"): the broker forwards
+	// <BaseURL>/<path> with the credential added.
+	BaseURL    string   `json:"base_url,omitempty"`
+	Auth       string   `json:"auth,omitempty"`        // none | bearer | header | basic | github
+	AuthHeader string   `json:"auth_header,omitempty"` // for auth "header"
+	Token      string   `json:"token,omitempty"`       // the credential (or a reference)
+	Methods    []string `json:"methods,omitempty"`     // allowed methods; empty: reads only
+	Hosts      []string `json:"hosts,omitempty"`       // extra https hosts a full URL may name
+
+	// Via is set only in an agent's own copy: "gateway" (bridge to it).
+	Via string `json:"via,omitempty"`
 }
+
+// Kind is stdio, http or rest.
+func (c Connector) Kind() string {
+	switch {
+	case c.Type == "rest":
+		return "rest"
+	case c.URL != "":
+		return "http"
+	}
+	return "stdio"
+}
+
+var (
+	secretName  = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|AUTH|CREDENTIAL|PAT|PRIVATE|COOKIE)`)
+	secretValue = regexp.MustCompile(`^(ghp_|gho_|ghs_|github_pat_|sk-|sk_live_|sk_test_|rk_live_|xox[abpe]-|AKIA|AIza|glpat-|ntn_|secret_|lin_api_|sntrys_|sntryu_)`)
+	authValue   = regexp.MustCompile(`^(Bearer|Basic|Token) \S+`)
+	urlUserinfo = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
+)
+
+// LooksSecret: does this env var or header hold a secret (mcpServers.ts)?
+func LooksSecret(name, value string) bool {
+	return secretName.MatchString(name) || secretValue.MatchString(value) || authValue.MatchString(value) ||
+		urlUserinfo.MatchString(value) || hasRef(value)
+}
+
+// IsSecretRef: a value resolved when used (1Password or an env var).
+func IsSecretRef(v string) bool {
+	return strings.HasPrefix(v, "op://") || (strings.HasPrefix(v, "env:") && len(v) > 4)
+}
+
+// hasRef: the value is a reference or ends in one ("Bearer op://…").
+func hasRef(v string) bool {
+	if i := strings.LastIndexByte(v, ' '); i >= 0 {
+		v = v[i+1:]
+	}
+	return IsSecretRef(v)
+}
+
+// SecretKeys are the env var and header names whose values are secret.
+func (c Connector) SecretKeys() map[string]bool {
+	out := map[string]bool{}
+	for _, k := range c.Secret {
+		out[k] = true
+	}
+	for k, v := range c.Env {
+		if LooksSecret(k, v) {
+			out[k] = true
+		}
+	}
+	for k, v := range c.Headers {
+		if LooksSecret(k, v) || strings.EqualFold(k, "authorization") {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// ViaGateway: the connector holds a key, so it runs behind the gateway.
+func (c Connector) ViaGateway() bool {
+	switch c.Kind() {
+	case "rest":
+		return true
+	case "http":
+		return len(c.Headers) > 0
+	}
+	for k := range c.SecretKeys() {
+		if _, ok := c.Env[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Public is the connector without its secret values (what an agent's own
+// copy and every display show): secrets become "" and references stay
+// (a reference is not a secret).
+func (c Connector) Public() Connector {
+	sec := c.SecretKeys()
+	strip := func(m map[string]string) map[string]string {
+		if m == nil {
+			return nil
+		}
+		out := map[string]string{}
+		for k, v := range m {
+			if sec[k] && !hasRef(v) {
+				v = ""
+			}
+			out[k] = v
+		}
+		return out
+	}
+	c.Env, c.Headers = strip(c.Env), strip(c.Headers)
+	if c.Token != "" && !IsSecretRef(c.Token) {
+		c.Token = ""
+	}
+	return c
+}
+
+// IntegrationsID is the gateway's built-in REST broker (integration_request).
+const IntegrationsID = "@integrations"
 
 // Connector secrets (tokens in env and headers) never live in the hive,
 // which every agent can read. The office's list is kept 0600 under
@@ -155,12 +286,75 @@ func (c Connector) Allowed(agent string) bool {
 	return false
 }
 
+// GatewayStarter starts the office's MCP gateway when it is not running
+// (set by cmd/sb; nil in tests). Called whenever an agent's config names a
+// gateway-routed connector.
+var GatewayStarter func(h *hive.Hive, sbBin string)
+
+// GatewaySocket is the office's gateway socket: outside the secret folder
+// (an agent's bridge must reach it from inside its sandbox), short enough
+// for a unix socket path.
+func GatewaySocket(h *hive.Hive) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(h.Root)))
+	return filepath.Join(hive.StateBase(), "run", hex.EncodeToString(sum[:8])+".sock")
+}
+
+// AgentTokenPath: the agent's gateway capability (a handle, never a key).
+func AgentTokenPath(h *hive.Hive, agent string) string {
+	return filepath.Join(SecretsDir(h), "agents", agent+".token")
+}
+
+// AgentToken returns the agent's gateway token, minting one (0600) the
+// first time. It stays the same across config rewrites so a running
+// session keeps working; RevokeAgentToken ends it.
+func AgentToken(h *hive.Hive, agent string) (string, error) {
+	if !hive.NameRe.MatchString(agent) {
+		return "", fmt.Errorf("bad agent name %q", agent)
+	}
+	p := AgentTokenPath(h, agent)
+	if f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0); err == nil {
+		b := make([]byte, 128)
+		n, _ := f.Read(b)
+		f.Close()
+		if t := strings.TrimSpace(string(b[:n])); len(t) >= 32 {
+			return t, nil
+		}
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	t := hex.EncodeToString(raw)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return "", err
+	}
+	tmp := fmt.Sprintf("%s.tmp-%d", p, os.Getpid())
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, _ = f.WriteString(t + "\n")
+	f.Close()
+	return t, os.Rename(tmp, p)
+}
+
+// RevokeAgentToken ends an agent's gateway capability (fire).
+func RevokeAgentToken(h *hive.Hive, agent string) {
+	if hive.NameRe.MatchString(agent) {
+		_ = os.Remove(AgentTokenPath(h, agent))
+	}
+}
+
 // ConnectorServers are the mcpServers entries for one agent, and it writes
-// that agent's own secret copy. Ids get an `sb-` prefix so they never
-// clobber a server of the same name in the user's own config. A local
-// (stdio) server runs as `sb connector-exec <id>`: its env (tokens) is
-// injected at start and never written into the hive. A remote server's
-// headers go into the agent's own mcp.json (0600, hidden from the others).
+// that agent's own copy (no secret values in it). Ids get an `sb-` prefix
+// so they never clobber a server of the same name in the user's own
+// config. Every local or keyed connector runs as `sb connector-exec <id>`:
+// a keyless stdio server is exec'd from the agent's copy; a keyed one
+// (and a remote one with auth headers) is reached through the gateway with
+// the agent's token, so its key never enters the agent's process, files
+// or config. A keyless remote server is named by URL. The REST APIs the
+// agent may use come as one server, sb-integrations (integration_request).
 func ConnectorServers(h *hive.Hive, agent, sbBin string) map[string]any {
 	m, err := LoadConnectors(h)
 	if err != nil {
@@ -168,33 +362,48 @@ func ConnectorServers(h *hive.Hive, agent, sbBin string) map[string]any {
 	}
 	own := map[string]Connector{}
 	out := map[string]any{}
+	bridge := func(id string) map[string]any {
+		return map[string]any{"type": "stdio", "command": sbBin, "args": []string{"connector-exec", id},
+			"env": map[string]string{"SB_HIVE": h.Root, "SB_AGENT": agent}}
+	}
+	gateway, rest := false, false
 	for id, c := range m {
 		if !c.Allowed(agent) || id == "sb" {
 			continue
 		}
-		e := map[string]any{}
 		switch {
-		case c.URL != "":
+		case c.Kind() == "rest":
+			rest, gateway = true, true
+			continue
+		case c.ViaGateway():
+			gateway = true
+			p := c.Public()
+			p.Via = "gateway"
+			own[id] = p
+			out["sb-"+id] = bridge(id)
+		case c.Kind() == "http":
 			t := c.Type
-			if t == "" {
+			if t == "" || t == "rest" {
 				t = "http"
 			}
-			e["type"], e["url"] = t, c.URL
-			if len(c.Headers) > 0 {
-				e["headers"] = c.Headers
-			}
+			out["sb-"+id] = map[string]any{"type": t, "url": c.URL}
 		default:
-			own[id] = c
-			e["type"], e["command"] = "stdio", sbBin
-			e["args"] = []string{"connector-exec", id}
-			e["env"] = map[string]string{"SB_HIVE": h.Root, "SB_AGENT": agent}
+			own[id] = c.Public()
+			out["sb-"+id] = bridge(id)
 		}
-		out["sb-"+id] = e
+	}
+	if rest {
+		out["sb-integrations"] = bridge(IntegrationsID)
 	}
 	if len(own) > 0 {
 		_ = writeSecret(AgentConnectorsPath(h, agent), own)
 	} else {
 		_ = os.Remove(AgentConnectorsPath(h, agent))
+	}
+	if gateway {
+		if _, err := AgentToken(h, agent); err == nil && GatewayStarter != nil {
+			GatewayStarter(h, sbBin)
+		}
 	}
 	return out
 }
