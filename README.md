@@ -105,6 +105,29 @@ accepts Claude's trust dialog for that folder in Claude's config
 sb owns. Workers work in the folder you give them, else in the office's
 project. Claude asks once to trust a project folder of yours, as usual.
 
+#### Moving an office to or from the app
+
+`sb office export <name> [-o FILE]` writes the office to one `.sboffice`
+file; `sb office import <file> [--name N] [--project DIR]` makes it a new
+office here. The original Scranton Branch app reads and writes the same
+file (Settings → General → Move this office). `sb office import` with no
+file lists the app's offices on this machine (from WSL it reads
+`/mnt/c/Users/*/AppData/Roaming/Scranton Branch`, on Linux
+`~/.config/Scranton Branch`; `SB_APP_DATA` overrides it) and imports the
+one you pick, reading the app's folders only. An app office folder works as
+the argument too.
+
+What moves: agents (role, goal, engine, model, folder as
+`{{PROJECT}}/sub`, worktree), mail history, tasks, board, research,
+`memory.md`/`identity.md`, the office memory rows, caps, a cost summary
+(kept in `hive/imported/cost.json`, never counted against caps),
+connectors and skills by name. What does not: secret values (the import
+lists the ones to set again; `op://` references are kept), session ids
+(every agent starts a fresh session), the app's MemPalace. Windows paths
+become `/mnt/c/...`; engines sb lacks (antigravity, custom) run on claude
+with a warning. Imported agents start offline. The format is documented in
+`internal/transfer/format.go`.
+
 
 ### Engines
 

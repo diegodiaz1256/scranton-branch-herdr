@@ -1,0 +1,490 @@
+package transfer
+
+// Reading the original app's offices straight from its disk (read only):
+//
+//	<userData>/config.json            the main floor's settings
+//	<userData>/floors/<id>/config.json every other floor (New Floor)
+//	  harnessHome                     its office folder, recentHives too
+//	<office>/roster.json              the floor's cards (name, model, look)
+//	<office>/hive/registry.json       hive identity {godId, agents{id: ...}}
+//	<office>/hive/...                 the same hive layout as sb's
+//	<office>/hive/cost-ledger.jsonl   one cost row per sample
+//
+// userData is <appData>/Scranton Branch (the app's productName).
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+)
+
+// AppNames are the folder names the app's userData has had.
+var AppNames = []string{"Scranton Branch"}
+
+// AppOffice is one office of the app found on disk.
+type AppOffice struct {
+	Name     string    // the office folder's name
+	Home     string    // the office folder as the app wrote it
+	Local    string    // the same folder as this machine reads it
+	Profile  string    // the floor's config.json
+	Agents   int       // agents in its registry
+	LastUsed time.Time // when its floor's settings last changed
+}
+
+// inWSL: running inside WSL, where the Windows disk is /mnt/c.
+func inWSL() bool {
+	if os.Getenv("WSL_DISTRO_NAME") != "" {
+		return true
+	}
+	b, _ := os.ReadFile("/proc/version")
+	return strings.Contains(strings.ToLower(string(b)), "microsoft")
+}
+
+// AppDataDirs lists the app's userData folders on this machine: SB_APP_DATA
+// when set, else the Windows profiles' AppData/Roaming (from WSL), the XDG
+// config folder (Linux) and Application Support (macOS).
+func AppDataDirs() []string {
+	if d := os.Getenv("SB_APP_DATA"); d != "" {
+		return filepath.SplitList(d)
+	}
+	var bases []string
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "darwin":
+		bases = append(bases, filepath.Join(home, "Library", "Application Support"))
+	case "windows":
+		bases = append(bases, os.Getenv("APPDATA"))
+	default:
+		cfg := os.Getenv("XDG_CONFIG_HOME")
+		if cfg == "" {
+			cfg = filepath.Join(home, ".config")
+		}
+		bases = append(bases, cfg)
+		if inWSL() {
+			users, _ := filepath.Glob("/mnt/c/Users/*/AppData/Roaming")
+			bases = append(bases, users...)
+		}
+	}
+	var out []string
+	for _, b := range bases {
+		for _, n := range AppNames {
+			d := filepath.Join(b, n)
+			if st, err := os.Stat(d); err == nil && st.IsDir() {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+var floorIDRe = regexp.MustCompile(`^[0-9a-f]{6,32}$`)
+
+type appConfig struct {
+	HarnessHome     string             `json:"harnessHome"`
+	RecentHives     []string           `json:"recentHives"`
+	RegisteredRepos []string           `json:"registeredRepos"`
+	GodModel        string             `json:"godModel"`
+	GodProvider     string             `json:"godProvider"`
+	DefaultModel    string             `json:"defaultModel"`
+	CostCapUsd      float64            `json:"costCapUsd"`
+	AgentTokenCaps  map[string]float64 `json:"agentTokenCaps"`
+	AgentUnsandbox  []string           `json:"agentUnsandboxed"`
+	CustomMcp       []struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Transport struct {
+			Kind    string   `json:"kind"`
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+			URL     string   `json:"url"`
+		} `json:"transport"`
+		Env           map[string]string `json:"env"`
+		SecretEnv     []string          `json:"secretEnv"`
+		Headers       map[string]string `json:"headers"`
+		SecretHeaders []string          `json:"secretHeaders"`
+		Enabled       bool              `json:"enabled"`
+		Agents        []string          `json:"agents"`
+	} `json:"customMcp"`
+	EnvVars []struct {
+		Name  string `json:"name"`
+		Kind  string `json:"kind"`
+		Value string `json:"value"`
+	} `json:"envVars"`
+}
+
+func readAppConfig(p string) (*appConfig, map[string]any, error) {
+	raw, err := readRegular(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	var c appConfig
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, nil, err
+	}
+	var generic map[string]any
+	_ = json.Unmarshal(raw, &generic)
+	return &c, generic, nil
+}
+
+// ListAppOffices lists the app's offices on this machine, most recently
+// used first. Read only.
+func ListAppOffices() []AppOffice {
+	var out []AppOffice
+	seen := map[string]bool{}
+	for _, dir := range AppDataDirs() {
+		profiles := []string{filepath.Join(dir, "config.json")}
+		ents, _ := os.ReadDir(filepath.Join(dir, "floors"))
+		for _, e := range ents {
+			if e.IsDir() && floorIDRe.MatchString(e.Name()) {
+				profiles = append(profiles, filepath.Join(dir, "floors", e.Name(), "config.json"))
+			}
+		}
+		for _, p := range profiles {
+			c, _, err := readAppConfig(p)
+			if err != nil {
+				continue
+			}
+			st, _ := os.Stat(p)
+			homes := append([]string{c.HarnessHome}, c.RecentHives...)
+			for _, home := range homes {
+				if home == "" {
+					continue
+				}
+				local := localPath(home)
+				if seen[local] {
+					continue
+				}
+				reg := filepath.Join(local, "hive", "registry.json")
+				if _, err := os.Stat(reg); err != nil {
+					continue
+				}
+				seen[local] = true
+				o := AppOffice{Name: filepath.Base(local), Home: home, Local: local, Profile: p, Agents: len(readRegistry(reg).Agents)}
+				if st != nil && home == c.HarnessHome {
+					o.LastUsed = st.ModTime()
+				}
+				out = append(out, o)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].LastUsed.After(out[j].LastUsed) })
+	return out
+}
+
+type appRegAgent struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Provider     string `json:"provider"`
+	Role         string `json:"role"`
+	Cwd          string `json:"cwd"`
+	IsGod        bool   `json:"isGod"`
+	Archived     bool   `json:"archived"`
+	SupersededBy string `json:"supersededBy"`
+	Temp         any    `json:"temp"`
+}
+
+type appRegistry struct {
+	GodID  string                 `json:"godId"`
+	Agents map[string]appRegAgent `json:"agents"`
+}
+
+func readRegistry(p string) appRegistry {
+	var r appRegistry
+	if b, err := readRegular(p); err == nil {
+		_ = json.Unmarshal(b, &r)
+	}
+	return r
+}
+
+type appCard struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Goal         string `json:"goal"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Cwd          string `json:"cwd"`
+	WorktreePath string `json:"worktreePath"`
+	IsGod        bool   `json:"isGod"`
+	Character    string `json:"character"`
+	Accent       string `json:"accent"`
+}
+
+func readRoster(p string) map[string]appCard {
+	out := map[string]appCard{}
+	b, err := readRegular(p)
+	if err != nil {
+		return out
+	}
+	var r struct {
+		Agents     []appCard `json:"agents"`
+		Archived   []appCard `json:"archived"`
+		Restorable []appCard `json:"restorable"`
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return out
+	}
+	for _, list := range [][]appCard{r.Archived, r.Restorable, r.Agents} { // live cards win
+		for _, c := range list {
+			if c.ID != "" {
+				out[c.ID] = c
+			}
+		}
+	}
+	return out
+}
+
+// secretLooking collects string values under secret-sounding keys.
+func secretLooking(v any, key string, red *Redactor, depth int) {
+	if depth > 8 {
+		return
+	}
+	switch x := v.(type) {
+	case string:
+		if secretName.MatchString(key) {
+			red.Add(x)
+		}
+	case []any:
+		for _, e := range x {
+			// A list under a secret-sounding key names secrets
+			// (secretEnv: ["LINEAR_KEY"]); its values are not ones.
+			secretLooking(e, "", red, depth+1)
+		}
+	case map[string]any:
+		for k, e := range x {
+			secretLooking(e, k, red, depth+1)
+		}
+	}
+}
+
+// ExportAppOffice writes the app's office (as found on disk) to w, in the
+// same format the app's own export writes. Read only.
+func ExportAppOffice(o AppOffice, w io.Writer, version string) (*Manifest, []string, error) {
+	b := appBundle(o, version)
+	if err := b.write(w); err != nil {
+		return nil, b.warnings, err
+	}
+	return &b.m, b.warnings, nil
+}
+
+func appBundle(o AppOffice, version string) *bundle {
+	b := &bundle{}
+	c, generic, err := readAppConfig(o.Profile)
+	if err != nil {
+		c = &appConfig{}
+		b.warn("the floor's settings were not read (%v): engines, caps and connectors left out", err)
+	}
+	secretLooking(generic, "", &b.red, 0)
+	for _, v := range c.EnvVars {
+		b.red.Add(v.Value)
+	}
+	hiveDir := filepath.Join(o.Local, "hive")
+	reg := readRegistry(filepath.Join(hiveDir, "registry.json"))
+	cards := readRoster(filepath.Join(o.Local, "roster.json"))
+	project := ""
+	if len(c.RegisteredRepos) > 0 {
+		project = c.RegisteredRepos[0]
+	}
+	unsandboxed := map[string]bool{}
+	for _, id := range c.AgentUnsandbox {
+		unsandboxed[id] = true
+	}
+	b.m = Manifest{
+		Spec:       Spec,
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+		Source:     Source{App: "app", Version: version, OS: map[bool]string{true: "win32", false: osName()}[IsWindowsPath(o.Home)]},
+		Office:     Office{Name: o.Name, Project: project, Orchestrator: reg.GodID, Model: c.GodModel, Caps: Caps{OfficeCapUSD: c.CostCapUsd}},
+		Agents:     []Agent{},
+	}
+	ids := make([]string, 0, len(reg.Agents))
+	for id := range reg.Agents {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		ra := reg.Agents[id]
+		if ra.SupersededBy != "" || ra.Temp != nil || !agentIDRe.MatchString(id) {
+			continue
+		}
+		card := cards[id]
+		a := Agent{ID: id, Name: firstNonEmpty(card.Name, ra.Name, id), Role: firstNonEmpty(ra.Role, card.Description), Goal: card.Goal,
+			Provider: firstNonEmpty(ra.Provider, card.Provider, "claude"), Model: card.Model, Worktree: card.WorktreePath != "",
+			Sandbox: "default", Orchestrator: id == reg.GodID || ra.IsGod || card.IsGod, Character: card.Character, Accent: card.Accent, Archived: ra.Archived}
+		if unsandboxed[id] {
+			a.Sandbox = "none"
+		}
+		if v := c.AgentTokenCaps[id]; v > 0 {
+			a.TokenCap = int64(v)
+		}
+		if a.Orchestrator {
+			if a.Model == "" {
+				a.Model = c.GodModel
+			}
+			if b.m.Office.Orchestrator == "" {
+				b.m.Office.Orchestrator = id
+			}
+		}
+		agentDir := filepath.Join(o.Home, "hive", "agents", id)
+		if IsWindowsPath(o.Home) {
+			agentDir = o.Home + `\hive\agents\` + id
+		}
+		a.Cwd = ToPlaceholder(firstNonEmpty(ra.Cwd, card.Cwd), project, agentDir, o.Home)
+		b.m.Agents = append(b.m.Agents, a)
+		b.addAgentFiles(id, filepath.Join(hiveDir, "agents", id))
+	}
+	need := map[string]bool{}
+	for _, m := range c.CustomMcp {
+		for _, v := range m.Env {
+			b.red.Add(v)
+		}
+		for _, v := range m.Headers {
+			b.red.Add(v)
+		}
+	}
+	for _, m := range c.CustomMcp {
+		if !m.Enabled {
+			continue
+		}
+		id := firstNonEmpty(Slug(m.Name), m.ID)
+		e := Connector{ID: id, Type: m.Transport.Kind, Command: m.Transport.Command, Args: SafeArgs(m.Transport.Args, &b.red), URL: SafeURL(m.Transport.URL), Agents: m.Agents}
+		names := map[string]bool{}
+		for k := range m.Env {
+			names[k] = true
+		}
+		for _, k := range m.SecretEnv {
+			names[k] = true
+		}
+		for k := range names {
+			e.EnvNames = append(e.EnvNames, k)
+			if v := m.Env[k]; strings.HasPrefix(v, "op://") {
+				if e.Refs == nil {
+					e.Refs = map[string]string{}
+				}
+				e.Refs[k] = v
+			} else {
+				need[k] = true
+			}
+		}
+		hn := map[string]bool{}
+		for k := range m.Headers {
+			hn[k] = true
+		}
+		for _, k := range m.SecretHeaders {
+			hn[k] = true
+		}
+		for k := range hn {
+			e.HeaderNames = append(e.HeaderNames, k)
+			need[k] = true
+		}
+		sort.Strings(e.EnvNames)
+		sort.Strings(e.HeaderNames)
+		b.m.Connectors = append(b.m.Connectors, e)
+	}
+	for _, v := range c.EnvVars {
+		if v.Kind == "secret" {
+			need[v.Name] = true
+		}
+	}
+	for k := range need {
+		b.m.RequiredSecrets = append(b.m.RequiredSecrets, k)
+	}
+	b.addFile("hive/board.md", filepath.Join(hiveDir, "board.md"))
+	b.addFile("hive/tasks.json", filepath.Join(hiveDir, "tasks.json"))
+	b.addTree("hive/research", filepath.Join(hiveDir, "research"))
+	b.m.Skills = readSkills(filepath.Join(hiveDir, "skills", "office.json"))
+	b.m.Cost = ledgerCost(filepath.Join(hiveDir, "cost-ledger.jsonl"))
+	b.m.Memory.Kind = "none"
+	b.m.Notes = append(b.m.Notes, "The app's semantic memory (MemPalace) is not carried; each agent's memory.md is.",
+		"Session ids are not carried: every agent starts a fresh session with its memory, identity and mail.")
+	return b
+}
+
+// ledgerCost sums the app's cost-ledger.jsonl per agent.
+func ledgerCost(p string) *Cost {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	byID := map[string]*CostRow{}
+	models := map[string]map[string]bool{}
+	sc := bufio.NewScanner(io.LimitReader(f, 512<<20))
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		var r struct {
+			Agent      string  `json:"agent_id"`
+			Input      int64   `json:"input"`
+			Output     int64   `json:"output"`
+			CacheRead  int64   `json:"cache_read"`
+			CacheWrite int64   `json:"cache_creation"`
+			Model      string  `json:"model"`
+			USD        float64 `json:"usd"`
+		}
+		if json.Unmarshal(sc.Bytes(), &r) != nil || r.Agent == "" {
+			continue
+		}
+		row := byID[r.Agent]
+		if row == nil {
+			row = &CostRow{ID: r.Agent}
+			byID[r.Agent] = row
+			models[r.Agent] = map[string]bool{}
+		}
+		row.USD += r.USD
+		row.Input += r.Input
+		row.Output += r.Output
+		row.CacheRead += r.CacheRead
+		row.CacheWrite += r.CacheWrite
+		if r.Model != "" {
+			models[r.Agent][r.Model] = true
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	c := &Cost{}
+	for id, row := range byID {
+		for m := range models[id] {
+			row.Models = append(row.Models, m)
+		}
+		sort.Strings(row.Models)
+		c.TotalUSD += row.USD
+		c.Agents = append(c.Agents, *row)
+	}
+	sort.Slice(c.Agents, func(i, j int) bool { return c.Agents[i].ID < c.Agents[j].ID })
+	return c
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// ImportAppOffice imports the app's office into the session (the app's
+// data is only read).
+func ImportAppOffice(o AppOffice, opts ImportOpts, version string) (*ImportResult, []string, error) {
+	tmp, err := os.CreateTemp("", "sb-app-office-*"+Ext)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.Remove(tmp.Name())
+	_, warns, err := ExportAppOffice(o, tmp, version)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, warns, err
+	}
+	res, err := ImportFile(tmp.Name(), opts)
+	return res, warns, err
+}

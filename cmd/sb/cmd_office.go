@@ -22,13 +22,16 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | current", cmdOffice)
+	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
 	sub := "list"
 	if len(args) > 0 {
 		sub, args = args[0], args[1:]
+	}
+	if sub == "export" || sub == "import" {
+		return cmdOfficeTransfer(sub, args) // cmd_transfer.go
 	}
 	c := herdr.New()
 	office.HireBin = sbBin()
