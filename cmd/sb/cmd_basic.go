@@ -21,6 +21,7 @@ func registerAll() {
 	registerManageCmds()
 	registerKeysCmds()
 	registerOfficeCmds()
+	registerSkillsCmds()
 	registerHireCmds()
 }
 

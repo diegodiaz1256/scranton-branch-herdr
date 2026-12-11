@@ -440,6 +440,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	prompt := oneLine(h.SystemPrompt(role, fence))
 
 	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
+	// Skills (skills.go): synced on every start, placed per engine.
+	sk := syncSkills(h, o.Name)
+	skillArgs := placeSkills(h, o.Kind, o.Name, sk, env)
+	prompt = oneLine(prompt + skillsPrompt(o.Kind, sk))
 	args := append([]string{}, o.Args...)
 	paneCmd := []string{}
 	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
@@ -482,6 +486,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			// dialog that blocks a headless start). settings.json carries
 			// them as permissions.additionalDirectories instead.
 			"--append-system-prompt", prompt)
+		args = append(args, skillArgs...)
 		if o.Auto {
 			args = append(args, "--permission-mode", "bypassPermissions")
 		}
