@@ -112,41 +112,146 @@ func manageNotes(h *hive.Hive, max int) []manageNote {
 	return notes
 }
 
-// pad cuts or pads s to n display cells (runes; agent text is cleaned).
-func pad(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(s) > n {
-		r := []rune(s)
-		if n == 1 {
-			return string(r[:1])
+// manageHelp is the key help, full and short; it wraps to the width and
+// falls back to the short form when the full one needs more than 3 lines.
+var manageHelp = [2][]string{
+	{"↑↓/jk select", "Enter focus pane", "m message", "i inbox", "r restart/resume", "f fire",
+		"a hire", "o orchestrator", "O switch office", "s memory", "c connectors", "x stop all", "q/Esc close"},
+	{"↑↓ sel", "⏎ focus", "m msg", "i inbox", "r restart", "f fire", "a hire", "o god", "O office",
+		"s mem", "c conn", "x stop", "q quit"},
+}
+
+// wrapItems joins items with " · " into lines at most w cells wide.
+func wrapItems(items []string, w int) []string {
+	var lines []string
+	cur := ""
+	for _, it := range items {
+		switch {
+		case cur == "":
+			cur = it
+		case strWidth(cur)+3+strWidth(it) <= w:
+			cur += " · " + it
+		default:
+			lines = append(lines, cur)
+			cur = it
 		}
-		return string(r[:n-1]) + "…"
 	}
-	return s + strings.Repeat(" ", n-utf8.RuneCountInString(s))
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
 }
 
-var manageHelp = [2]string{
-	"↑↓ select · Enter focus pane · m message (chat) · i inbox · r restart/resume · f fire",
-	"a hire · o orchestrator · O switch office · s memory · c connectors · x stop all · q/Esc close",
+func helpLines(w int) []string {
+	l := wrapItems(manageHelp[0], w)
+	if len(l) > 3 {
+		l = wrapItems(manageHelp[1], w)
+	}
+	if len(l) > 3 {
+		l = l[:3]
+	}
+	return l
 }
 
-// renderManage draws the whole view. Pure: no I/O, so it is tested.
+// manageCols are the roster's column widths in cells (gutter included);
+// 0 hides a column. They follow the width: narrow views drop the sandbox,
+// then the engine, then the task.
+type manageCols struct{ name, role, engine, state, unread, sandbox, task int }
+
+func clampInt(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+func manageColumns(w int) manageCols {
+	avail := w - 2 // the "▶ " marker
+	c := manageCols{state: 9, unread: 7}
+	if w >= 72 {
+		c.engine = clampInt(avail*14/100, 9, 24)
+	}
+	if w >= 110 {
+		c.sandbox = clampInt(avail*9/100, 8, 16)
+	}
+	c.name = clampInt(avail*16/100, 10, 24)
+	c.role = clampInt(avail*18/100, 8, 30)
+	c.task = avail - (c.name + c.role + c.engine + c.state + c.unread + c.sandbox)
+	if c.task < 6 {
+		c.role += max(c.task, 0)
+		c.task = 0
+	}
+	return c
+}
+
+// manageLayout is where the rows and the prompt land for a size.
+type manageLayout struct {
+	help                 []string
+	noteLines, rowsAvail int
+	showNotes            bool
+	promptRow            int // 1-based: the status line, where prompts go
+}
+
+func layoutManage(nRows, nNotes, width, height int) manageLayout {
+	l := manageLayout{help: helpLines(width - 1), noteLines: max(min(nNotes, 5), 1), showNotes: true}
+	// Title, blank, header, rows, blank, [notes title, notes, blank],
+	// status, help. Notes shrink first, then go.
+	fixed := func() int {
+		f := 5 + len(l.help)
+		if l.showNotes {
+			f += 2 + l.noteLines
+		}
+		return f
+	}
+	want := min(max(nRows, 1), 4)
+	for height-fixed() < want && l.noteLines > 1 {
+		l.noteLines--
+	}
+	if height-fixed() < min(want, 3) {
+		l.showNotes = false
+	}
+	l.rowsAvail = max(height-fixed(), 1)
+	l.promptRow = height - len(l.help)
+	return l
+}
+
+// manageTop is the first roster row shown so that sel stays visible.
+func manageTop(sel, nRows, avail int) int {
+	if nRows <= avail {
+		return 0
+	}
+	return clampInt(sel-avail/2, 0, nRows-avail)
+}
+
+// renderManage draws the whole view: exactly height lines (no newline
+// after the last) of at most width-1 cells, since a full last column
+// wraps on some terminals. The roster scrolls to keep the selection
+// visible. Pure: no I/O, so it is tested.
 func renderManage(session string, rows []manageRow, notes []manageNote, humanUnread, sel, width, height int, status string) string {
-	if width < 60 {
-		width = 60
-	}
+	width, height = max(width, 40), max(height, 10)
+	w := width - 1
+	l := layoutManage(len(rows), len(notes), width, height)
+	top := manageTop(sel, len(rows), l.rowsAvail)
+	end := min(top+l.rowsAvail, len(rows))
+
 	var b strings.Builder
-	line := func(s string) { b.WriteString(s + "\x1b[K\r\n") }
-	line(fmt.Sprintf("\x1b[1mScranton Branch · Office %s\x1b[0m  ·  %d agent(s)  ·  your inbox %d", hive.Clean(session, 24), len(rows), humanUnread))
-	line("")
-	taskW := width - (2 + 13 + 15 + 15 + 9 + 7 + 15)
-	line("\x1b[2m  " + col("AGENT", 13) + col("ROLE", 15) + col("ENGINE", 15) + col("STATE", 9) + col("UNREAD", 7) + col("SANDBOX", 15) + pad("TASK", taskW) + "\x1b[0m")
-	if len(rows) == 0 {
-		line("  (no agents yet: o starts the orchestrator, a hires an agent)")
+	n := 0
+	line := func(s string) {
+		if n > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString(s + "\x1b[K")
+		n++
 	}
-	for i, r := range rows {
+	count := fmt.Sprintf("%d agent(s)", len(rows))
+	if top > 0 || end < len(rows) {
+		count = fmt.Sprintf("agents %d–%d of %d", top+1, end, len(rows))
+	}
+	line("\x1b[1m" + cutWidth(fmt.Sprintf("Scranton Branch · Office %s · %s · your inbox %d", hive.Clean(session, 24), count, humanUnread), w) + "\x1b[0m")
+	line("")
+	c := manageColumns(w)
+	hdr := "  " + col("AGENT", c.name) + col("ROLE", c.role) + col("ENGINE", c.engine) + col("STATE", c.state) + col("UNREAD", c.unread) + col("SANDBOX", c.sandbox) + pad("TASK", c.task)
+	line("\x1b[2m" + cutWidth(hdr, w) + "\x1b[0m")
+	if len(rows) == 0 {
+		line(cutWidth("  (no agents yet: o starts the orchestrator, a hires an agent)", w))
+	}
+	for i := top; i < end; i++ {
+		r := rows[i]
 		name := hive.Clean(r.Name, 32)
 		if r.God {
 			name += " ★"
@@ -155,23 +260,23 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 		if r.Queued > 0 {
 			unread += fmt.Sprintf("+%dq", r.Queued)
 		}
-		state := hive.Clean(r.State, 12)
+		state := displayState(hive.Clean(r.State, 12))
 		color := ""
 		switch state {
 		case "offline":
 			color = "\x1b[2m"
-		case "working":
+		case "working", "starting":
 			color = "\x1b[33m"
 		case "blocked":
 			color = "\x1b[31m"
 		case "idle", "done":
 			color = "\x1b[32m"
 		}
-		cells := col(name, 13) + col(hive.Clean(r.Role, 40), 15) + col(hive.Clean(r.Engine, 40), 15) + color + col(state, 9) + "\x1b[0m"
+		cells := col(name, c.name) + col(hive.Clean(r.Role, 80), c.role) + col(hive.Clean(r.Engine, 40), c.engine) + color + col(state, c.state) + "\x1b[0m"
 		if i == sel {
 			cells = strings.ReplaceAll(cells, "\x1b[0m", "\x1b[0m\x1b[7m")
 		}
-		rest := col(unread, 7) + col(hive.Clean(r.Sandbox, 16), 15) + pad(hive.Clean(r.Task, 120), taskW)
+		rest := col(unread, c.unread) + col(hive.Clean(r.Sandbox, 16), c.sandbox) + pad(hive.Clean(r.Task, 200), c.task)
 		if i == sel {
 			line("\x1b[7m▶ " + cells + rest + "\x1b[0m")
 		} else {
@@ -179,53 +284,63 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 		}
 	}
 	line("")
-	line("\x1b[1mLatest for you\x1b[0m")
-	if len(notes) == 0 {
-		line("  (nothing yet; the agents answer your chat in their own pane)")
-	}
-	for i := len(notes) - 1; i >= 0; i-- {
-		n := notes[i]
-		line("  \x1b[2m" + pad(hive.Clean(n.When, 5), 6) + "\x1b[0m" + pad(hive.Clean(n.From, 32)+":", 13) + pad(hive.Clean(n.Subject, 200), width-21))
-	}
-	used := 6 + len(rows) + max(len(notes), 1)
-	if len(rows) == 0 {
-		used++
-	}
-	for ; used < height-4; used++ {
+	if l.showNotes {
+		line("\x1b[1mLatest for you\x1b[0m")
+		if len(notes) == 0 {
+			line(cutWidth("  (nothing yet; the agents answer your chat in their own pane)", w))
+		}
+		for i, shown := len(notes)-1, 0; i >= 0 && shown < l.noteLines; i, shown = i-1, shown+1 {
+			nt := notes[i]
+			line("  \x1b[2m" + pad(hive.Clean(nt.When, 5), 6) + "\x1b[0m" + pad(hive.Clean(nt.From, 32)+":", 13) + pad(hive.Clean(nt.Subject, 300), w-21))
+		}
 		line("")
 	}
-	line("")
-	line(pad(hive.Clean(status, 300), width))
-	line("\x1b[2m" + pad(manageHelp[0], width) + "\x1b[0m")
-	b.WriteString("\x1b[2m" + pad(manageHelp[1], width) + "\x1b[0m\x1b[K")
+	for n < l.promptRow-1 {
+		line("")
+	}
+	line(cutWidth(hive.Clean(status, 300), w))
+	for _, h := range l.help {
+		line("\x1b[2m" + h + "\x1b[0m")
+	}
 	return b.String()
 }
 
-// keyReader reads raw key chunks from fd 0 with a timeout (poll), so the
+// readKey reads one raw chunk from fd 0 with a timeout (poll), so the
 // view can refresh between keys and hand stdin to a sub-dialog cleanly.
+// nextKey splits a chunk into keys.
 func readKey(timeout time.Duration) string {
 	fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
 	n, err := unix.Poll(fds, int(timeout/time.Millisecond))
 	if err != nil || n == 0 {
 		return ""
 	}
-	var buf [256]byte
+	var buf [4096]byte
 	k, _ := os.Stdin.Read(buf[:])
 	return string(buf[:k])
 }
 
-// readLineRaw edits one line at the bottom of the screen in raw mode.
+// readLineRaw edits one line on the status row (1-based) in raw mode.
 // Enter returns it; Esc or Ctrl-C cancels.
-func readLineRaw(prompt string, height int) (string, bool) {
+func readLineRaw(prompt string, row, width int) (string, bool) {
 	var r []rune
 	draw := func() {
-		fmt.Printf("\x1b[%d;1H\x1b[K\x1b[1m%s\x1b[0m %s\x1b[?25h", height-1, prompt, string(r))
+		p := cutWidth(prompt, max(width/2, width-24))
+		text := string(r)
+		// Long input: show its tail.
+		room := max(width-2-strWidth(p), 4)
+		for strWidth(text) > room {
+			_, sz := utf8.DecodeRuneInString(text)
+			text = text[sz:]
+		}
+		fmt.Printf("\x1b[%d;1H\x1b[K\x1b[1m%s\x1b[0m %s\x1b[?25h", row, p, text)
 	}
 	draw()
 	defer fmt.Print("\x1b[?25l")
 	for {
-		k := readKey(time.Hour)
-		k = strings.NewReplacer("\x1b[200~", "", "\x1b[201~", "").Replace(k)
+		k := nextKey(time.Hour)
+		if t, ok := pasteText(k); ok {
+			k = strings.NewReplacer("\r", " ", "\n", " ").Replace(t)
+		}
 		switch {
 		case k == "":
 			continue
@@ -237,6 +352,7 @@ func readLineRaw(prompt string, height int) (string, bool) {
 		for _, c := range k {
 			switch {
 			case c == '\r' || c == '\n':
+				keyQueue = nil
 				s := strings.TrimSpace(string(r))
 				return s, s != ""
 			case c == 0x7f || c == 0x08:
@@ -267,7 +383,8 @@ func cmdManage(args []string) error {
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.
-		fmt.Print(renderManage(h.Name(), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, ""))
+		frame := renderManage(h.Name(), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, "")
+		fmt.Print(strings.ReplaceAll(plain(frame), "\r\n", "\n"))
 		fmt.Println()
 		return nil
 	}
@@ -310,11 +427,16 @@ func cmdManage(args []string) error {
 	session := h.Name()
 	sel := 0
 	var rows []manageRow
+	var notes []manageNote
+	humanUnread := 0
+	var loaded time.Time
 	// sub runs an interactive dialog in cooked mode on a clean screen.
 	sub := func(fn func(in *bufio.Reader)) {
+		keyQueue = nil
 		cooked()
 		fn(bufio.NewReader(os.Stdin))
 		rawAgain()
+		loaded = time.Time{}
 	}
 	selected := func() *manageRow {
 		if sel >= 0 && sel < len(rows) {
@@ -323,12 +445,19 @@ func cmdManage(args []string) error {
 		}
 		return nil
 	}
-	confirm := func(q string, height int) bool {
-		l, ok := readLineRaw(q+" Type y and Enter:", height)
+	promptRow, width := 0, 0
+	ask := func(q string) (string, bool) { return readLineRaw(q, promptRow, width) }
+	confirm := func(q string) bool {
+		l, ok := ask(q + " Type y and Enter:")
 		return ok && strings.EqualFold(l, "y")
 	}
 	for {
-		rows = manageRows(c, h)
+		// Reload once a second or after an action; keys that only move the
+		// selection (autorepeat) redraw from what is loaded.
+		if time.Since(loaded) >= time.Second {
+			rows, notes, humanUnread = manageRows(c, h), manageNotes(h, 5), len(h.Pending("human"))
+			loaded = time.Now()
+		}
 		if sel >= len(rows) {
 			sel = len(rows) - 1
 		}
@@ -339,8 +468,9 @@ func cmdManage(args []string) error {
 		if err != nil {
 			w, ht = 100, 30
 		}
-		fmt.Print("\x1b[H" + renderManage(session, rows, manageNotes(h, 5), len(h.Pending("human")), sel, w, ht, getStatus()) + "\x1b[J")
-		k := readKey(time.Second)
+		width, promptRow = max(w, 40)-1, layoutManage(len(rows), len(notes), max(w, 40), max(ht, 10)).promptRow
+		fmt.Print("\x1b[H" + renderManage(session, rows, notes, humanUnread, sel, w, ht, getStatus()) + "\x1b[J")
+		k := nextKey(time.Second)
 		if k == "" {
 			continue
 		}
@@ -351,6 +481,9 @@ func cmdManage(args []string) error {
 				return false
 			}
 			return true
+		}
+		if k != "k" && k != "j" && k != "\x1b[A" && k != "\x1b[B" && k != "\x1bOA" && k != "\x1bOB" {
+			loaded = time.Time{} // an action: reload after it
 		}
 		switch k {
 		case "q", "\x1b", "\x03":
@@ -380,7 +513,7 @@ func cmdManage(args []string) error {
 			if !need() {
 				continue
 			}
-			text, ok := readLineRaw("Message to "+hive.Clean(r.Name, 32)+" (Enter sends, Esc cancels):", ht)
+			text, ok := ask("Message to "+hive.Clean(r.Name, 32)+" (Enter sends, Esc cancels):")
 			if !ok {
 				continue
 			}
@@ -391,6 +524,8 @@ func cmdManage(args []string) error {
 				switch {
 				case err != nil:
 					setStatus("message: " + err.Error())
+				case res.Truncated:
+					setStatus("sent to " + name + ", cut to 4000 characters")
 				case res.Delivered:
 					setStatus("typed into " + name + "'s session; it answers there (Enter focuses it)")
 				default:
@@ -432,7 +567,7 @@ func cmdManage(args []string) error {
 				setStatus(name + " is " + r.State + ": restart it when it is idle")
 				continue
 			}
-			if !confirm("Restart "+hive.Clean(name, 32)+" and continue its session?", ht) {
+			if !confirm("Restart "+hive.Clean(name, 32)+" and continue its session?") {
 				continue
 			}
 			// The supervisor starts it again, resumed, when the CLI exits.
@@ -445,7 +580,7 @@ func cmdManage(args []string) error {
 			if !need() {
 				continue
 			}
-			if !confirm("Fire "+hive.Clean(r.Name, 32)+"? Closes its pane and archives its folder.", ht) {
+			if !confirm("Fire "+hive.Clean(r.Name, 32)+"? Closes its pane and archives its folder.") {
 				continue
 			}
 			if dst, err := office.Fire(c, h, r.Name); err != nil {
@@ -454,7 +589,7 @@ func cmdManage(args []string) error {
 				setStatus(r.Name + " fired, archived in " + dst)
 			}
 		case "x":
-			if !confirm("Stop every hive agent? Panes close; folders, mail and memory stay.", ht) {
+			if !confirm("Stop every hive agent? Panes close; folders, mail and memory stay.") {
 				continue
 			}
 			if stopped, err := office.StopAll(c, h); err != nil {

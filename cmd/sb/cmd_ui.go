@@ -96,13 +96,22 @@ func toast(c *herdr.Client, title, body string) {
 	_ = c.Notify(title, body)
 }
 
+// actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
+// same ones (a test keeps them in step).
+var actionIDs = []string{"open", "close", "manage", "orchestrator", "hire", "message-god", "message-agent", "inbox", "fire", "status", "memory", "connectors", "stop-all"}
+
 // cmdAction runs one plugin action. Actions have no terminal: results and
 // errors go to a herdr toast.
 func cmdAction(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: sb action <open|close|manage|review-hires|orchestrator|hire|message-god|message-agent|inbox|fire|status|memory|connectors|stop-all>")
+		return errors.New("usage: sb action <" + strings.Join(actionIDs, "|") + ">")
 	}
 	p := readPluginCtx()
+	if p.WorkspaceID != "" && os.Getenv("SB_WORKSPACE") == "" {
+		// The action is for this workspace: its office, else the picker
+		// (officeRoot never falls back to another office for it).
+		os.Setenv("SB_WORKSPACE", p.WorkspaceID)
+	}
 	c, h, err := openHive()
 	if args[0] == "open" || errors.Is(err, hive.ErrNoOffice) {
 		// No office for this workspace yet: the human picks one, then the
@@ -179,7 +188,11 @@ func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
 	if err != nil {
 		return err
 	}
+	// From herdr's UI the human goes where the answer comes.
+	_ = c.Call("agent.focus", map[string]any{"target": res.Agent}, nil)
 	switch {
+	case res.Truncated:
+		toast(c, "Sent to "+res.Agent+", cut", "messages are cut to 4000 characters; newlines become spaces")
 	case res.Delivered:
 		toast(c, "Sent to "+res.Agent, hive.Clean(body, 100))
 	default:
@@ -202,7 +215,11 @@ func cmdPopup(args []string) error {
 	if mode == "office" {
 		c := herdr.New()
 		office.HireBin = sbBin()
-		officePicker(c, in, os.Getenv("SB_WORKSPACE"), os.Getenv("SB_CWD"), os.Getenv("SB_THEN"))
+		then := os.Getenv("SB_THEN")
+		if officePicker(c, in, os.Getenv("SB_WORKSPACE"), os.Getenv("SB_CWD"), then) && then == "manage" {
+			// Office: manage without an office: the view runs right here.
+			return cmdManage(nil)
+		}
 		return nil
 	}
 	c, h, err := openHive()
@@ -271,19 +288,6 @@ func cmdPopup(args []string) error {
 		return cmdMemory(nil)
 	}
 	return fmt.Errorf("unknown popup %q", mode)
-}
-
-// readLine reads one line; false on EOF, an empty line or Esc.
-func readLine(in *bufio.Reader) (string, bool) {
-	l, err := in.ReadString('\n')
-	if err != nil && l == "" {
-		return "", false
-	}
-	if strings.ContainsRune(l, 0x1b) {
-		return "", false
-	}
-	l = strings.TrimSpace(l)
-	return l, l != ""
 }
 
 // formatInbox renders unread mail for a terminal: every field from mail

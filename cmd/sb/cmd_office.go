@@ -140,20 +140,20 @@ func startOrchestrator(c *herdr.Client, h *hive.Hive, ws string) (string, error)
 	god := h.Office().Orchestrator
 	if a, err := c.AgentGet(god); err == nil && a != nil && a.Name == god {
 		_ = c.Call("agent.focus", map[string]any{"target": god}, nil)
-		return god + " is " + a.Status, nil
+		return god + " is " + displayState(a.Status), nil
 	}
 	if _, err := h.Role(god); err == nil {
 		res, err := office.Restart(c, h, god, 60*time.Second)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s resumed (%s)", res.Name, res.Status), nil
+		return fmt.Sprintf("%s resumed (%s)", res.Name, displayState(res.Status)), nil
 	}
 	res, err := office.Hire(c, h, office.HireOpts{Name: god, Role: "orchestrator", Orchestrator: true, Workspace: ws, Timeout: 60 * time.Second, SbBin: sbBin()})
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s started (%s, sandbox %s)", res.Name, res.Status, res.Sandbox), nil
+	return fmt.Sprintf("%s started (%s, sandbox %s)", res.Name, displayState(res.Status), res.Sandbox), nil
 }
 
 func officeListText(c *herdr.Client) string {
