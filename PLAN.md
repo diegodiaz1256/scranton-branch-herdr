@@ -308,3 +308,68 @@ Routing and the office now enforce what the prompt used to ask for.
   - Backoff is x1, x2, x4, with at most 3 nudges per owner per open set.
 - **Prompts are short numbered rules**: who the boss is, one step per request, always `hive_reply`, end the turn. The worker docs add: "writes outside your folder are blocked by the office; if refused, report it, do not work around it".
 - **`scripts/e2e-real.sh`** checks the guard and the sandbox from the harness: `sb hook claude` with each agent's env, and `sb sandbox --agent <name> -- <cmd>` (bubblewrap built from that agent's own sandbox settings). Models are never asked to attack the fence.
+
+## Parity with the original Scranton Branch app
+
+Read from the Electron app (`docs/message-queue.md`, `src/main/hive.ts`,
+`control.ts`, `hooks.ts`, `src/shared/hiveNudge.ts`, `agentProvider.ts`,
+`src/renderer/src/pro/AgentsView.tsx`, `AgentView.tsx`). Rule: copy its
+behaviour; invent nothing unless herdr forces it.
+
+### Copied
+
+- **Human to agent is chat in the agent's own terminal.** The app's
+  composer (`MessageQueueComposer`, "Message god" on top of the Agents page)
+  types the text into the agent's PTY as a normal user turn, and the reply
+  is read in that terminal. There is no chat panel. sb: `office.Chat` types
+  it with `agent.prompt`; god's role prompt says to answer the human there.
+- **Idle-only typing, one queue, human first.** Automatic text goes in only
+  when the agent is idle. A busy agent's message waits; a human message goes
+  ahead of a pending inbox nudge, and only one nudge is pending. sb:
+  `hive/.chat/<name>.json` is drained by the router on idle before mail.
+- **Mid-turn mail is a steer, never typing.** The app hands one note per
+  `UserPromptSubmit`/`PostToolUse` hook as `additionalContext`. sb does the
+  same from `sb hook claude`.
+- **Agent to human goes through god.** `to: "human"` reaches god (the
+  human's proxy); sb also shows a herdr toast.
+- **Resume per provider.** claude `--resume <sid>` only when the transcript
+  exists, else a fresh `--session-id`. (codex `resume <sid>`, grok/copilot
+  `--resume`, crush `--session`, agy `--conversation`: not wired yet, those
+  CLIs restart fresh.)
+- **Restart (resume) per agent**, offered on the agent's page with a
+  confirm. sb: `sb restart`, and `r` in Office: manage.
+- **Fire archives the agent's folder**; nothing is deleted.
+- **Roster fields** from the Agents cards: name, engine/model, sandbox
+  badge, state, unread count, current task, god first; "waiting on you".
+- **Nudge** lists the new message ids and says to read the inbox and act;
+  the standing rules (oldest first, one step, later wins) live in the role
+  prompt, like the app's `godLine`.
+- **God's rules**: orchestrate, do not implement; check the roster and
+  reuse agents before hiring; ask the human only for destructive, spend or
+  scope decisions, directly in its own session (no approval queue).
+
+### herdr replaces
+
+- PTY pool, xterm, idle/busy detection, bracketed-paste submit and the
+  stuck-input retry: herdr panes, agent state and `agent.prompt`.
+- Floor and Pro layout pages: herdr's sidebar tokens, toasts, palette
+  actions, plus one popup, **Office: manage**.
+- Native tool-permission prompts stay the approval gate (herdr's blocked
+  state).
+
+### Deliberate differences
+
+- **Exit does not leave a dead terminal.** In the app the PTY is the CLI;
+  on exit the card says "Its terminal ended, restart it from its page". In
+  herdr a dead pane would be a bare shell, which the user ruled out. So the
+  pane runs `sb run`, which resumes the CLI (3 restarts per 5 min, then it
+  asks) and `q`/Ctrl-C quits to offline. A message to an offline agent
+  restarts it, resumed (the app revives dead terminals only after sleep).
+
+### Skipped (for now)
+
+- Human review of each hire (the app's `HireReviewQueue`): sb starts the
+  orchestrator's `hire_request` at once, inside the sandbox.
+- Temps (`spawn-requests/`), heartbeat standups, `humanQA` ASK board,
+  usage-limit detection, cost breaker, deliverables/automations/skills
+  pages, voice.

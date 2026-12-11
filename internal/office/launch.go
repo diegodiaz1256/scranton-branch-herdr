@@ -16,6 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"scranton-branch-herdr/internal/herdr"
@@ -78,6 +82,34 @@ func SaveSpec(h *hive.Hive, s *LaunchSpec) error {
 func MarkStopped(h *hive.Hive, name string) {
 	_ = os.MkdirAll(launchDir(h), 0o755)
 	_ = os.WriteFile(StopPath(h, name), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+}
+
+// PidPath holds the pid of the agent's running supervisor (sb run).
+func PidPath(h *hive.Hive, name string) string {
+	return filepath.Join(launchDir(h), name+".pid")
+}
+
+// SupervisorAlive: is a supervisor for name running on this machine? While
+// it is, the agent is between two starts, not offline: a restart must wait
+// for it instead of opening a second pane on the same session.
+func SupervisorAlive(h *hive.Hive, name string) bool {
+	b, err := os.ReadFile(PidPath(h, name))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	if cl, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
+		// Pid reuse: the process must still be an sb run for this agent.
+		args := strings.Split(string(cl), "\x00")
+		return slices.Contains(args, "run") && slices.Contains(args, name)
+	}
+	return true
 }
 
 // Stopped reports whether sb stopped this agent on purpose.
@@ -263,6 +295,15 @@ func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) 
 			off := h.Office()
 			o.Model = off.Model
 		}
+	}
+	if recorded != "" && SupervisorAlive(h, name) {
+		// Its supervisor is starting it again (an /exit a moment ago):
+		// wait for that start and name it, never open a second pane.
+		if a := waitAgentInPane(c, recorded, timeout); a != nil {
+			Claim(c, h)
+			return &Result{Name: name, Pane: recorded, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "its supervisor restarted it"}, nil
+		}
+		return nil, fmt.Errorf("%s: its supervisor in pane %s is running but no agent came up", name, recorded)
 	}
 	o.Timeout = timeout
 	if o.SbBin == "" || HireBin != "" {

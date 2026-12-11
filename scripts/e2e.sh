@@ -61,4 +61,21 @@ P god 'MCP hive_roster {}'; sleep 4
 check "roster shows herdr state" "grep 'MCP hive_roster' $G | grep -q 'pam'"
 P jim 'MCP hire_request {"name":"rogue","role":"x"}'; sleep 4
 check "hire_request is not offered to workers" "grep 'MCP hire_request' $L | grep -q 'unknown tool'"
+
+echo "== supervised panes"
+sup() { pgrep -fc "sb run --hive $H $1\$"; }
+GP=$(herdr --session sbtest agent get god | grep -o '"pane_id":"[^"]*"' | cut -d'"' -f4)
+n0=$(grep -c '^ARGS' $G)
+P god EXIT; sleep 0.5
+$SB send god "hello after exit" >/dev/null
+sleep 3
+check "chat during a supervisor restart: same pane, one supervisor, typed in" \
+  "[ \"\$(sup god)\" = 1 ] && herdr --session sbtest agent get god | grep -q '\"pane_id\":\"$GP\"' && grep -q 'PROMPT hello after exit' $G"
+check "restart reuses the session id" "[ \$(grep '^ARGS' $G | grep -o 'session-id\", \"[0-9a-f-]*' | sort -u | wc -l) -eq 1 ] && [ \$(grep -c '^ARGS' $G) -gt $n0 ]"
+P god EXIT
+for _ in $(seq 1 60); do herdr --session sbtest pane read "$GP" --source visible --lines 3 2>/dev/null | grep -q 'really quit' && break; sleep 0.1; done
+herdr --session sbtest pane send-keys "$GP" q >/dev/null; sleep 2
+check "q quits: no supervisor, god offline" "[ \"\$(sup god)\" = 0 ] && ! herdr --session sbtest agent get god >/dev/null 2>&1"
+$SB send god "revive please" >/dev/null; sleep 2
+check "chat to offline god revives it, one supervisor" "[ \"\$(sup god)\" = 1 ] && grep -q 'PROMPT revive please' $G"
 exit $fail

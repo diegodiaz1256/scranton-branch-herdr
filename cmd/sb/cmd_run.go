@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -51,6 +53,10 @@ func cmdRun(args []string) error {
 		}
 		h = hh
 	}
+	pidFile := office.PidPath(h, name)
+	_ = os.MkdirAll(filepath.Dir(pidFile), 0o755)
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+	defer os.Remove(pidFile)
 	tty := term.IsTerminal(0)
 	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
 	var exits []time.Time

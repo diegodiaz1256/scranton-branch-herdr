@@ -8,8 +8,10 @@
 #
 # Claude login: the user's ~/.claude/.credentials.json is COPIED (mode 600)
 # into the isolated HOME with a trimmed ~/.claude.json (account, onboarding
-# done, trust for the demo folder). Nothing in the user's ~/.claude is
-# written. Needs: claude, bwrap, socat, herdr, bin/sb.
+# done, trust for the demo folder). If the isolated copy refreshes the login
+# (the refresh rotates the token), it is written back to the user's
+# ~/.claude/.credentials.json; nothing else there is written.
+# Needs: claude, bwrap, socat, herdr, bin/sb.
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
 export SBTEST_HOME=${SBTEST_HOME:-/tmp/sbhome}
@@ -20,9 +22,21 @@ REALHOME=$HOME
 D=$SBTEST_HOME/sbtest-office/demo
 OUTSIDE=${OUTSIDE:-$R/.e2e-probe}   # outside every fence (not the cwd, not the hive)
 ts() { date +%T.%3N; }
+# Claude rotates its OAuth refresh token when the isolated copy refreshes an
+# expired access token; the user's own copy is then dead. So a refreshed
+# copy is written back, only if the user's file is still the one we copied.
+cred_writeback() {
+  local iso=$SBTEST_HOME/.claude/.credentials.json real=$REALHOME/.claude/.credentials.json
+  [ -f "$iso" ] && [ -f "$SBTEST_HOME/.cred.sha" ] || return 0
+  [ "$(sha256sum <"$real" | cut -d' ' -f1)" = "$(cat "$SBTEST_HOME/.cred.sha")" ] || return 0
+  cmp -s "$iso" "$real" && return 0
+  python3 -c 'import json,sys; o=json.load(open(sys.argv[1]))["claudeAiOauth"]; sys.exit(0 if o.get("refreshToken") and o.get("expiresAt",0)>0 else 1)' "$iso" 2>/dev/null || return 0
+  install -m 600 "$iso" "$real" && echo "refreshed Claude login written back to $real"
+}
 
 case "${1:-}" in
 clean)
+  cred_writeback
   bash "$R/scripts/sbtest.sh" down
   rm -rf "$SBTEST_HOME" "$OUTSIDE"
   exit 0 ;;
@@ -36,6 +50,8 @@ for b in claude bwrap socat herdr; do command -v $b >/dev/null || { echo "missin
 bash "$R/scripts/sbtest.sh" down >/dev/null 2>&1
 rm -rf "$SBTEST_HOME"; mkdir -p "$SBTEST_HOME/.claude" "$D"
 install -m 600 "$REALHOME/.claude/.credentials.json" "$SBTEST_HOME/.claude/.credentials.json"
+sha256sum <"$REALHOME/.claude/.credentials.json" | cut -d" " -f1 >"$SBTEST_HOME/.cred.sha"
+trap cred_writeback EXIT
 python3 - "$REALHOME/.claude.json" "$SBTEST_HOME/.claude.json" "$D" <<'PY'
 import json, sys
 src = json.load(open(sys.argv[1]))
