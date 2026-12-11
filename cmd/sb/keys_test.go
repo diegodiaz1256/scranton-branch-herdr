@@ -1,0 +1,107 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// install writes one marked block (idempotent, a backup first), keeps the
+// user's own [keys.indexed], restores the config when the check fails;
+// uninstall removes only the block.
+func TestKeysInstall(t *testing.T) {
+	checks := 0
+	fail := false
+	configReload = func() error { return nil }
+	configCheck = func(string) error {
+		checks++
+		if fail {
+			return errors.New("bad")
+		}
+		return nil
+	}
+	defer func() { configCheck = func(string) error { return nil } }()
+	p := filepath.Join(t.TempDir(), "config.toml")
+	user := "onboarding = false\n\n[[keys.command]]\nkey = \"prefix+d\"\ntype = \"plugin_action\"\ncommand = \"scranton-branch.manage\"\n"
+	_ = os.WriteFile(p, []byte(user), 0o644)
+	backup, changed, err := editConfig(p, withKeys)
+	if err != nil || !changed || backup == "" {
+		t.Fatalf("install: %v %v %q", err, changed, backup)
+	}
+	if b, _ := os.ReadFile(backup); string(b) != user {
+		t.Fatal("backup differs")
+	}
+	got, _ := os.ReadFile(p)
+	if !strings.HasPrefix(string(got), user) || !strings.Contains(string(got), `key = "alt+d"`) || !strings.Contains(string(got), "agents = \"alt\"") {
+		t.Fatalf("config:\n%s", got)
+	}
+	if _, changed, _ := editConfig(p, withKeys); changed {
+		t.Fatal("second install changed the file")
+	}
+	if strings.Count(withKeys(string(got)), keysBegin) != 1 {
+		t.Fatal("block twice")
+	}
+	// The user's own indexed keys win.
+	if strings.Contains(withKeys(user+"\n[keys.indexed]\nagents = \"ctrl\"\n"), "agents = \"alt\"") {
+		t.Fatal("second [keys.indexed]")
+	}
+	// A failing check restores the file.
+	fail = true
+	before, _ := os.ReadFile(p)
+	if _, _, err := editConfig(p, stripKeysBlock); err == nil {
+		t.Fatal("check failure not reported")
+	}
+	if after, _ := os.ReadFile(p); string(after) != string(before) {
+		t.Fatal("not restored")
+	}
+	fail = false
+	if _, changed, err := editConfig(p, stripKeysBlock); err != nil || !changed {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(p); string(after) != user {
+		t.Fatalf("uninstall left:\n%q", after)
+	}
+	if checks != 3 {
+		t.Fatalf("checks %d", checks)
+	}
+}
+
+// The README's shortcut table is the code's.
+func TestKeysReadme(t *testing.T) {
+	b, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), keysMarkdown()) {
+		t.Fatalf("README shortcut table out of date; paste `sb keys --markdown`:\n%s", keysMarkdown())
+	}
+	for _, k := range keyTable {
+		if k.Action != "" && !contains(actionIDs, k.Action) {
+			t.Fatalf("key %s: unknown action %s", k.Key, k.Action)
+		}
+	}
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLauncherFilter(t *testing.T) {
+	titles := map[string]string{"halt": "Office: halt the focused agent", "hire": "Office: hire an agent"}
+	if got := launcherItems("agent halt", titles); len(got) != 1 || got[0] != "halt" {
+		t.Fatalf("%v", got)
+	}
+	if got := launcherItems("alt+d", titles); len(got) != 1 || got[0] != "dashboard" {
+		t.Fatalf("%v", got)
+	}
+	if n := len(launcherItems("", titles)); n != len(actionIDs)-1 {
+		t.Fatalf("all: %d", n)
+	}
+}

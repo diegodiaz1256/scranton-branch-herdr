@@ -98,7 +98,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all"}
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "keys", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
 // errors go to a herdr toast.
@@ -111,6 +111,11 @@ func cmdAction(args []string) error {
 		// The action is for this workspace: its office, else the picker
 		// (officeRoot never falls back to another office for it).
 		os.Setenv("SB_WORKSPACE", p.WorkspaceID)
+	}
+	if args[0] == "keys" || args[0] == "launcher" {
+		// No office needed: the cheatsheet and the launcher (which runs
+		// the chosen action with this same context).
+		return runAction(herdr.New(), nil, args[0], p)
 	}
 	c, h, err := openHive()
 	if args[0] == "open" || errors.Is(err, hive.ErrNoOffice) {
@@ -185,6 +190,10 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "fire", "SB_TARGET": name})
 	case "stop-all":
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "stop-all"})
+	case "launcher":
+		return openPopup(c, "launcher", p, map[string]string{"SB_CTX": os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")})
+	case "keys":
+		return openPopup(c, "keys", p, nil)
 	case "dashboard":
 		return openDashboard(c, p)
 	case "manage", "review-hires":
@@ -230,6 +239,12 @@ func cmdPopup(args []string) error {
 		target = args[1]
 	}
 	in := bufio.NewReader(os.Stdin)
+	switch mode {
+	case "keys":
+		return keysPopup()
+	case "launcher":
+		return launcherPopup()
+	}
 	if mode == "office" {
 		c := herdr.New()
 		office.HireBin = sbBin()

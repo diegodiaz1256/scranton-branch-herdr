@@ -257,6 +257,37 @@ What herdr shows natively:
   a stalled office.
 - herdr's own agent states (idle, working, blocked, done) and notifications.
 
+### Direct shortcuts (no prefix)
+
+Like Omarchy's Super+key, but on Alt (the OS and Windows Terminal keep
+Super; Alt+Space, Alt+Enter and Claude Code's Alt+P / Alt+T are left
+alone). `sb keys install` writes them into `~/.config/herdr/config.toml`
+as one marked block (`# >>> scranton-branch keys >>>` … `# <<<`), after a
+timestamped backup (`config.toml.bak-YYYYMMDD-HHMMSS`), then runs `herdr
+config check`, puts the backup back if it fails, and reloads the running
+server (`herdr server reload-config`; a client attached with
+`--remote-keybindings` needs a detach and reattach). New plugin actions
+need no reload: herdr rereads the manifest. `sb keys uninstall`
+removes the block, `sb keys` lists them, Alt+K shows them in herdr. Alt+1..9
+is herdr's own `[keys.indexed] agents = "alt"` (left out when you have your
+own `[keys.indexed]`). Note that an Alt key bound here no longer reaches the
+program in the pane (e.g. readline's Alt+D).
+
+| Key | Does |
+|---|---|
+| Alt+d | office dashboard (live tab) |
+| Alt+x | launcher: every office action, type to filter |
+| Alt+k | shortcuts cheatsheet |
+| Alt+1..9 | focus agent 1..9 (herdr's agent order) |
+| Alt+m | message the focused agent |
+| Alt+g | message the orchestrator (god) |
+| Alt+s | steer the focused agent mid-turn |
+| Alt+h | halt / unhalt the focused agent |
+| Alt+i | inbox (focused agent, or yours) |
+| Alt+a | hire an agent |
+| Alt+u | open / switch office |
+| Alt+q | manage popup (same views as the dashboard) |
+
 Suggested `~/.config/herdr/config.toml` (back it up first, then run `herdr
 config check` and reload with prefix+shift+r). These keys do not collide
 with herdr 0.9.5's defaults:

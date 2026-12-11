@@ -51,6 +51,18 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "dashboard"]
 
 [[actions]]
+id = "launcher"
+title = "Office: launcher (every office action, type to filter)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "launcher"]
+
+[[actions]]
+id = "keys"
+title = "Office: keys (the Alt shortcuts cheatsheet)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "keys"]
+
+[[actions]]
 id = "review-hires"
 title = "Office: review hires (approve, edit or reject hire requests)"
 contexts = ["workspace", "pane"]
@@ -210,3 +222,21 @@ id = "viewer"
 title = "Deliverable"
 placement = "split"
 command = ["./bin/sb", "view"]
+
+# Office: launcher and Office: keys (Alt+X, Alt+K once `sb keys install`
+# bound them).
+[[panes]]
+id = "launcher"
+title = "Office actions"
+placement = "popup"
+width = "60%"
+height = "60%"
+command = ["./bin/sb", "popup", "launcher"]
+
+[[panes]]
+id = "keys"
+title = "Shortcuts"
+placement = "popup"
+width = "80%"
+height = 24
+command = ["./bin/sb", "popup", "keys"]
