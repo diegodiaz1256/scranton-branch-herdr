@@ -123,8 +123,13 @@ func TestLimitWithoutResetTime(t *testing.T) {
 	if u := cost.LoadState(h, "jim").Limited.Until; !u.Equal(later.Add(300 * time.Second)) {
 		t.Fatalf("re-armed until %v", u)
 	}
-	// Seen working: the limit is over.
-	routeTokens(h, "jim", herdr.Agent{Name: "jim", Status: "working"}, later)
+	// herdr still says working right after the stop: not "running again".
+	routeTokens(h, "jim", herdr.Agent{Name: "jim", Status: "working"}, later.Add(time.Second))
+	if cost.LoadState(h, "jim").Limited == nil {
+		t.Fatal("a stale working state lifted the limit")
+	}
+	// Seen working later: the limit is over.
+	routeTokens(h, "jim", herdr.Agent{Name: "jim", Status: "working"}, later.Add(time.Minute))
 	if cost.LoadState(h, "jim").Limited != nil {
 		t.Fatal("working agent still limited")
 	}

@@ -367,6 +367,7 @@ that someone else staged.
 go test ./...                     # unit tests (guard tests ported from Scranton Branch)
 scripts/sbtest.sh up              # isolated herdr server: HOME=/tmp/sbhome, session sbtest
 scripts/e2e.sh                    # end to end against it, with a fake claude herdr recognises
+scripts/e2e-cost.sh               # cost, breaker and usage limits, own server (HOME=/tmp/sbhome-cost)
 scripts/sbtest.sh down
 ```
 

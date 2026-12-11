@@ -93,11 +93,18 @@ func Paused(h *hive.Hive, name string, now time.Time) bool {
 // Halted: the breaker halted the agent (the human's chat waits too).
 func Halted(h *hive.Hive, name string) bool { return cost.LoadState(h, name).Halted }
 
+// workingGrace: how long after a limit is seen herdr's "working" state is
+// not taken as the agent running again.
+const workingGrace = 30 * time.Second
+
 // routeTokens is the router's per-agent step: an agent seen working again
 // is no longer limited, and its sidebar gets $sb_cost and $sb_limit.
 func routeTokens(h *hive.Hive, name string, a herdr.Agent, now time.Time) map[string]any {
 	if a.Status == "working" {
-		if s := cost.LoadState(h, name); s.Limited != nil {
+		// herdr's state lags the screen: right after the stop (the Stop
+		// hook's own router pass) it still says working. Only a later
+		// "working" means the agent runs again.
+		if s := cost.LoadState(h, name); s.Limited != nil && now.Sub(s.Limited.Since) > workingGrace {
 			cost.ClearLimited(h, name, "working again")
 		}
 	}

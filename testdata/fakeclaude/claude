@@ -2,7 +2,7 @@
 # Fake Claude Code for e2e tests: herdr recognises it (process name + screen),
 # it runs the hooks from --settings exactly like Claude Code (JSON on stdin),
 # and logs what happened to $HOME/fakeclaude-<SB_AGENT>.log.
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, threading, time
 
 args = sys.argv[1:]
 log = open(os.path.expanduser('~/fakeclaude-%s.log' % os.environ.get('SB_AGENT', 'x')), 'a', buffering=1)
@@ -12,11 +12,29 @@ if '--settings' in args:
     settings = json.load(open(args[args.index('--settings') + 1]))
 log.write('SANDBOX %s\n' % json.dumps(settings.get('sandbox')))
 
+# A transcript like Claude Code's (one assistant record with usage per
+# prompt), so the cost ledger and the limit detection have something to read.
+sid = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--session-id", "--resume")), "fake")
+tdir = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects", os.getcwd().replace("/", "-"))
+os.makedirs(tdir, exist_ok=True)
+tpath = os.path.join(tdir, sid + ".jsonl")
+seq = [0]
+
+def record(text, usage, model="claude-haiku-4-5", error=False):
+    seq[0] += 1
+    rec = {"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "sessionId": sid, "requestId": "req_%d_%d" % (os.getpid(), seq[0]),
+           "message": {"id": "msg_%d_%d" % (os.getpid(), seq[0]), "model": model, "content": [{"type": "text", "text": text}],
+                       "usage": {"input_tokens": usage[0], "output_tokens": usage[1], "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}}
+    if error:
+        rec["isApiErrorMessage"] = True
+    with open(tpath, "a") as t:
+        t.write(json.dumps(rec) + "\n")
+
 def hook(event, extra):
     out = []
     for entry in settings.get('hooks', {}).get(event, []):
         for h in entry.get('hooks', []):
-            payload = dict(hook_event_name=event, session_id='fake', cwd=os.getcwd(), **extra)
+            payload = dict(hook_event_name=event, session_id='fake', cwd=os.getcwd(), transcript_path=tpath, **extra)
             r = subprocess.run(h['command'], shell=True, input=json.dumps(payload), capture_output=True, text=True)
             log.write('HOOK %s -> %s %s\n' % (event, r.stdout.strip(), r.stderr.strip()))
             out.append(r.stdout.strip())
@@ -55,6 +73,17 @@ for line in sys.stdin:
     sys.stdout.write('\033[2J\033[H> %s\n\n✽ Working… (2s · esc to interrupt)\n' % line[:60]); sys.stdout.flush()
     hook('UserPromptSubmit', {'prompt': line})
     time.sleep(2)
+    if line.startswith("LIMIT"):
+        # A provider usage stop: an API error record, the notice on screen
+        # (no reset time), gone again after N seconds (the limit is over).
+        secs = int((line.split() + ["8"])[1])
+        notice = "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"
+        record(notice, (0, 0), model="<synthetic>", error=True)
+        hook("Stop", {"stop_hook_active": False})
+        draw("  \u23bf  " + notice)
+        threading.Timer(secs, lambda: draw("\u25cf ready")).start()
+        continue
+    record("ok", (1000, 500))
     if line.startswith('TOOL '):
         _, name, inp = line.split(' ', 2)
         res = hook('PreToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
