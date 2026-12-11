@@ -154,3 +154,6 @@ func notifyHuman(c *herdr.Client, h *hive.Hive) {
 		h.MarkSeen("human", "notified", fresh)
 	}
 }
+
+// CurrentTasks is each agent's current task (its oldest open request).
+func CurrentTasks(h *hive.Hive) map[string]string { return currentTasks(h) }

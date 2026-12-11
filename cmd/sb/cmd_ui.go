@@ -101,7 +101,7 @@ func toast(c *herdr.Client, title, body string) {
 // errors go to a herdr toast.
 func cmdAction(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: sb action <orchestrator|hire|message-god|message-agent|inbox|fire|status|memory|connectors|stop-all>")
+		return errors.New("usage: sb action <manage|orchestrator|hire|message-god|message-agent|inbox|fire|status|memory|connectors|stop-all>")
 	}
 	c, h, err := openHive()
 	if err != nil {
@@ -171,6 +171,8 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "fire", "SB_TARGET": name})
 	case "stop-all":
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "stop-all"})
+	case "manage":
+		return openPopup(c, "manage", p, nil)
 	case "status", "memory", "connectors":
 		return openPopup(c, id, p, map[string]string{"SB_POPUP": id})
 	}

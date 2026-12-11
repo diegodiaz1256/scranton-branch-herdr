@@ -49,11 +49,12 @@ sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcont
 
 Everything is a plugin action, so it shows up in herdr's command palette
 (titles start with "Office:") and can be bound to keys. Actions that need
-input open a small popup that asks one thing and closes. There is no
-separate dashboard: the roster lives in herdr's sidebar.
+input open a small popup that asks one thing and closes. The roster also
+lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 
 | Action (`scranton-branch.<id>`) | Context | What it does |
 |---|---|---|
+| `manage` | workspace, pane | The Office view (below) |
 | `orchestrator` | workspace | Starts god in the focused folder; a toast if it already runs |
 | `hire` | workspace | Popup: name, engine, role, goal, folder |
 | `message-god` | workspace, selection | Popup with one line for god; with a selection, sends it as is |
@@ -64,6 +65,36 @@ separate dashboard: the roster lives in herdr's sidebar.
 | `memory` | workspace | Search or add shared memory |
 | `connectors` | workspace | List, add (`id command...` or `id https://url`), remove (`-id`) |
 | `stop-all` | workspace | Confirm, then closes every agent's pane (folders and mail stay) |
+
+### Office: manage
+
+A large popup (`sb manage`), refreshed every second: the roster (god first;
+agent, role, engine/model, state including `offline`, unread mail plus
+queued chat, sandbox, current task) and the latest messages for you. Keys
+on the selected row:
+
+| Key | Does |
+|---|---|
+| ↑ ↓ / j k | select |
+| Enter | focus the agent's pane (closes the view) |
+| m | message: typed into its session as chat; offline agents start first |
+| i | its inbox |
+| r | offline: restart, resuming the session; idle: restart and continue (confirm) |
+| f | fire (confirm) |
+| a / o | hire / start or resume the orchestrator |
+| s / c | shared memory / connectors |
+| x | stop every agent (confirm) |
+| q / Esc | close |
+
+### Agent panes never drop to a shell
+
+Each agent pane runs `sb run <name>`, a small supervisor. If the CLI exits
+(`/exit`, Ctrl-D, a crash) it starts it again resuming the same session
+(Claude: `--resume <id>`), at most 3 times in 5 minutes before it asks.
+Press `q` or Ctrl-C during the 2-second pause to really quit: the agent goes
+offline, and a message to it (or `r` in the manage view, or `sb restart`)
+brings it back, resumed. You talk to an agent in its own pane; hive mail is
+only for agent-to-agent work.
 
 What herdr shows natively:
 
@@ -80,6 +111,12 @@ config check` and reload with prefix+shift+r). These keys do not collide
 with herdr 0.9.5's defaults:
 
 ```toml
+[[keys.command]]
+key = "prefix+d"
+type = "plugin_action"
+command = "scranton-branch.manage"
+description = "office: manage"
+
 [[keys.command]]
 key = "prefix+shift+o"
 type = "plugin_action"

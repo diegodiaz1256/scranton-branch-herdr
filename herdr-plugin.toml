@@ -22,7 +22,13 @@ command = ["./bin/sb", "route"]
 # palette, keybindings). Actions that need input open a small popup that
 # asks one thing and exits. The roster, state, inbox and current task are
 # sidebar tokens ($sb_role, $sb_inbox, $sb_task, $sb_sandbox); news arrives
-# as herdr toasts.
+# as herdr toasts. One view gathers it all: Office: manage.
+
+[[actions]]
+id = "manage"
+title = "Office: manage (roster, notes, per-agent actions)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "manage"]
 
 [[actions]]
 id = "orchestrator"
@@ -132,3 +138,13 @@ placement = "popup"
 width = "90%"
 height = "70%"
 command = ["./bin/sb", "popup", "connectors"]
+
+# Office: manage. Keyboard driven, refreshed every second, stays open
+# until q or Esc.
+[[panes]]
+id = "manage"
+title = "Office"
+placement = "popup"
+width = "92%"
+height = "85%"
+command = ["./bin/sb", "manage"]
