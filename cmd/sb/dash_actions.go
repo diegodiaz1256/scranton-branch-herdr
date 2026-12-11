@@ -415,9 +415,9 @@ func openDashboard(c *herdr.Client, p pluginCtx) error {
 	if panes, err := c.Panes(p.WorkspaceID); err == nil {
 		for _, pn := range panes {
 			if pn.Label == "Office dashboard" {
-				if c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil ||
-					c.Call("pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil ||
-					c.Call("tab.focus", map[string]any{"tab_id": pn.TabID}, nil) == nil {
+				// plugin.pane.focus switches to the pane's tab and focuses it
+				// (checked against herdr 0.9.5 in the sbtest session).
+				if c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil {
 					return nil
 				}
 			}
