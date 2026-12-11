@@ -44,6 +44,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "manage"]
 
 [[actions]]
+id = "review-hires"
+title = "Office: review hires (approve, edit or reject hire requests)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "review-hires"]
+
+[[actions]]
 id = "orchestrator"
 title = "Office: start the orchestrator (god)"
 contexts = ["workspace"]

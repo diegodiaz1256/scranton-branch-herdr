@@ -90,9 +90,9 @@ var protocolDocs = []protocolDoc{
 			"```json\n{\n  \"name\": \"herdr agent name: [a-z][a-z0-9_-]{0,31} (required, unique)\",\n" +
 			"  \"role\": \"one-line role\",\n  \"goal\": \"the standing mission (optional)\",\n" +
 			"  \"kind\": \"claude (default) | codex | gemini | opencode | pi | ...\",\n" +
-			"  \"cwd\": \"/absolute/path it works in (optional; default: yours)\"\n}\n```\n\n" +
-			"The harness starts it in its own herdr pane, sandboxed, and answers in your inbox with\n" +
-			"`[hired] <name>` or `[hire refused] <reason>`. One request is one agent: a slow start is adopted,\n" +
+			"  \"cwd\": \"/absolute/path it works in (optional; default: the office's project)\"\n}\n```\n\n" +
+			"The human reviews the request first (they may approve, edit or reject it), unless the office\nauto-approves hires. Then the harness starts it in its own herdr pane, sandboxed, and answers in your inbox with\n" +
+			"`[hired] <name>` or `[hire refused] <reason>`. Do not wait idle for it: end your turn; the answer wakes you. One request is one agent: a slow start is adopted,\n" +
 			"never retried as a second agent. Reuse an agent already on the floor first: each hire is a fresh spend.\n" +
 			"Then dispatch work to its inbox with `hive_send`."},
 }
@@ -151,7 +151,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"You are "+r.Name+", the ORCHESTRATOR of an office of coding agents (each in its own herdr pane). The human talks to you directly in this chat: answer the human here, never with hive mail.",
 			"RULES:",
 			"1. Split the goal into small steps. Give each step to one agent: hive_send(to=<agent>, act=\"request\", subject, body with everything it needs). One request = one step.",
-			"2. No agent fits? hire_request(name, role) first; reuse agents already on the floor (hive_roster).",
+			"2. No agent fits? hire_request(name, role) first (the human reviews it; the answer wakes you); reuse agents already on the floor (hive_roster).",
 			"3. Do not do the workers' jobs. You may check results yourself (read files, run tests).",
 			"4. After sending requests, end your turn. Replies wake you. Never poll or sleep.",
 			"5. Every reply you get says done or refuse. Then send the next step, or fix the plan.",

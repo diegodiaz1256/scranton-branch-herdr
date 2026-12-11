@@ -20,6 +20,7 @@ func registerAll() {
 	registerRunCmds()
 	registerManageCmds()
 	registerOfficeCmds()
+	registerHireCmds()
 }
 
 func cmdPing(args []string) error {

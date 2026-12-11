@@ -7,6 +7,7 @@ package office
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -257,4 +258,53 @@ func LiveOffice(c *herdr.Client) string {
 		}
 	}
 	return ""
+}
+
+// ErrOtherOffice: a herdr agent with this name runs, but it belongs to
+// another office (herdr agent names are global to the server).
+var ErrOtherOffice = errors.New("an agent with this name runs in another office")
+
+// Ours: is the live herdr agent a this office's agent? Its pane must be
+// the one this hive started it in (launch spec or running supervisor).
+// An agent with no launch spec (hired before supervision) counts as ours.
+func Ours(h *hive.Hive, a herdr.Agent) bool {
+	if a.Name == "" || !hive.NameRe.MatchString(a.Name) {
+		return false
+	}
+	if _, err := h.Role(a.Name); err != nil {
+		return false
+	}
+	s, err := LoadSpec(h, a.Name)
+	if err != nil {
+		return true
+	}
+	return a.PaneID != "" && (a.PaneID == s.Pane || a.PaneID == SupervisorPane(h, a.Name))
+}
+
+// LiveAgents is this office's running agents by name.
+func LiveAgents(c *herdr.Client, h *hive.Hive) (map[string]herdr.Agent, error) {
+	as, err := c.Agents()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]herdr.Agent{}
+	for _, a := range as {
+		if Ours(h, a) {
+			out[a.Name] = a
+		}
+	}
+	return out, nil
+}
+
+// LiveAgent is this office's agent name if it runs; ErrOtherOffice when
+// the name runs for another office; nil, nil when it does not run.
+func LiveAgent(c *herdr.Client, h *hive.Hive, name string) (*herdr.Agent, error) {
+	a, err := c.AgentGet(name)
+	if err != nil || a == nil || a.Name != name {
+		return nil, nil
+	}
+	if !Ours(h, *a) {
+		return nil, fmt.Errorf("%s: %w", name, ErrOtherOffice)
+	}
+	return a, nil
 }

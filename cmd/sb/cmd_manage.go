@@ -49,7 +49,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 	live := map[string]herdr.Agent{}
 	if as, err := c.Agents(); err == nil {
 		for _, a := range as {
-			if a.Name != "" {
+			if a.Name != "" && office.Ours(h, a) {
 				live[a.Name] = a
 			}
 		}
@@ -182,17 +182,22 @@ func manageColumns(w int) manageCols {
 // manageLayout is where the rows and the prompt land for a size.
 type manageLayout struct {
 	help                 []string
+	hireLines            int // hire requests shown (0: none waiting)
 	noteLines, rowsAvail int
 	showNotes            bool
 	promptRow            int // 1-based: the status line, where prompts go
 }
 
-func layoutManage(nRows, nNotes, width, height int) manageLayout {
-	l := manageLayout{help: helpLines(width - 1), noteLines: max(min(nNotes, 5), 1), showNotes: true}
-	// Title, blank, header, rows, blank, [notes title, notes, blank],
-	// status, help. Notes shrink first, then go.
+func layoutManage(nHires, nRows, nNotes, width, height int) manageLayout {
+	l := manageLayout{help: helpLines(width - 1), hireLines: min(nHires, 5), noteLines: max(min(nNotes, 5), 1), showNotes: true}
+	// Title, blank, [hires title, hires, blank], header, rows, blank,
+	// [notes title, notes, blank], status, help. Notes shrink first, then
+	// the hire list, then the notes go.
 	fixed := func() int {
 		f := 5 + len(l.help)
+		if l.hireLines > 0 {
+			f += 2 + l.hireLines
+		}
 		if l.showNotes {
 			f += 2 + l.noteLines
 		}
@@ -202,6 +207,9 @@ func layoutManage(nRows, nNotes, width, height int) manageLayout {
 	for height-fixed() < want && l.noteLines > 1 {
 		l.noteLines--
 	}
+	for height-fixed() < want && l.hireLines > 1 {
+		l.hireLines--
+	}
 	if height-fixed() < min(want, 3) {
 		l.showNotes = false
 	}
@@ -210,7 +218,7 @@ func layoutManage(nRows, nNotes, width, height int) manageLayout {
 	return l
 }
 
-// manageTop is the first roster row shown so that sel stays visible.
+// manageTop is the first row shown so that sel stays visible.
 func manageTop(sel, nRows, avail int) int {
 	if nRows <= avail {
 		return 0
@@ -218,15 +226,26 @@ func manageTop(sel, nRows, avail int) int {
 	return clampInt(sel-avail/2, 0, nRows-avail)
 }
 
+const hireHelp = "y approve · n reject · e edit role/engine/folder · Y approve all"
+
+func orDefaultStr(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
+}
+
 // renderManage draws the whole view: exactly height lines (no newline
 // after the last) of at most width-1 cells, since a full last column
-// wraps on some terminals. The roster scrolls to keep the selection
-// visible. Pure: no I/O, so it is tested.
-func renderManage(session string, rows []manageRow, notes []manageNote, humanUnread, sel, width, height int, status string) string {
+// wraps on some terminals. The selection runs over the waiting hire
+// requests first, then the roster; both lists scroll to keep it visible.
+// Pure: no I/O, so it is tested.
+func renderManage(session string, hires []office.PendingHire, rows []manageRow, notes []manageNote, humanUnread, sel, width, height int, status string) string {
 	width, height = max(width, 40), max(height, 10)
 	w := width - 1
-	l := layoutManage(len(rows), len(notes), width, height)
-	top := manageTop(sel, len(rows), l.rowsAvail)
+	l := layoutManage(len(hires), len(rows), len(notes), width, height)
+	rsel := sel - len(hires)
+	top := manageTop(max(rsel, 0), len(rows), l.rowsAvail)
 	end := min(top+l.rowsAvail, len(rows))
 
 	var b strings.Builder
@@ -245,6 +264,30 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 	line("\x1b[1m" + cutWidth(fmt.Sprintf("Scranton Branch · Office %s · %s · your inbox %d", hive.Clean(session, 24), count, humanUnread), w) + "\x1b[0m")
 	line("")
 	c := manageColumns(w)
+	if l.hireLines > 0 {
+		head := fmt.Sprintf("Hire requests (%d)", len(hires))
+		line("\x1b[1;33m" + cutWidth(head, w) + "\x1b[0m\x1b[2m" + cutWidth("  "+hireHelp, max(w-strWidth(head), 0)) + "\x1b[0m")
+		htop := 0
+		if sel < len(hires) {
+			htop = manageTop(sel, len(hires), l.hireLines)
+		}
+		folderW := max(c.task+c.sandbox, 0)
+		for i := htop; i < min(htop+l.hireLines, len(hires)); i++ {
+			p := hires[i]
+			engine := orDefaultStr(p.Kind, "claude")
+			if p.Model != "" {
+				engine += "/" + p.Model
+			}
+			cells := col(hive.Clean(p.Name, 32), c.name) + col(hive.Clean(orDefaultStr(p.Role, "agent"), 80), c.role) + col(hive.Clean(engine, 40), c.engine) +
+				col("from "+hive.Clean(p.From, 32), c.state+c.unread) + pad(hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 200), folderW)
+			if i == sel {
+				line("\x1b[7m▶ " + cells + "\x1b[0m")
+			} else {
+				line("  " + cells)
+			}
+		}
+		line("")
+	}
 	hdr := "  " + col("AGENT", c.name) + col("ROLE", c.role) + col("ENGINE", c.engine) + col("STATE", c.state) + col("UNREAD", c.unread) + col("SANDBOX", c.sandbox) + pad("TASK", c.task)
 	line("\x1b[2m" + cutWidth(hdr, w) + "\x1b[0m")
 	if len(rows) == 0 {
@@ -273,11 +316,11 @@ func renderManage(session string, rows []manageRow, notes []manageNote, humanUnr
 			color = "\x1b[32m"
 		}
 		cells := col(name, c.name) + col(hive.Clean(r.Role, 80), c.role) + col(hive.Clean(r.Engine, 40), c.engine) + color + col(state, c.state) + "\x1b[0m"
-		if i == sel {
+		if i == rsel {
 			cells = strings.ReplaceAll(cells, "\x1b[0m", "\x1b[0m\x1b[7m")
 		}
 		rest := col(unread, c.unread) + col(hive.Clean(r.Sandbox, 16), c.sandbox) + pad(hive.Clean(r.Task, 200), c.task)
-		if i == sel {
+		if i == rsel {
 			line("\x1b[7m▶ " + cells + rest + "\x1b[0m")
 		} else {
 			line("  " + cells + rest)
@@ -383,7 +426,7 @@ func cmdManage(args []string) error {
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.
-		frame := renderManage(h.Name(), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, "")
+		frame := renderManage(h.Name(), office.PendingHires(h), manageRows(c, h), manageNotes(h, 5), len(h.Pending("human")), 0, 120, 20, "")
 		fmt.Print(strings.ReplaceAll(plain(frame), "\r\n", "\n"))
 		fmt.Println()
 		return nil
@@ -427,6 +470,7 @@ func cmdManage(args []string) error {
 	session := h.Name()
 	sel := 0
 	var rows []manageRow
+	var hires []office.PendingHire
 	var notes []manageNote
 	humanUnread := 0
 	var loaded time.Time
@@ -439,9 +483,16 @@ func cmdManage(args []string) error {
 		loaded = time.Time{}
 	}
 	selected := func() *manageRow {
-		if sel >= 0 && sel < len(rows) {
-			r := rows[sel]
+		if i := sel - len(hires); i >= 0 && i < len(rows) {
+			r := rows[i]
 			return &r
+		}
+		return nil
+	}
+	selectedHire := func() *office.PendingHire {
+		if sel >= 0 && sel < len(hires) {
+			p := hires[sel]
+			return &p
 		}
 		return nil
 	}
@@ -451,15 +502,34 @@ func cmdManage(args []string) error {
 		l, ok := ask(q + " Type y and Enter:")
 		return ok && strings.EqualFold(l, "y")
 	}
+	// After a decision, route at once: the requester's answer wakes it.
+	approveNow := func(name string) {
+		setStatus("approving " + name + "…")
+		res, err := office.ApproveHire(c, h, name, sbBin())
+		if err != nil {
+			setStatus("approve " + name + ": " + err.Error() + " (still waiting: e edits it, n rejects it)")
+			return
+		}
+		_, _ = office.RouteAndWake(c, h)
+		setStatus(fmt.Sprintf("%s hired: pane %s, %s, sandbox %s", name, res.Pane, displayState(res.Status), res.Sandbox))
+	}
+	approve := func(names ...string) {
+		go func() {
+			for _, n := range names {
+				approveNow(n)
+			}
+		}()
+	}
 	for {
 		// Reload once a second or after an action; keys that only move the
 		// selection (autorepeat) redraw from what is loaded.
 		if time.Since(loaded) >= time.Second {
-			rows, notes, humanUnread = manageRows(c, h), manageNotes(h, 5), len(h.Pending("human"))
+			hires, rows = office.PendingHires(h), manageRows(c, h)
+			notes, humanUnread = manageNotes(h, 5), len(h.Pending("human"))
 			loaded = time.Now()
 		}
-		if sel >= len(rows) {
-			sel = len(rows) - 1
+		if sel >= len(hires)+len(rows) {
+			sel = len(hires) + len(rows) - 1
 		}
 		if sel < 0 {
 			sel = 0
@@ -468,11 +538,61 @@ func cmdManage(args []string) error {
 		if err != nil {
 			w, ht = 100, 30
 		}
-		width, promptRow = max(w, 40)-1, layoutManage(len(rows), len(notes), max(w, 40), max(ht, 10)).promptRow
-		fmt.Print("\x1b[H" + renderManage(session, rows, notes, humanUnread, sel, w, ht, getStatus()) + "\x1b[J")
+		width, promptRow = max(w, 40)-1, layoutManage(len(hires), len(rows), len(notes), max(w, 40), max(ht, 10)).promptRow
+		fmt.Print("\x1b[H" + renderManage(session, hires, rows, notes, humanUnread, sel, w, ht, getStatus()) + "\x1b[J")
 		k := nextKey(time.Second)
 		if k == "" {
 			continue
+		}
+		if k != "k" && k != "j" && k != "\x1b[A" && k != "\x1b[B" && k != "\x1bOA" && k != "\x1bOB" {
+			loaded = time.Time{} // an action: reload after it
+		}
+		if ph := selectedHire(); ph != nil {
+			name := ph.Name
+			handled := true
+			switch k {
+			case "y":
+				approve(name)
+			case "Y":
+				if confirm(fmt.Sprintf("Approve all %d hire request(s)?", len(hires))) {
+					var names []string
+					for _, p := range hires {
+						names = append(names, p.Name)
+					}
+					approve(names...)
+				}
+			case "n":
+				reason, ok := ask("Reject " + hive.Clean(name, 32) + ": reason for the requester (optional), Enter rejects, Esc cancels:")
+				if !ok && reason == "" {
+					// Esc cancels; an empty Enter rejects with no reason.
+					if !confirm("Reject " + hive.Clean(name, 32) + " with no reason?") {
+						continue
+					}
+				}
+				if err := office.RejectHire(h, name, reason); err != nil {
+					setStatus("reject: " + err.Error())
+				} else {
+					_, _ = office.RouteAndWake(c, h)
+					setStatus(name + " rejected; " + hive.Clean(ph.From, 32) + " was told")
+				}
+			case "e":
+				role, _ := ask("Role [" + hive.Clean(orDefaultStr(ph.Role, "agent"), 60) + "] (Enter keeps):")
+				kind, _ := ask("Engine [" + hive.Clean(orDefaultStr(ph.Kind, "claude"), 32) + "] (Enter keeps):")
+				cwd, _ := ask("Folder [" + hive.Clean(orDefaultStr(ph.Cwd, "office project"), 120) + "] (Enter keeps):")
+				if cwd != "" {
+					cwd = expandPath(cwd, p.cwd())
+				}
+				if _, err := office.EditHire(h, name, role, kind, cwd); err != nil {
+					setStatus("edit: " + err.Error())
+				} else {
+					setStatus(name + " updated: y approves it")
+				}
+			default:
+				handled = false
+			}
+			if handled {
+				continue
+			}
 		}
 		r := selected()
 		need := func() bool {
@@ -482,9 +602,6 @@ func cmdManage(args []string) error {
 			}
 			return true
 		}
-		if k != "k" && k != "j" && k != "\x1b[A" && k != "\x1b[B" && k != "\x1bOA" && k != "\x1bOB" {
-			loaded = time.Time{} // an action: reload after it
-		}
 		switch k {
 		case "q", "\x1b", "\x03":
 			return nil
@@ -493,7 +610,7 @@ func cmdManage(args []string) error {
 				sel--
 			}
 		case "\x1b[B", "\x1bOB", "j":
-			if sel < len(rows)-1 {
+			if sel < len(hires)+len(rows)-1 {
 				sel++
 			}
 		case "\r", "\n":
@@ -504,7 +621,7 @@ func cmdManage(args []string) error {
 				setStatus(r.Name + " is offline: r restarts it (resumed), m starts it with your message")
 				continue
 			}
-			if err := c.Call("agent.focus", map[string]any{"target": r.Name}, nil); err != nil {
+			if err := c.Call("agent.focus", map[string]any{"target": orDefaultStr(r.Pane, r.Name)}, nil); err != nil {
 				setStatus("focus: " + err.Error())
 				continue
 			}

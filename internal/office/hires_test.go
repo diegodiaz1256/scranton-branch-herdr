@@ -1,0 +1,115 @@
+package office
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"scranton-branch-herdr/internal/hive"
+)
+
+func fileHire(t *testing.T, h *hive.Hive, who, name, body string) {
+	t.Helper()
+	dir := filepath.Join(h.AgentDir(who), "hires")
+	_ = os.MkdirAll(dir, 0o755)
+	if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// By default a hire request waits for the human: nothing starts, the
+// request sits in hive/.hires (outside every agent's folder), and a second
+// request for the same name is refused.
+func TestHireRequestWaitsForReview(t *testing.T) {
+	h, proj := testHive(t)
+	t.Setenv("SB_AUTO_APPROVE_HIRES", "")
+	_ = h.EnsureAgent(hive.Role{Name: "god", Kind: "claude", Orchestrator: true, Cwd: proj})
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude", Cwd: proj})
+	_ = h.SetOffice(hive.Office{Orchestrator: "god", Model: "haiku"})
+	fileHire(t, h, "god", "alice", `{"name":"alice","role":"implementer"}`)
+	fileHire(t, h, "jim", "bob", `{"name":"bob","role":"tester","kind":"codex"}`)
+	fileHire(t, h, "god", "evil", `{"name":"../../x","role":"r"}`)
+	if got := ProcessHires(nil, h, "sb"); len(got) != 0 {
+		t.Fatalf("started without review: %v", got)
+	}
+	ps := PendingHires(h)
+	if len(ps) != 2 {
+		t.Fatalf("want alice and bob waiting, got %+v", ps)
+	}
+	byName := map[string]PendingHire{}
+	for _, p := range ps {
+		byName[p.Name] = p
+	}
+	if a := byName["alice"]; a.From != "god" || a.Model != "haiku" || a.Cwd != "" {
+		t.Fatalf("alice: %+v", a)
+	}
+	if b := byName["bob"]; b.From != "jim" || b.Kind != "codex" || b.Cwd != proj || b.Model != "" {
+		t.Fatalf("bob (a worker's request also waits, in its folder): %+v", b)
+	}
+	if _, err := os.Stat(filepath.Join(h.Root, "x.json")); err == nil {
+		t.Fatal("a bad name escaped the hires folder")
+	}
+	if !hasMail(h, "god", "[hire refused] ../../x") {
+		t.Fatal("bad name not refused")
+	}
+	fileHire(t, h, "god", "alice", `{"name":"alice","role":"again"}`)
+	ProcessHires(nil, h, "sb")
+	if !hasMail(h, "god", "[hire refused] alice") || len(PendingHires(h)) != 2 {
+		t.Fatal("a duplicate request must be refused, the first one kept")
+	}
+	if _, err := os.Stat(filepath.Join(h.AgentDir("god"), "hires", ".queued", "alice.json")); err != nil {
+		t.Fatal("the queued request is not filed out of hires/")
+	}
+}
+
+// Reject tells the requester with act=refuse; edit validates; a decided
+// request is gone.
+func TestRejectAndEditHire(t *testing.T) {
+	h, proj := testHive(t)
+	t.Setenv("SB_AUTO_APPROVE_HIRES", "0")
+	_ = h.EnsureAgent(hive.Role{Name: "god", Kind: "claude", Orchestrator: true, Cwd: proj})
+	_ = h.SetOffice(hive.Office{Orchestrator: "god", Model: "haiku", AutoApproveHires: true})
+	fileHire(t, h, "god", "alice", `{"name":"alice","role":"implementer"}`)
+	ProcessHires(nil, h, "sb") // SB_AUTO_APPROVE_HIRES=0 wins over office.json
+	if !IsPending(h, "alice") {
+		t.Fatal("not waiting")
+	}
+	if _, err := EditHire(h, "alice", "", "Bad Kind", ""); err == nil {
+		t.Fatal("bad engine accepted")
+	}
+	if _, err := EditHire(h, "alice", "", "", filepath.Join(proj, "nope")); err == nil {
+		t.Fatal("missing folder accepted")
+	}
+	p, err := EditHire(h, "alice", "reviewer", "codex", proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Role != "reviewer" || p.Kind != "codex" || p.Cwd != proj || p.Model != "" {
+		t.Fatalf("edit: %+v", p)
+	}
+	if err := RejectHire(h, "alice", "not now"); err != nil {
+		t.Fatal(err)
+	}
+	if IsPending(h, "alice") {
+		t.Fatal("still waiting after reject")
+	}
+	m := mailTo(h, "god", "[hire refused] alice")
+	if m == nil || m.Act != "refuse" || m.From != "human" || !strings.Contains(m.Body, "not now") {
+		t.Fatalf("reject answer: %+v", m)
+	}
+	if err := RejectHire(h, "alice", ""); err == nil {
+		t.Fatal("rejected twice")
+	}
+}
+
+func mailTo(h *hive.Hive, who, subject string) *hive.Message {
+	for _, m := range h.Pending(who) {
+		if m.Subject == subject {
+			return &m
+		}
+	}
+	return nil
+}
+
+func hasMail(h *hive.Hive, who, subject string) bool { return mailTo(h, who, subject) != nil }

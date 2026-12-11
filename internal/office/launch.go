@@ -60,9 +60,15 @@ func LoadSpec(h *hive.Hive, name string) (*LaunchSpec, error) {
 	if !hive.NameRe.MatchString(name) {
 		return nil, fmt.Errorf("bad agent name %q", name)
 	}
-	b, err := os.ReadFile(SpecPath(h, name))
+	// The supervisor runs this unsandboxed: never through a link, never a
+	// file someone else (or anyone else) can write.
+	p := SpecPath(h, name)
+	b, err := hive.ReadNoFollow(h.Root, p)
 	if err != nil {
 		return nil, err
+	}
+	if st, err := os.Lstat(p); err != nil || st.Mode().Perm()&0o022 != 0 || !ownedByMe(st) {
+		return nil, fmt.Errorf("launch spec %s is writable by others or not yours: refused", p)
 	}
 	var s LaunchSpec
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -72,10 +78,14 @@ func LoadSpec(h *hive.Hive, name string) (*LaunchSpec, error) {
 }
 
 func SaveSpec(h *hive.Hive, s *LaunchSpec) error {
-	if err := os.MkdirAll(launchDir(h), 0o755); err != nil {
+	if err := hive.SafeDir(h.Root, launchDir(h), true); err != nil {
 		return err
 	}
-	return hive.WriteJSONAtomic(SpecPath(h, s.Name), s)
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return hive.WriteNoFollow(h.Root, SpecPath(h, s.Name), append(b, '\n'), 0o600)
 }
 
 // MarkStopped writes the stop marker (Fire, StopAll).
@@ -220,7 +230,7 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			"tokens":        map[string]any{"sb_role": orDefault(s.Opts.Role, "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
 		if s.Kind != "claude" && s.Prompt != "" {
-			_ = c.AgentPrompt(n, s.Prompt, 0)
+			_ = c.AgentPrompt(s.Pane, s.Prompt, 0)
 		}
 		h.Log(map[string]any{"kind": "claim", "agent": n, "pane": s.Pane})
 		claimed = append(claimed, n)
@@ -281,11 +291,19 @@ var ErrNotMember = errors.New("not a hive agent")
 // to go. Otherwise a pane it left behind is closed and a fresh one opens
 // with the supervisor as its command.
 func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) (*Result, error) {
+	if !hive.NameRe.MatchString(name) {
+		return nil, fmt.Errorf("bad agent name %q", name)
+	}
+	// One start of an agent at a time: racing callers (a double message,
+	// r, sb restart) queue here and then find it running.
+	defer h.Lock("start-" + name)()
 	r, err := h.Role(name)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, ErrNotMember)
 	}
-	if a, err := c.AgentGet(name); err == nil && a != nil && a.Name == name {
+	if a, err := LiveAgent(c, h, name); err != nil {
+		return nil, err
+	} else if a != nil {
 		return &Result{Name: name, Pane: a.PaneID, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "already running"}, nil
 	}
 	var o HireOpts
@@ -311,15 +329,23 @@ func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) 
 		// Its supervisor is up: between two starts (an /exit a moment ago)
 		// or waiting on a restored pane for the human. Let it go and name
 		// the agent it starts; never open a second pane on the session.
+		// If the supervisor quits meanwhile (q), start it the usual way.
 		Activate(c, h)
 		_ = WriteGo(c, h, name)
-		if recorded != "" {
-			if a := waitAgentInPane(c, recorded, timeout); a != nil {
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) && SupervisorAlive(h, name) {
+			if a := waitAgentInPane(c, recorded, time.Second); recorded != "" && a != nil {
 				Claim(c, h)
 				return &Result{Name: name, Pane: recorded, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "its supervisor started it"}, nil
 			}
 		}
-		return nil, fmt.Errorf("%s: its supervisor (pane %s) is running but no agent came up", name, recorded)
+		if SupervisorAlive(h, name) {
+			return nil, fmt.Errorf("%s: its supervisor (pane %s) is running but no agent came up", name, recorded)
+		}
+		_ = os.Remove(GoPath(h, name))
+		if a, _ := LiveAgent(c, h, name); a != nil {
+			return &Result{Name: name, Pane: a.PaneID, Status: a.Status, Sandbox: r.Sandbox, Adopted: true, Note: "already running"}, nil
+		}
 	}
 	// A pane it left behind (an old-style agent's bare shell) is closed: a
 	// fresh pane runs the supervisor as its command, so nothing is ever
@@ -418,4 +444,9 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		h.Log(map[string]any{"kind": "hire-slow", "agent": o.Name, "pane": res.Pane})
 	}
 	return res, nil
+}
+
+func ownedByMe(st os.FileInfo) bool {
+	s, ok := st.Sys().(*syscall.Stat_t)
+	return !ok || int(s.Uid) == os.Getuid()
 }

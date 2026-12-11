@@ -75,6 +75,19 @@ accepts Claude's trust dialog for that folder in Claude's config
 sb owns. Workers work in the folder you give them, else in the office's
 project. Claude asks once to trust a project folder of yours, as usual.
 
+### Hire requests
+
+When an agent (god, usually) asks for a new agent with `hire_request`, nothing
+starts until you decide. You get a toast ("Hire request: pam (tester)") and the
+request waits at the top of **Office: manage** (prefix+d, or the
+**Office: review hires** action): `y` approve, `n` reject (with a reason,
+which goes back to the requester as `act=refuse`), `e` edit the role, engine or
+folder first, `Y` approve all. From a shell: `sb hires list|approve|reject|edit|auto`.
+`sb hires auto on` (office.json `auto_approve_hires`) lets god's requests start
+at once. Approved agents get the same sandbox and guard as any other. An agent
+can only ask for a folder inside the office's project; `/`, your home folder
+and the hive are always refused.
+
 ## Manage it from herdr's UI
 
 Everything is a plugin action, so it shows up in herdr's command palette
@@ -97,6 +110,7 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `memory` | workspace | Search or add shared memory |
 | `connectors` | workspace | List, add (`id command...` or `id https://url`), remove (`-id`) |
 | `stop-all` | workspace | Confirm, then closes every agent's pane (folders and mail stay) |
+| `review-hires` | workspace | Opens Office: manage on the pending hire requests |
 
 ### Office: manage
 

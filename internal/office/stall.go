@@ -79,7 +79,9 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 	}
 	live := map[string]herdr.Agent{}
 	for _, a := range agents {
-		live[a.Name] = a
+		if Ours(h, a) {
+			live[a.Name] = a
+		}
 	}
 	members := h.Members()
 	for _, n := range members {
@@ -169,7 +171,7 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 			soon(wait)
 			continue
 		}
-		if err := c.AgentPrompt(o, workerStallText(byOwner[o]), 0); err == nil {
+		if err := c.AgentPrompt(live[o].PaneID, workerStallText(byOwner[o]), 0); err == nil {
 			bump(o)
 			nudged = append(nudged, o)
 			h.Log(map[string]any{"kind": "stall", "agent": o, "open": len(byOwner[o])})
@@ -191,7 +193,7 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 			}
 			ok, wait := due(god, keyed)
 			if ok {
-				if err := c.AgentPrompt(god, godStallText(h, live, floor, godOpen, after), 0); err == nil {
+				if err := c.AgentPrompt(live[god].PaneID, godStallText(h, live, floor, godOpen, after), 0); err == nil {
 					bump(god)
 					nudged = append(nudged, god)
 					h.Log(map[string]any{"kind": "stall", "agent": god, "open": len(godOpen)})

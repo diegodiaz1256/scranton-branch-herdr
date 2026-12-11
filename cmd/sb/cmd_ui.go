@@ -98,7 +98,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "orchestrator", "hire", "message-god", "message-agent", "inbox", "fire", "status", "memory", "connectors", "stop-all"}
+var actionIDs = []string{"open", "close", "manage", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "fire", "status", "memory", "connectors", "stop-all"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
 // errors go to a herdr toast.
@@ -171,7 +171,7 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "fire", "SB_TARGET": name})
 	case "stop-all":
 		return openPopup(c, "ask", p, map[string]string{"SB_POPUP": "stop-all"})
-	case "manage":
+	case "manage", "review-hires":
 		return openPopup(c, "manage", p, nil)
 	case "status", "memory", "connectors":
 		return openPopup(c, id, p, map[string]string{"SB_POPUP": id})
@@ -189,7 +189,9 @@ func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
 		return err
 	}
 	// From herdr's UI the human goes where the answer comes.
-	_ = c.Call("agent.focus", map[string]any{"target": res.Agent}, nil)
+	if res.Pane != "" {
+		_ = c.Call("agent.focus", map[string]any{"target": res.Pane}, nil)
+	}
 	switch {
 	case res.Truncated:
 		toast(c, "Sent to "+res.Agent+", cut", "messages are cut to 4000 characters; newlines become spaces")

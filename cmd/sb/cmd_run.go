@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -60,6 +61,16 @@ func cmdRun(args []string) error {
 	defer os.Remove(pidFile)
 	tty := term.IsTerminal(0)
 	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
+	// Diagnostics: SIGUSR1 writes every goroutine's stack next to the pid
+	// file (a supervisor that seems stuck can be inspected without killing it).
+	usr1 := make(chan os.Signal, 1)
+	signal.Notify(usr1, syscall.SIGUSR1)
+	go func() {
+		for range usr1 {
+			buf := make([]byte, 1<<20)
+			_ = os.WriteFile(pidFile+".stack", buf[:runtime.Stack(buf, true)], 0o644)
+		}
+	}()
 	c := herdr.New()
 	// Started by sb (a hire, a restart, a message) or in an office the human
 	// opened in this herdr server: go. Otherwise herdr's session restore
@@ -111,14 +122,26 @@ func cmdRun(args []string) error {
 		now := time.Now()
 		exits = recentExits(append(exits, now), now)
 		if len(exits) > maxRestarts {
-			fmt.Printf("\r\n\x1b[33m%s exited %d times in %s.\x1b[0m Enter: start it again (resumed) · q: really quit\r\n", name, len(exits), restartWindow)
+			fmt.Printf("\r\n\x1b[33m%s exited %d times in %s.\x1b[0m Enter: start it again (resumed) · q: really quit (a message to it also starts it)\r\n", name, len(exits), restartWindow)
+			if !tty {
+				return nil
+			}
 			for {
-				k := waitKey(tty, 0)
+				// A message, r in Office: manage or sb restart (a start
+				// token) counts as Enter: the human asked for it.
+				if office.TakeGo(c, h, name) {
+					exits = nil
+					break
+				}
+				k := waitKey(tty, time.Second)
 				if k == '\r' || k == '\n' {
 					exits = nil
 					break
 				}
-				if k == 'q' || k == 3 || k == 4 || k == 0 {
+				if k == 'q' || k == 3 || k == 4 {
+					return nil
+				}
+				if office.Stopped(h, name) {
 					return nil
 				}
 			}
@@ -128,6 +151,8 @@ func cmdRun(args []string) error {
 		if k := waitKey(tty, resumeDelay); k == 'q' || k == 3 {
 			return nil
 		}
+		// It starts again anyway: a start token a racing message wrote is spent.
+		_ = office.TakeGo(c, h, name)
 	}
 }
 
