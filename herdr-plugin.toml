@@ -80,6 +80,18 @@ contexts = ["pane", "workspace"]
 command = ["./bin/sb", "action", "inbox"]
 
 [[actions]]
+id = "halt"
+title = "Office: halt the focused agent (again: unhalt)"
+contexts = ["pane"]
+command = ["./bin/sb", "action", "halt"]
+
+[[actions]]
+id = "steer"
+title = "Office: steer the focused agent (a note mid-turn)"
+contexts = ["pane"]
+command = ["./bin/sb", "action", "steer"]
+
+[[actions]]
 id = "fire"
 title = "Office: fire the focused agent (close and archive)"
 contexts = ["pane"]

@@ -45,6 +45,7 @@ sb hire pam --kind codex --role tester   # any herdr agent kind
 sb hire kim --worktree --role "feature X" # its own git worktree, branch sb/kim
 sb steer jim "use postgres, not sqlite"  # a note mid-turn (before its mail)
 sb halt jim                              # end its current turn; it stays up
+sb unhalt jim                            # lift your halt (not the cost breaker's)
 sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search jwt
@@ -101,6 +102,10 @@ hook for claude, codex and gemini, with Ctrl-C from its supervisor for the
 others. `sb steer <name> <text>` hands a working agent a note: the next
 hook step adds it before the agent's mail (at most 20 waiting); an idle agent
 gets it as its next prompt.
+A halted agent stays halted (HALTED in Office: manage, its mail waits) until
+`sb unhalt <name>`, `h` again in Office: manage or the halt action again.
+Your halt and the cost breaker's are separate: `sb unhalt` does not lift the
+breaker (`sb limits reset` does), and the other way round.
 ### Hire requests
 
 When an agent (god, usually) asks for a new agent with `hire_request`, nothing
@@ -131,6 +136,8 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `message-god` | workspace, selection | Popup with one line for god; with a selection, sends it as is |
 | `message-agent` | pane, selection | Same, to the agent in the focused pane |
 | `inbox` | pane, workspace | Unread mail of the focused agent; on any other pane, yours |
+| `halt` | pane | Halts the focused agent (its turn ends, it stays up); on a halted one, unhalts it |
+| `steer` | pane | Popup with one line: a note for the focused agent mid-turn (idle: its next prompt) |
 | `fire` | pane | Confirm, then closes the agent's pane and moves its folder to `hive/archive/` |
 | `status` | workspace | Roster, herdr state, inbox counts |
 | `memory` | workspace | Search or add shared memory |
@@ -143,8 +150,10 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 A large popup (`sb manage`), refreshed every second, for the focused
 workspace's office (its name in the header; the picker first if there is
 none): the roster (god first;
-agent, role, engine/model, state including `offline`, unread mail plus
-queued chat, sandbox, current task) and the latest messages for you. Keys
+agent, role, engine/model, state including `offline`, `HALTED` (by you),
+`breaker` (the cost breaker's halt) and `limited` (a usage limit), unread
+mail plus queued chat, cost today with the breaker's state, sandbox,
+current task) and the latest messages for you. Keys
 on the selected row:
 
 | Key | Does |
@@ -152,6 +161,8 @@ on the selected row:
 | ↑ ↓ / j k | select |
 | Enter | focus the agent's pane (closes the view) |
 | m | message: typed into its session as chat; offline agents start first |
+| t | steer: a one-line note it gets mid-turn, before its mail (idle: its next prompt) |
+| h | halt its turn (it stays up; HALTED); on a HALTED row, unhalt (the breaker's halt stays) |
 | i | its inbox |
 | r | offline: restart, resuming the session; idle: restart and continue (confirm) |
 | f | fire (confirm) |
@@ -162,7 +173,7 @@ on the selected row:
 | q / Esc | close |
 
 The roster scrolls to keep the selection visible, columns follow the popup's
-width (narrow popups drop sandbox, then engine), and the key help wraps.
+width (narrow popups drop sandbox, then cost, then engine), and the key help wraps.
 
 Messages from you (`m`, the message actions, `sb send`) are one chat turn:
 newlines become spaces and text past 4000 characters is cut, with a
