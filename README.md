@@ -192,6 +192,7 @@ dialog closes it. `:` or Ctrl+K opens a command palette with every action
 | 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read |
 | 9 Connectors | the office's MCP servers | n add · d remove |
+| 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
 own worktree), `o` start the orchestrator, `O` switch office, `s` memory,
@@ -351,6 +352,31 @@ rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limi
 ```
 
 `stop-all` has no key on purpose: run it from the palette.
+
+## Skills
+
+Agent skills (folders with a `SKILL.md`), as in Scranton Branch. The
+bundled office skills (temporal date ranges, hive sync, audit...) ship
+inside `sb` and reach every agent; office skills are installed once into
+`hive/skills/store/` and given to every agent or to some.
+
+```sh
+sb skills list
+sb skills add ./my-skill                     # a folder (links skipped, never followed)
+sb skills add skill.zip --agents jim,pam     # .zip .tar .tar.gz .tgz (zip-slip safe, 50 MB / 5000 files)
+sb skills add https://github.com/anthropics/skills/tree/main/skills/pdf
+sb skills add git@github.com:me/skills.git --path skills/foo
+sb skills enable foo jim · sb skills disable foo · sb skills remove foo
+sb skills market list | browse [catalog|anthropics|<yours>] [words] [--refresh] | install <name> | add <github url>
+```
+
+On every start sb syncs `hive/.skills/<agent>/` (outside every agent's
+writable set) and hands it over per engine: Claude Code loads it as the
+`office` plugin (`--plugin-dir`, skills as `office:<name>`), Codex gets a
+copy in its own `CODEX_HOME/skills`, other CLIs get a short skills index in
+their role prompt. The sync is idempotent and no-follow, and a skill file you
+edit there is never overwritten or removed (sha256 manifest). The network is
+used only by `add <url>` and `market browse/install`.
 
 ## Semantic memory (MemPalace)
 
