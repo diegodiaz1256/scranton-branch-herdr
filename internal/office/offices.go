@@ -163,17 +163,35 @@ func TrustClaudeFolder(h *hive.Hive, dir string) error {
 		return fmt.Errorf("%s is not a folder sb owns", dir)
 	}
 	p := claudeConfigPath()
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r // a linked config is updated where it lives, the link kept
+	}
+	// Claude rewrites this file often: re-read and retry when it changed
+	// while we were editing it, so no write of its is lost.
+	for try := 0; try < 5; try++ {
+		done, err := trustOnce(p, dir)
+		if done || err != nil {
+			return err
+		}
+		time.Sleep(time.Duration(50*(try+1)) * time.Millisecond)
+	}
+	return fmt.Errorf("%s keeps changing; trust not recorded", p)
+}
+
+// trustOnce: one read-modify-write; false, nil when the file changed
+// under it (nothing written).
+func trustOnce(p, dir string) (bool, error) {
 	st, err := os.Stat(p)
 	if err != nil {
-		return nil
+		return true, nil
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var cfg map[string]any
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return fmt.Errorf("%s: %w", p, err)
+		return false, fmt.Errorf("%s: %w", p, err)
 	}
 	projects, _ := cfg["projects"].(map[string]any)
 	if projects == nil {
@@ -184,24 +202,29 @@ func TrustClaudeFolder(h *hive.Hive, dir string) error {
 		entry = map[string]any{"allowedTools": []any{}}
 	}
 	if v, _ := entry["hasTrustDialogAccepted"].(bool); v {
-		return nil
+		return true, nil
 	}
 	entry["hasTrustDialogAccepted"] = true
 	projects[dir] = entry
 	cfg["projects"] = projects
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return err
+		return false, err
 	}
-	tmp := p + ".sb-tmp"
+	tmp := fmt.Sprintf("%s.sb-tmp-%d", p, os.Getpid())
 	if err := os.WriteFile(tmp, append(out, '\n'), st.Mode().Perm()); err != nil {
-		return err
+		return false, err
+	}
+	// Changed since we read it (Claude wrote it meanwhile): start over.
+	if now, err := os.Stat(p); err != nil || !now.ModTime().Equal(st.ModTime()) || now.Size() != st.Size() {
+		os.Remove(tmp)
+		return false, nil
 	}
 	if err := os.Rename(tmp, p); err != nil {
 		os.Remove(tmp)
-		return err
+		return false, err
 	}
-	return nil
+	return true, nil
 }
 
 // CloseOffice stops every agent of h's office (folders, mail and memory

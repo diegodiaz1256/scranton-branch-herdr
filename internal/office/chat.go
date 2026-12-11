@@ -14,6 +14,7 @@ type ChatResult struct {
 	Delivered bool   `json:"delivered"` // typed now; false: queued until the agent is idle
 	Started   bool   `json:"started"`   // the agent was offline and sb started it
 	Pane      string `json:"pane,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"` // cut to 4000 characters
 }
 
 // ResolveAgent maps god/human to the orchestrator.
@@ -28,7 +29,8 @@ func ResolveAgent(h *hive.Hive, to string) string {
 // turn (agent.prompt: herdr's safe submission, never into a busy pane).
 // A busy agent gets it when it is idle again (the router delivers it); an
 // offline one is started first, resuming its session. onStart runs before
-// a (slow) start so the caller can tell the human.
+// a (slow) start so the caller can tell the human. Chat never moves the
+// human's focus: a UI caller focuses the pane, a script does not.
 func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name string)) (ChatResult, error) {
 	name := ResolveAgent(h, to)
 	res := ChatResult{Agent: name}
@@ -36,6 +38,7 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 		return res, fmt.Errorf("%s: %w", name, ErrNotMember)
 	}
 	clean := hive.Clean(text, 4000)
+	res.Truncated = clean != hive.Clean(text, 0)
 	if clean == "" {
 		return res, fmt.Errorf("empty message")
 	}
@@ -65,9 +68,6 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 		if a.Status == "idle" || a.Status == "done" {
 			res.Delivered = DeliverChat(c, h, name)
 		}
-	}
-	if a != nil {
-		_ = c.Call("agent.focus", map[string]any{"target": a.PaneID}, nil)
 	}
 	return res, nil
 }

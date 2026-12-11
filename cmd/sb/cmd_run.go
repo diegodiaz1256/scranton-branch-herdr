@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -63,6 +64,22 @@ func cmdRun(args []string) error {
 	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
 	// Diagnostics: SIGUSR1 writes every goroutine's stack next to the pid
 	// file (a supervisor that seems stuck can be inspected without killing it).
+	// SIGUSR2 (office.Recycle: r in Office: manage): end the running CLI,
+	// whatever its engine, and start it again at once, resumed.
+	var cur atomic.Pointer[exec.Cmd]
+	var recycle atomic.Bool
+	usr2 := make(chan os.Signal, 1)
+	signal.Notify(usr2, syscall.SIGUSR2)
+	go func() {
+		for range usr2 {
+			if p := cur.Load(); p != nil && p.Process != nil {
+				recycle.Store(true)
+				if syscall.Kill(-p.Process.Pid, syscall.SIGTERM) != nil {
+					_ = p.Process.Signal(syscall.SIGTERM)
+				}
+			}
+		}
+	}()
 	usr1 := make(chan os.Signal, 1)
 	signal.Notify(usr1, syscall.SIGUSR1)
 	go func() {
@@ -105,7 +122,12 @@ func cmdRun(args []string) error {
 			// herdr recognises it, and Ctrl-C reaches it, not us.
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Foreground: true, Ctty: 0}
 		}
-		runErr := cmd.Run()
+		runErr := cmd.Start()
+		if runErr == nil {
+			cur.Store(cmd)
+			runErr = cmd.Wait()
+			cur.Store(nil)
+		}
 		if tty {
 			_ = unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, unix.Getpgrp())
 		}
@@ -118,6 +140,10 @@ func cmdRun(args []string) error {
 		started = true
 		if office.Stopped(h, name) {
 			return nil
+		}
+		if recycle.Swap(false) {
+			fmt.Printf("\r\n\x1b[33m%s restarting (resumed)\x1b[0m\r\n", name)
+			continue
 		}
 		now := time.Now()
 		exits = recentExits(append(exits, now), now)
@@ -239,7 +265,7 @@ func cmdRestart(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, res.Status, res.Sandbox)
+	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
 	if res.Note != "" {
 		fmt.Printf(" (%s)", res.Note)
 	}

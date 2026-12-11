@@ -5,6 +5,7 @@
 package office
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,7 +28,7 @@ type HireOpts struct {
 	Cwd          string
 	Orchestrator bool
 	Model        string // the engine's model id or alias (claude: --model)
-	Auto         bool // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
+	Auto         bool   // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
 	Workspace    string
 	Unsafe       bool // run without an OS sandbox (explicit opt-out; the guard stays)
 	Args         []string
@@ -106,13 +107,13 @@ func contains(xs []string, s string) bool {
 // GuardFile is agents/<name>/guard.json: the PreToolUse guard's policy
 // (toolGuard.ts GuardPolicy) and what the hook needs around it.
 type GuardFile struct {
-	Policy    map[string]any `json:"policy"`
-	Sandboxed bool           `json:"sandboxed"`
-	Sandbox   string         `json:"sandbox"`
-	AgentsDir string         `json:"agentsDir"`
-	Self      string         `json:"self"`
-	HiveRoot     string   `json:"hiveRoot,omitempty"`
-	HiveWritable []string `json:"hiveWritable,omitempty"`
+	Policy       map[string]any `json:"policy"`
+	Sandboxed    bool           `json:"sandboxed"`
+	Sandbox      string         `json:"sandbox"`
+	AgentsDir    string         `json:"agentsDir"`
+	Self         string         `json:"self"`
+	HiveRoot     string         `json:"hiveRoot,omitempty"`
+	HiveWritable []string       `json:"hiveWritable,omitempty"`
 }
 
 // SandboxFor decides the OS sandbox of an agent of this kind, or fails
@@ -127,6 +128,9 @@ func SandboxFor(kind string, unsafe bool) (string, error) {
 		return "", fmt.Errorf("%w for a %s agent on %s: refusing to start it unsandboxed.\n%s\n(To run it anyway, knowingly without an OS sandbox, pass --unsafe-no-sandbox: the tool guard still applies, but its shell tool is refused.)",
 			ErrNoSandbox, kind, runtime.GOOS, sandbox.InstallHint())
 	}
+	if err := sandbox.Probe(); err != nil {
+		return "", fmt.Errorf("%w for a %s agent: %v", ErrNoSandbox, kind, err)
+	}
 	if kind == "claude" {
 		return "claude-native", nil
 	}
@@ -137,6 +141,7 @@ func SandboxFor(kind string, unsafe bool) (string, error) {
 // already live is adopted, never started twice; a slow start is adopted,
 // not retried.
 func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
+	o.Role = hive.Clean(o.Role, 80) // shown in the sidebar and the roster
 	if o.Kind == "" {
 		o.Kind = "claude"
 	}
@@ -174,10 +179,15 @@ func WriteMCPConfig(h *hive.Hive, name, sbBin string, env map[string]string) err
 	servers := map[string]any{
 		"sb": map[string]any{"type": "stdio", "command": sbBin, "args": []string{"mcp"}, "env": env},
 	}
-	for id, s := range ConnectorServers(h, name) {
+	for id, s := range ConnectorServers(h, name, sbBin) {
 		servers[id] = s
 	}
-	return hive.WriteJSONAtomic(filepath.Join(h.AgentDir(name), "mcp.json"), map[string]any{"mcpServers": servers})
+	b, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
+	if err != nil {
+		return err
+	}
+	// 0600: a remote connector's headers may hold its token.
+	return hive.WriteNoFollow(h.Root, filepath.Join(h.AgentDir(name), "mcp.json"), append(b, '\n'), 0o600)
 }
 
 func displayName(name, role string, god bool) string {
@@ -187,11 +197,7 @@ func displayName(name, role string, god bool) string {
 	if role == "" {
 		return name
 	}
-	d := name + " · " + role
-	if len(d) > 60 {
-		d = d[:60]
-	}
-	return d
+	return hive.Clean(name+" · "+role, 60) // cut by characters, never inside one
 }
 
 func otherAgentDirs(h *hive.Hive, self string) []string {
@@ -204,23 +210,49 @@ func otherAgentDirs(h *hive.Hive, self string) []string {
 	return out
 }
 
-// toolStateDirs: what a CLI must write under $HOME to work at all
-// (bwrapSandbox.ts cliStateMounts, extended to the kinds herdr knows).
-func toolStateDirs(kind, home string) []string {
+// toolState: what a CLI must write under $HOME to work at all (its login,
+// sessions and history), never its whole config folder: its config and
+// hook files stay read-only (an agent could otherwise widen its next
+// session), and ~/.cache is not opened by default.
+type toolState struct {
+	Dirs     []string // writable folders (made on the host if missing)
+	Files    []string // writable single files (bound only if they exist)
+	Controls []string // read-only, even inside a writable folder
+}
+
+func toolStateFor(kind, home string) toolState {
 	j := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
 	switch kind {
 	case "codex":
-		return []string{j(".codex")}
+		return toolState{
+			Dirs:     []string{j(".codex", "sessions"), j(".codex", "archived_sessions"), j(".codex", "log")},
+			Files:    []string{j(".codex", "auth.json"), j(".codex", "history.jsonl")},
+			Controls: []string{j(".codex", "config.toml"), j(".codex", "hooks.json"), j(".codex", "AGENTS.md")},
+		}
 	case "gemini":
-		return []string{j(".gemini")}
+		return toolState{
+			Dirs:     []string{j(".gemini", "tmp"), j(".gemini", "history")},
+			Files:    []string{j(".gemini", "oauth_creds.json"), j(".gemini", "google_accounts.json"), j(".gemini", "installation_id"), j(".gemini", "user_id")},
+			Controls: []string{j(".gemini", "settings.json"), j(".gemini", "GEMINI.md"), j(".gemini", "extensions")},
+		}
 	case "agy":
-		return []string{j(".gemini", "antigravity-cli"), j(".cache", "antigravity")}
+		return toolState{
+			Dirs:     []string{j(".gemini", "antigravity-cli"), j(".cache", "antigravity")},
+			Controls: []string{j(".gemini", "settings.json")},
+		}
 	case "pi":
-		return []string{j(".pi")}
+		return toolState{
+			Dirs:     []string{j(".pi", "agent", "sessions")},
+			Files:    []string{j(".pi", "agent", "auth.json")},
+			Controls: []string{j(".pi", "agent", "settings.json"), j(".pi", "agent", "extensions"), j(".pi", "agent", "models.json")},
+		}
 	case "opencode":
-		return []string{j(".local", "share", "opencode"), j(".local", "state", "opencode"), j(".cache", "opencode")}
+		return toolState{
+			Dirs:     []string{j(".local", "share", "opencode"), j(".local", "state", "opencode"), j(".cache", "opencode")},
+			Controls: []string{j(".config", "opencode")},
+		}
 	}
-	return []string{j(".cache")}
+	return toolState{}
 }
 
 func hiddenHomePaths(home string, expose []string) (dirs, files []string) {
@@ -267,7 +299,9 @@ func uniq(xs []string) []string {
 	return out
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " — ")), " ") }
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " — ")), " ")
+}
 
 func orDefault(s, d string) string {
 	if strings.TrimSpace(s) == "" {
@@ -358,10 +392,11 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"contained": true,
 			"home":      home,
 			"controls":  ControlPatterns(h.Root, cwd),
+			"deny":      []string{SecretsDir(h)},
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
-		Sandboxed: mode != "none",
-		Sandbox:   mode,
+		Sandboxed:    mode != "none",
+		Sandbox:      mode,
 		AgentsDir:    filepath.Join(h.Root, "agents"),
 		Self:         o.Name,
 		HiveRoot:     h.Root,
@@ -377,6 +412,14 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	args := append([]string{}, o.Args...)
 	paneCmd := []string{}
 	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
+	// Connector secrets and the other agents' MCP configs: never readable.
+	secrets := SecretsDir(h)
+	_ = os.MkdirAll(secrets, 0o700)
+	hiddenDirs = append(hiddenDirs, secrets)
+	hiddenFiles = append(hiddenFiles, legacyConnectorsPath(h))
+	for _, other := range otherAgentDirs(h, o.Name) {
+		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
+	}
 
 	switch o.Kind {
 	case "claude":
@@ -417,13 +460,20 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	default:
 		// Other CLIs: sb has no hook in them yet; the OS sandbox around the
 		// whole pane is the fence. The role prompt goes in as their first prompt.
+		ts := toolStateFor(o.Kind, home)
+		for _, d := range ts.Dirs {
+			_ = os.MkdirAll(d, 0o700) // a bind needs it there; the parent stays read-only
+		}
 		prof := sandbox.Profile{
-			Writable:      append(append([]string{}, writable...), toolStateDirs(o.Kind, home)...),
-			WritableFiles: writableFiles,
-			ReadOnly: []string{filepath.Join(h.Root, "agents")},
-			Controls: controlsNow(h, cwd, o.Name),
-			Home:     home,
-			Expose:   o.Expose,
+			Writable:      append(append([]string{}, writable...), ts.Dirs...),
+			WritableFiles: append(append([]string{}, writableFiles...), ts.Files...),
+			ReadOnly:      []string{filepath.Join(h.Root, "agents")},
+			Controls:      append(controlsNow(h, cwd, o.Name), ts.Controls...),
+			Home:          home,
+			Expose:        o.Expose,
+			Hide:          []string{secrets},
+			HideFiles:     existing(hiddenFiles),
+			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name)}),
 		}
 		switch mode {
 		case "bwrap":

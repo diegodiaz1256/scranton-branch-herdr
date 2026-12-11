@@ -100,6 +100,12 @@ for d in 0 0.3 1 1.9; do
 done
 check "race stress (0-1.9 s, double message, restart): one god, one supervisor, same pane" "[ $ok = 1 ]"
 check "race stress: every message typed in" "( for d in 0 0.3 1 1.9; do grep -q \"PROMPT race a \$d\" $G && grep -q \"PROMPT race b \$d\" $G || exit 1; done )"
+# r in Office: manage: the supervisor ends the CLI (no /exit typed) and
+# starts it again at once, resumed, in the same pane.
+n=$(grep -c "^ARGS" $G); pkill -USR2 -f "sb run --hive $H god\$"
+for _ in $(seq 1 40); do [ "$(grep -c "^ARGS" $G)" -gt "$n" ] && [ "$(ngod)" = 1 ] && break; sleep 0.5; done
+check "recycle (r): restarted at once, same pane, resumed" "[ \$(grep -c '^ARGS' $G) -gt $n ] && herdr --session sbtest agent get god | grep -q '\"pane_id\":\"$GP\"' && tail -1 \$(ls $G) | grep -q . && grep '^ARGS' $G | tail -1 | grep -q 'resume\\|session-id'"
+herdr --session sbtest agent wait god --timeout 20000 >/dev/null 2>&1
 P god EXIT
 for _ in $(seq 1 60); do herdr --session sbtest pane read "$GP" --source visible --lines 3 2>/dev/null | grep -q 'really quit' && break; sleep 0.1; done
 herdr --session sbtest pane send-keys "$GP" q >/dev/null; sleep 2

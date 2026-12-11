@@ -69,11 +69,18 @@ func cmdSend(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkSendParties(h, *from, to); err != nil {
+		return err
+	}
 	if *from == "human" {
 		// The human chats: typed into the agent's session, answered there.
+		// A script stays where it is: no focus change.
 		res, err := office.Chat(c, h, to, body, func(n string) { fmt.Printf("%s is offline: starting it (resumed)\n", n) })
 		if err != nil {
 			return err
+		}
+		if res.Truncated {
+			fmt.Fprintln(os.Stderr, "sb send: the message was cut to 4000 characters (newlines become spaces)")
 		}
 		state := "typed in"
 		if !res.Delivered {
@@ -88,10 +95,30 @@ func cmdSend(args []string) error {
 	return nil
 }
 
+// checkSendParties: the sender is the human or a member; the recipient
+// is a member, god or human (the orchestrator), or broadcast (agents
+// only), so a typo is an error, not mail bounced to god.
+func checkSendParties(h *hive.Hive, from, to string) error {
+	member := func(n string) bool { _, err := h.Role(n); return hive.NameRe.MatchString(n) && err == nil }
+	if from != "human" && !member(from) {
+		return fmt.Errorf("--from %q: not a member of office %s (an agent name, or human)", from, h.Name())
+	}
+	switch {
+	case to == "god" || to == "human":
+		return nil
+	case to == "broadcast" && from != "human":
+		return nil
+	case !member(to):
+		return fmt.Errorf("no agent %q in office %s (sb status lists them)", to, h.Name())
+	}
+	return nil
+}
+
+// firstLine is the first line of s, cut to n characters (never inside one).
 func firstLine(s string, n int) string {
 	s = strings.TrimSpace(strings.SplitN(s, "\n", 2)[0])
-	if len(s) > n {
-		s = s[:n]
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n])
 	}
 	return s
 }

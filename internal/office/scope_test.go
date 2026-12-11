@@ -70,3 +70,26 @@ func TestLoadSpecRefusesWritableSpec(t *testing.T) {
 		t.Fatal("spec read through a link")
 	}
 }
+
+// A wrapped CLI gets its login, sessions and history, never its whole
+// config folder (config and hooks stay read-only) nor ~/.cache.
+func TestToolStateIsNarrow(t *testing.T) {
+	home := "/home/u"
+	for _, kind := range []string{"codex", "gemini", "pi", "opencode", "agy", "kimi"} {
+		ts := toolStateFor(kind, home)
+		for _, d := range ts.Dirs {
+			for _, bad := range []string{home, home + "/.codex", home + "/.gemini", home + "/.pi", home + "/.cache", home + "/.config"} {
+				if d == bad {
+					t.Fatalf("%s: whole %s writable", kind, d)
+				}
+			}
+		}
+	}
+	ts := toolStateFor("codex", home)
+	if !contains(ts.Controls, home+"/.codex/config.toml") || !contains(ts.Files, home+"/.codex/auth.json") {
+		t.Fatalf("codex state %+v", ts)
+	}
+	if len(toolStateFor("kimi", home).Dirs) != 0 {
+		t.Fatal("unknown engines get no home folder")
+	}
+}

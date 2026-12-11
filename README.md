@@ -27,8 +27,10 @@ sudo apt install -y bubblewrap socat     # Fedora: dnf, Arch: pacman -S
 bin/sb sandbox                           # shows what agents will get
 ```
 
-Optional: `herdr integration install claude` lets herdr resume Claude
-sessions after a server restart.
+Do not let herdr resume sb's agents itself (`herdr integration install
+claude` with `resume_agents_on_restore`): herdr would start a bare `claude
+--resume`, without sb's `--settings` and `--mcp-config`, so without the
+sandbox, the tool guard or the hive tools. sb resumes its agents itself.
 
 ## Use
 
@@ -45,6 +47,8 @@ sb status                                # roster, herdr state, inbox
 sb memory search jwt
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
 sb office list | open <name> | close     # offices of this herdr session
+sb fire jim                              # close its pane, archive its folder
+sb stop-all                              # stop every agent; data stays
 ```
 
 ### Offices
@@ -52,10 +56,13 @@ sb office list | open <name> | close     # offices of this herdr session
 Like the original app, each office is its own hive (its own god, workers,
 mail and memory), named after a project and bound to a herdr workspace.
 **Nothing starts when herdr opens.** The startup hook only restores the
-sidebar view. An agent pane that herdr's session restore brings back shows
-one line, `god · office acme — press Enter to resume, q to close`, and
-waits. It starts when you press Enter, when you message it, or when you
-open its office.
+sidebar view. After a herdr server restart, herdr 0.9.5 brings agent
+panes back as plain shells (it does not re-run their command); `Office:
+open` (or a message to an agent) starts them again in fresh panes,
+resumed. A pane whose `sb run` herdr does re-run shows one line,
+`god · office acme — press Enter to resume, q to close`, and waits.
+It starts when you press Enter, when you message it, or when you open its
+office.
 
 - **Office: open…** (palette, or `sb office open`) lists the offices with
   their agent count and last use, plus `n` for a new one (name and project
@@ -134,6 +141,14 @@ on the selected row:
 | s / c | shared memory / connectors |
 | x | stop every agent (confirm) |
 | q / Esc | close |
+
+The roster scrolls to keep the selection visible, columns follow the popup's
+width (narrow popups drop sandbox, then engine), and the key help wraps.
+
+Messages from you (`m`, the message actions, `sb send`) are one chat turn:
+newlines become spaces and text past 4000 characters is cut, with a
+warning. In every popup Esc cancels at once; folders accept `~` and paths
+relative to the focused pane's folder.
 
 ### Agent panes never drop to a shell
 
@@ -326,7 +341,7 @@ agent seen working again, or a prompt it accepts, is no longer limited.
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
 | `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember` and `memory_search`. God also gets `hire_request`. |
 | Shared memory | One SQLite database with an FTS5 index in the hive (pure Go). |
-| Connectors | `connectors.json` lists external MCP servers. Each one is written into the `mcp.json` of the agents allowed to use it, and the CLI loads it natively. |
+| Connectors | The office's external MCP servers, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). A local server runs as `sb connector-exec <id>`, which injects its env (tokens) at start from that agent's own 0600 copy, so no token is written into the hive. A remote server's headers go into the agent's own `mcp.json` (0600, hidden from the other agents). |
 
 Offices live in `~/.local/state/scranton-branch-herdr/<session>/`: the
 `default` office in `hive/`, the others in `offices/<name>/hive/`, and the

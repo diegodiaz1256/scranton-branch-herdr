@@ -24,6 +24,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/sandbox"
 )
 
 // LaunchSpec is hive/.launch/<name>.json.
@@ -226,8 +227,8 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			continue
 		}
 		_ = c.ReportMetadata(s.Pane, map[string]any{
-			"display_agent": displayName(n, s.Opts.Role, s.Opts.Orchestrator),
-			"tokens":        map[string]any{"sb_role": orDefault(s.Opts.Role, "agent"), "sb_sandbox": roleSandbox(h, n)},
+			"display_agent": displayName(n, hive.Clean(s.Opts.Role, 80), s.Opts.Orchestrator),
+			"tokens":        map[string]any{"sb_role": orDefault(hive.Clean(s.Opts.Role, 80), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
 		if s.Kind != "claude" && s.Prompt != "" {
 			_ = c.AgentPrompt(s.Pane, s.Prompt, 0)
@@ -247,18 +248,43 @@ func roleSandbox(h *hive.Hive, n string) string {
 
 // waitAgentInPane waits until herdr recognises an agent in pane.
 func waitAgentInPane(c *herdr.Client, pane string, timeout time.Duration) *herdr.Agent {
+	a, _ := waitStart(c, pane, timeout)
+	return a
+}
+
+// ErrPaneGone: the pane closed before an agent came up in it (the CLI or
+// the sandbox failed at once).
+var ErrPaneGone = errors.New("the pane closed before the agent started")
+
+// waitStart waits for an agent in pane; ErrPaneGone as soon as the pane
+// is gone, instead of waiting out the timeout.
+func waitStart(c *herdr.Client, pane string, timeout time.Duration) (*herdr.Agent, error) {
 	deadline := time.Now().Add(timeout)
+	missing := 0
 	for time.Now().Before(deadline) {
 		if as, err := c.Agents(); err == nil {
 			for _, a := range as {
 				if a.PaneID == pane {
-					return &a
+					return &a, nil
 				}
+			}
+		}
+		if ps, err := c.Panes(""); err == nil && pane != "" && len(ps) > 0 {
+			found := false
+			for _, p := range ps {
+				if p.PaneID == pane {
+					found = true
+				}
+			}
+			if found {
+				missing = 0
+			} else if missing++; missing >= 2 {
+				return nil, ErrPaneGone
 			}
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	return nil
+	return nil, nil
 }
 
 // deadPane finds the pane an offline agent left behind: its recorded pane,
@@ -409,6 +435,12 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		return nil, err
 	}
 	run := []string{o.SbBin, "run", "--hive", h.Root, o.Name}
+	if pr.Mode == "bwrap" && strings.HasPrefix(o.SbBin, "/tmp/") {
+		// The sandbox mounts an empty /tmp: sb under /tmp vanishes inside
+		// it and the pane dies at once.
+		p := o.SbBin
+		return nil, fmt.Errorf("%s is under /tmp, which the sandbox hides: install sb elsewhere (scripts/build.sh puts it in ~/.local/bin)", p)
+	}
 	res := &Result{Name: o.Name, Sandbox: pr.Mode}
 	ws := officeWorkspace(c, h, o.Workspace)
 	if ws == "" {
@@ -435,7 +467,18 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	if a := waitAgentInPane(c, res.Pane, timeout); a != nil {
+	a, werr := waitStart(c, res.Pane, timeout)
+	if errors.Is(werr, ErrPaneGone) {
+		h.Log(map[string]any{"kind": "start-failed", "agent": o.Name, "pane": res.Pane, "sandbox": pr.Mode})
+		reason := ""
+		if pr.Mode == "bwrap" || pr.Mode == "claude-native" {
+			if err := sandbox.Probe(); err != nil {
+				reason = ": " + err.Error()
+			}
+		}
+		return nil, fmt.Errorf("%s did not start: %w (sandbox %s)%s; run `%s` in a shell to see why", o.Name, ErrPaneGone, pr.Mode, reason, strings.Join(append(append([]string{}, pr.PaneCmd...), run...), " "))
+	}
+	if a != nil {
 		Claim(c, h)
 		res.Status = a.Status
 	} else {
@@ -449,4 +492,22 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 func ownedByMe(st os.FileInfo) bool {
 	s, ok := st.Sys().(*syscall.Stat_t)
 	return !ok || int(s.Uid) == os.Getuid()
+}
+
+// Recycle asks an agent's supervisor to end the running CLI and start it
+// again at once, resumed: any engine (no /exit typed into it).
+func Recycle(h *hive.Hive, name string) error {
+	if !SupervisorAlive(h, name) {
+		return fmt.Errorf("%s has no running supervisor", name)
+	}
+	b, err := os.ReadFile(PidPath(h, name))
+	if err != nil {
+		return err
+	}
+	f := strings.Fields(string(b))
+	pid, err := strconv.Atoi(f[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Kill(pid, syscall.SIGUSR2)
 }

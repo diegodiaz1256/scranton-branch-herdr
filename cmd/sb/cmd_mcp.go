@@ -128,7 +128,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 			}},
 		{Name: "hive_roster", Description: "Every hive agent: herdr state (idle, working, blocked, done), engine, role, sandbox and unread mail.",
 			InputSchema: mcp.Obj(nil, map[string]any{}),
-			Handler: func(map[string]any) (string, error) { return rosterText(c, h), nil }},
+			Handler:     func(map[string]any) (string, error) { return rosterText(c, h), nil }},
 		{Name: "memory_remember", Description: "Save a fact, decision or lesson to the office's shared memory (short and self-contained).",
 			InputSchema: mcp.Obj([]string{"text"}, map[string]any{"text": mcp.Str("what to remember"), "tags": mcp.Str("comma-separated tags (optional)")}),
 			Handler: func(a map[string]any) (string, error) {
@@ -164,7 +164,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				}
 				var b strings.Builder
 				for _, it := range items {
-					fmt.Fprintf(&b, "#%d %s (%s%s): %s\n", it.ID, it.Agent, it.Created[:10], tagSuffix(it.Tags), it.Text)
+					fmt.Fprintf(&b, "#%d %s (%s%s): %s\n", it.ID, it.Agent, day(it.Created), tagSuffix(it.Tags), it.Text)
 				}
 				return b.String(), nil
 			}},
