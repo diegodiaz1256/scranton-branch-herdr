@@ -70,4 +70,3 @@ func (h *Hive) readChat(name string) []string {
 	}
 	return q
 }
-

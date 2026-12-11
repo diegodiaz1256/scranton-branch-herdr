@@ -227,8 +227,8 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			continue
 		}
 		_ = c.ReportMetadata(s.Pane, map[string]any{
-			"display_agent": displayName(n, s.Opts.Role, s.Opts.Orchestrator),
-			"tokens":        map[string]any{"sb_role": orDefault(s.Opts.Role, "agent"), "sb_sandbox": roleSandbox(h, n)},
+			"display_agent": displayName(n, hive.Clean(s.Opts.Role, 80), s.Opts.Orchestrator),
+			"tokens":        map[string]any{"sb_role": orDefault(hive.Clean(s.Opts.Role, 80), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
 		if s.Kind != "claude" && s.Prompt != "" {
 			_ = c.AgentPrompt(s.Pane, s.Prompt, 0)
@@ -439,7 +439,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		// The sandbox mounts an empty /tmp: sb under /tmp vanishes inside
 		// it and the pane dies at once.
 		p := o.SbBin
-					return nil, fmt.Errorf("%s is under /tmp, which the sandbox hides: install sb elsewhere (scripts/build.sh puts it in ~/.local/bin)", p)
+		return nil, fmt.Errorf("%s is under /tmp, which the sandbox hides: install sb elsewhere (scripts/build.sh puts it in ~/.local/bin)", p)
 	}
 	res := &Result{Name: o.Name, Sandbox: pr.Mode}
 	ws := officeWorkspace(c, h, o.Workspace)

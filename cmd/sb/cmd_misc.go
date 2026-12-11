@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -78,6 +79,9 @@ func cmdConnectors(args []string) error {
 		if c.URL == "" && c.Command == "" {
 			return errors.New("a connector needs --url or a command after --")
 		}
+		if err := checkConnector(h, id, c); err != nil {
+			return err
+		}
 		for _, kv := range envs {
 			k, v, ok := strings.Cut(kv, "=")
 			if !ok {
@@ -97,6 +101,9 @@ func cmdConnectors(args []string) error {
 		if len(args) == 0 {
 			return errors.New("usage: sb connectors remove <id>")
 		}
+		if _, ok := m[args[0]]; !ok {
+			return fmt.Errorf("no connector %q (sb connectors list)", args[0])
+		}
 		delete(m, args[0])
 		if err := office.SaveConnectors(h, m); err != nil {
 			return err
@@ -106,6 +113,38 @@ func cmdConnectors(args []string) error {
 		return syncConnectors(h)
 	}
 	return fmt.Errorf("unknown: sb connectors %s", sub)
+}
+
+// checkConnector: the id is a plain name that is not sb's own server, a
+// URL is http(s), and an --agent nobody is called is warned about (it may
+// be hired later, so it is kept).
+func checkConnector(h *hive.Hive, id string, c office.Connector) error {
+	if !hive.NameRe.MatchString(id) {
+		return fmt.Errorf("connector id %q: use a lowercase letter, then up to 31 of a-z 0-9 _ -", id)
+	}
+	if id == "sb" {
+		return errors.New(`connector id "sb" is sb's own MCP server: pick another`)
+	}
+	if c.URL != "" {
+		u, err := url.Parse(c.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("--url %q: want an http:// or https:// URL", c.URL)
+		}
+	}
+	for _, a := range c.Agents {
+		if _, err := h.Role(a); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: no agent %q in office %s yet; the connector applies once one is hired\n", a, h.Name())
+		}
+	}
+	return nil
+}
+
+// day is the date part of a timestamp, whatever its length.
+func day(ts string) string {
+	if len(ts) >= 10 {
+		return ts[:10]
+	}
+	return ts
 }
 
 // syncConnectors rewrites each agent's mcp.json; a running CLI loads the
@@ -140,10 +179,10 @@ func cmdStatus(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\x1b[1mScranton Branch · %s\x1b[0m   hive %s\n\n", herdr.SessionName(c.Socket), h.Root)
+	printf("\x1b[1mScranton Branch · %s\x1b[0m   office %s   hive %s\n\n", herdr.SessionName(c.Socket), h.Name(), h.Root)
 	fmt.Print(rosterText(c, h))
 	if n := len(h.Pending("human")); n > 0 {
-		fmt.Printf("\nyour inbox: %d unread (plugin action \"Show inbox\" on a non-agent pane, or sb inbox human)\n", n)
+		fmt.Printf("\nyour inbox: %d unread (\"Office: show the focused agent's inbox\" on a non-agent pane, or sb inbox human)\n", n)
 	}
 	if m, err := memory.Open(memory.Path(h.Root)); err == nil {
 		fmt.Printf("\nshared memory: %d item(s)\n", m.Count())
@@ -181,7 +220,7 @@ func cmdMemory(args []string) error {
 				txt = it.Snippet
 			}
 			// Agents write memory: clean it before it reaches the human's terminal.
-			fmt.Printf("  \x1b[33m#%d\x1b[0m %s %s: %s\n", it.ID, hive.Clean(it.Created[:10], 10), hive.Clean(it.Agent, 32), hive.Clean(txt, 300))
+			printf("  \x1b[33m#%d\x1b[0m %s %s: %s\n", it.ID, hive.Clean(day(it.Created), 10), hive.Clean(it.Agent, 32), hive.Clean(txt, 300))
 		}
 	}
 	if len(args) > 0 {
@@ -198,19 +237,25 @@ func cmdMemory(args []string) error {
 		}
 		return errors.New("usage: sb memory [search <query> | add <text>]")
 	}
-	// Interactive popup: type a query, empty line or Esc-q to quit.
-	fmt.Printf("\x1b[1mShared memory\x1b[0m (%d items). Type words to search, \"+ text\" to add, empty line to quit.\n", m.Count())
+	// Interactive popup: type a query; an empty line or Esc closes it.
+	printf("\x1b[1mShared memory\x1b[0m (%d items). Type words to search, \"+ text\" to add; empty line or Esc closes.\n", m.Count())
 	show("")
 	r := bufio.NewReader(os.Stdin)
 	for {
-		fmt.Print("\n\x1b[1msearch>\x1b[0m ")
-		line, err := r.ReadString('\n')
-		line = strings.TrimSpace(line)
-		if err != nil || line == "" {
+		printf("\n\x1b[1msearch>\x1b[0m ")
+		line, ok := readLine(r)
+		if !ok {
 			return nil
 		}
 		if strings.HasPrefix(line, "+") {
-			if id, err := m.Remember("human", strings.TrimSpace(line[1:]), ""); err == nil {
+			text := strings.TrimSpace(line[1:])
+			if text == "" {
+				fmt.Println("  nothing to remember: \"+ text\"")
+				continue
+			}
+			if id, err := m.Remember("human", text, ""); err != nil {
+				fmt.Println("  not remembered:", err)
+			} else {
 				fmt.Printf("  remembered #%d\n", id)
 			}
 			continue

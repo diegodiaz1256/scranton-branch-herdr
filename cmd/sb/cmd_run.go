@@ -265,7 +265,7 @@ func cmdRestart(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, res.Status, res.Sandbox)
+	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
 	if res.Note != "" {
 		fmt.Printf(" (%s)", res.Note)
 	}

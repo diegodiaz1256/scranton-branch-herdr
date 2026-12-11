@@ -22,6 +22,8 @@ func registerAgentCmds() {
 	register("hire", "start a sandboxed hive agent in its own herdr pane", cmdHire)
 	register("orchestrator", "start the orchestrator (god) agent", cmdOrchestrator)
 	register("sandbox", "show which OS sandbox agents would get here", cmdSandbox)
+	register("fire", "fire an agent: close its pane, archive its folder (sb fire <name>)", cmdFire)
+	register("stop-all", "stop every agent of the office; folders, mail and memory stay", cmdStopAll)
 }
 
 // openHive opens the hive of the office this command is for (officeRoot).
@@ -59,6 +61,11 @@ func officeRoot(c *herdr.Client) (string, error) {
 		if n := hive.OfficeForWorkspace(s, ws); n != "" {
 			return hive.OfficeRoot(s, n), nil
 		}
+	}
+	if os.Getenv("SB_WORKSPACE") != "" {
+		// A plugin action or popup for a workspace bound to no office:
+		// the human picks one (README: no hidden default office).
+		return "", hive.ErrNoOffice
 	}
 	if n := hive.ActiveOffice(s, c.ServerID()); n != "" {
 		return hive.OfficeRoot(s, n), nil
@@ -174,7 +181,7 @@ func runHire(o *office.HireOpts, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(res)
 	}
-	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, res.Status, res.Sandbox)
+	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
 	if res.Note != "" {
 		fmt.Printf(" (%s)", res.Note)
 	}
@@ -205,35 +212,84 @@ func cmdSandbox(args []string) error {
 	return nil
 }
 
-// interactiveHire asks for a hire in a herdr popup.
+// interactiveHire asks for a hire in a herdr popup. Esc (or Ctrl-C)
+// cancels at any question; a bad name or folder is asked again.
 func interactiveHire() error {
 	r := bufio.NewReader(os.Stdin)
+	cancelled := false
 	ask := func(q, def string) string {
+		if cancelled {
+			return ""
+		}
 		fmt.Printf("%s [%s]: ", q, def)
-		l, _ := r.ReadString('\n')
-		if l = strings.TrimSpace(l); l == "" {
+		l, ok := readInput(r)
+		if !ok {
+			cancelled = true
+			return ""
+		}
+		if l == "" {
 			return def
 		}
 		return l
 	}
-	fmt.Println("\x1b[1mHire an agent\x1b[0m (sandboxed, in its own pane)")
-	name := ask("name ([a-z][a-z0-9_-]{0,31})", "")
-	if name == "" {
+	fmt.Println("\x1b[1mHire an agent\x1b[0m (sandboxed, in its own pane) · Esc cancels")
+	_, h, err := openHive()
+	if err != nil {
+		fmt.Println(err)
+		pause(r)
 		return nil
 	}
+	var name string
+	for {
+		name = ask("name ([a-z][a-z0-9_-]{0,31})", "")
+		if cancelled || name == "" {
+			return nil
+		}
+		if err := checkNewName(h, name); err != nil {
+			fmt.Println("  " + err.Error())
+			continue
+		}
+		break
+	}
 	o := &office.HireOpts{Name: name, Kind: ask("engine (herdr kind)", "claude"), Role: ask("role", ""), Goal: ask("standing goal", ""), Timeout: 60 * time.Second}
+	if cancelled {
+		return nil
+	}
 	cwd := os.Getenv("SB_CWD")
 	if cwd == "" {
 		cwd = readPluginCtx().cwd()
 	}
 	o.Workspace = os.Getenv("SB_WORKSPACE")
-	o.Cwd = ask("working folder", cwd)
-	err := runHire(o, false)
-	if err != nil {
+	for {
+		o.Cwd = expandPath(ask("working folder (~ and relative paths are fine)", cwd), cwd)
+		if cancelled {
+			return nil
+		}
+		if st, err := os.Stat(o.Cwd); err != nil || !st.IsDir() {
+			fmt.Printf("  %s is not a folder\n", o.Cwd)
+			continue
+		}
+		break
+	}
+	if err := runHire(o, false); err != nil {
 		fmt.Println("\n" + err.Error())
 	}
 	fmt.Print("\npress Enter to close")
 	r.ReadString('\n')
+	return nil
+}
+
+// checkNewName: a herdr agent name that no member of the office has.
+func checkNewName(h *hive.Hive, name string) error {
+	if !hive.NameRe.MatchString(name) {
+		return fmt.Errorf("%q: use a lowercase letter, then up to 31 of a-z 0-9 _ -", name)
+	}
+	if name == "human" || name == "broadcast" {
+		return fmt.Errorf("%q is reserved", name)
+	}
+	if _, err := h.Role(name); err == nil {
+		return fmt.Errorf("%s is already in office %s", name, h.Name())
+	}
 	return nil
 }
 
@@ -293,5 +349,37 @@ func sandboxRun(name string, rest []string) error {
 		}
 		return err
 	}
+	return nil
+}
+
+func cmdFire(args []string) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New("usage: sb fire <name>")
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	dst, err := office.Fire(c, h, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s fired, archived in %s\n", args[0], dst)
+	return nil
+}
+
+func cmdStopAll(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: sb stop-all")
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	stopped, err := office.StopAll(c, h)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("stopped %d agent(s) of office %s: %s\n", len(stopped), h.Name(), strings.Join(stopped, ", "))
 	return nil
 }

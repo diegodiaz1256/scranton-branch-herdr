@@ -27,7 +27,7 @@ type HireOpts struct {
 	Cwd          string
 	Orchestrator bool
 	Model        string // the engine's model id or alias (claude: --model)
-	Auto         bool // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
+	Auto         bool   // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
 	Workspace    string
 	Unsafe       bool // run without an OS sandbox (explicit opt-out; the guard stays)
 	Args         []string
@@ -106,13 +106,13 @@ func contains(xs []string, s string) bool {
 // GuardFile is agents/<name>/guard.json: the PreToolUse guard's policy
 // (toolGuard.ts GuardPolicy) and what the hook needs around it.
 type GuardFile struct {
-	Policy    map[string]any `json:"policy"`
-	Sandboxed bool           `json:"sandboxed"`
-	Sandbox   string         `json:"sandbox"`
-	AgentsDir string         `json:"agentsDir"`
-	Self      string         `json:"self"`
-	HiveRoot     string   `json:"hiveRoot,omitempty"`
-	HiveWritable []string `json:"hiveWritable,omitempty"`
+	Policy       map[string]any `json:"policy"`
+	Sandboxed    bool           `json:"sandboxed"`
+	Sandbox      string         `json:"sandbox"`
+	AgentsDir    string         `json:"agentsDir"`
+	Self         string         `json:"self"`
+	HiveRoot     string         `json:"hiveRoot,omitempty"`
+	HiveWritable []string       `json:"hiveWritable,omitempty"`
 }
 
 // SandboxFor decides the OS sandbox of an agent of this kind, or fails
@@ -140,6 +140,7 @@ func SandboxFor(kind string, unsafe bool) (string, error) {
 // already live is adopted, never started twice; a slow start is adopted,
 // not retried.
 func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
+	o.Role = hive.Clean(o.Role, 80) // shown in the sidebar and the roster
 	if o.Kind == "" {
 		o.Kind = "claude"
 	}
@@ -190,11 +191,7 @@ func displayName(name, role string, god bool) string {
 	if role == "" {
 		return name
 	}
-	d := name + " · " + role
-	if len(d) > 60 {
-		d = d[:60]
-	}
-	return d
+	return hive.Clean(name+" · "+role, 60) // cut by characters, never inside one
 }
 
 func otherAgentDirs(h *hive.Hive, self string) []string {
@@ -296,7 +293,9 @@ func uniq(xs []string) []string {
 	return out
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " — ")), " ") }
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " — ")), " ")
+}
 
 func orDefault(s, d string) string {
 	if strings.TrimSpace(s) == "" {
@@ -389,8 +388,8 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"controls":  ControlPatterns(h.Root, cwd),
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
-		Sandboxed: mode != "none",
-		Sandbox:   mode,
+		Sandboxed:    mode != "none",
+		Sandbox:      mode,
 		AgentsDir:    filepath.Join(h.Root, "agents"),
 		Self:         o.Name,
 		HiveRoot:     h.Root,
@@ -455,8 +454,8 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			WritableFiles: append(append([]string{}, writableFiles...), ts.Files...),
 			ReadOnly:      []string{filepath.Join(h.Root, "agents")},
 			Controls:      append(controlsNow(h, cwd, o.Name), ts.Controls...),
-			Home:     home,
-			Expose:   o.Expose,
+			Home:          home,
+			Expose:        o.Expose,
 		}
 		switch mode {
 		case "bwrap":
