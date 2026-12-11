@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -217,22 +216,14 @@ func pluginBundle(h *hive.Hive, version string) (*bundle, error) {
 		b.warn("connectors not read: %v", err)
 	}
 	ids := office.ConnectorIDs(conns)
-	for _, id := range ids {
-		c := conns[id]
-		for _, v := range c.Env {
-			b.red.Add(v)
-		}
-		for _, v := range c.Headers {
-			b.red.Add(v)
-		}
-	}
+	seedRedactor(conns, &b.red)
 	need := map[string]bool{}
-	pending := map[string]Connector{}
+	pending := map[string]*Connector{}
 	if raw, err := readRegular(filepath.Join(h.Root, "imported", "manifest.json")); err == nil {
 		var im Manifest
 		if json.Unmarshal(raw, &im) == nil {
-			for _, c := range im.Connectors {
-				pending[c.ID] = c
+			for i := range im.Connectors {
+				pending[im.Connectors[i].ID] = &im.Connectors[i]
 			}
 			for _, k := range im.RequiredSecrets {
 				need[k] = true // office secrets the source had (its env vars)
@@ -240,41 +231,7 @@ func pluginBundle(h *hive.Hive, version string) (*bundle, error) {
 		}
 	}
 	for _, id := range ids {
-		c := conns[id]
-		e := Connector{ID: id, Type: c.Type, Command: c.Command, Args: SafeArgs(c.Args, &b.red), URL: SafeURL(c.URL), Agents: c.Agents, Note: b.red.Text(c.Note)}
-		for k, v := range c.Env {
-			e.EnvNames = append(e.EnvNames, k)
-			if strings.HasPrefix(v, "op://") {
-				if e.Refs == nil {
-					e.Refs = map[string]string{}
-				}
-				e.Refs[k] = v
-			} else {
-				need[k] = true
-			}
-		}
-		for k := range c.Headers {
-			e.HeaderNames = append(e.HeaderNames, k)
-			need[k] = true
-		}
-		// Names an import asked for and nobody set yet are still needed.
-		if prev, ok := pending[id]; ok {
-			for _, k := range prev.EnvNames {
-				if _, set := c.Env[k]; !set {
-					e.EnvNames = append(e.EnvNames, k)
-					need[k] = true
-				}
-			}
-			for _, k := range prev.HeaderNames {
-				if _, set := c.Headers[k]; !set {
-					e.HeaderNames = append(e.HeaderNames, k)
-					need[k] = true
-				}
-			}
-		}
-		sort.Strings(e.EnvNames)
-		sort.Strings(e.HeaderNames)
-		b.m.Connectors = append(b.m.Connectors, e)
+		b.m.Connectors = append(b.m.Connectors, exportConnector(id, conns[id], pending[id], &b.red, need))
 	}
 	for k := range need {
 		b.m.RequiredSecrets = append(b.m.RequiredSecrets, k)

@@ -314,33 +314,7 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 	if err := importMemory(h, stage, rename); err != nil {
 		warn("office memory not imported: %v", err)
 	}
-	conns := map[string]office.Connector{}
-	for _, c := range m.Connectors {
-		if !hive.NameRe.MatchString(c.ID) && !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`).MatchString(c.ID) {
-			warn("connector %q skipped: bad id", c.ID)
-			continue
-		}
-		oc := office.Connector{Command: c.Command, Args: c.Args, URL: c.URL, Type: c.Type, Note: c.Note}
-		for _, a := range c.Agents {
-			oc.Agents = append(oc.Agents, rename(a))
-		}
-		var missing []string
-		for _, k := range c.EnvNames {
-			if ref := c.Refs[k]; strings.HasPrefix(ref, "op://") {
-				if oc.Env == nil {
-					oc.Env = map[string]string{}
-				}
-				oc.Env[k] = ref
-			} else {
-				missing = append(missing, k)
-			}
-		}
-		missing = append(missing, c.HeaderNames...)
-		if len(missing) > 0 {
-			warn("connector %s needs secrets set here: %s (sb connector add %s ... again with them)", c.ID, strings.Join(missing, ", "), c.ID)
-		}
-		conns[c.ID] = oc
-	}
+	conns := importConnectors(m.Connectors, rename, warn)
 	if len(conns) > 0 {
 		if err := office.SaveConnectors(h, conns); err != nil {
 			return err

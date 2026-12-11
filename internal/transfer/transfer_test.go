@@ -22,6 +22,7 @@ const (
 	secretEnv    = "SUPERSECRET-env-value-0042"
 	secretHeader = "Bearer-hdr-secret-77781"
 	ghToken      = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	restToken    = "rest-secret-token-9988"
 )
 
 func write(t *testing.T, p, s string) {
@@ -61,7 +62,7 @@ func unpacked(t *testing.T, b []byte) map[string][]byte {
 
 func assertNoSecrets(t *testing.T, where string, b []byte) {
 	t.Helper()
-	for _, s := range []string{secretEnv, secretHeader, ghToken} {
+	for _, s := range []string{secretEnv, secretHeader, ghToken, restToken} {
 		if bytes.Contains(b, []byte(s)) {
 			t.Fatalf("%s holds a secret %q", where, s)
 		}
@@ -105,7 +106,8 @@ func makePluginOffice(t *testing.T, session string) (*hive.Hive, string) {
 	// A link in research must never be followed or carried.
 	_ = os.Symlink("/etc/passwd", filepath.Join(h.Root, "research", "passwd"))
 	if err := office.SaveConnectors(h, map[string]office.Connector{
-		"github": {Command: "npx", Args: []string{"-y", "gh-mcp", "--token", secretEnv}, Env: map[string]string{"GITHUB_TOKEN": secretEnv, "VAULT": "op://dev/gh/token"}, Agents: []string{"dev"}},
+		"github": {Command: "npx", Args: []string{"-y", "gh-mcp", "--token", secretEnv}, Env: map[string]string{"GITHUB_TOKEN": secretEnv, "VAULT": "op://dev/gh/token", "LOG_LEVEL": "debug"}, Agents: []string{"dev"}},
+		"api":    {Type: "rest", BaseURL: "https://api.example.com", Auth: "bearer", Token: restToken, Methods: []string{"GET"}},
 		"remote": {Type: "http", URL: "https://user:pw@mcp.example.com/x?api_key=" + secretEnv + "&v=1", Headers: map[string]string{"Authorization": secretHeader}},
 	}); err != nil {
 		t.Fatal(err)
@@ -153,7 +155,7 @@ func TestPluginRoundTrip(t *testing.T) {
 	if string(all["hive/tasks.json"]) == "" || !strings.Contains(string(all["hive/tasks.json"]), `"tasks"`) {
 		t.Errorf("tasks not canonical: %s", all["hive/tasks.json"])
 	}
-	if !reflect.DeepEqual(m.RequiredSecrets, []string{"Authorization", "GITHUB_TOKEN"}) {
+	if !reflect.DeepEqual(m.RequiredSecrets, []string{"Authorization", "GITHUB_TOKEN", "api token"}) {
 		t.Errorf("required secrets %v", m.RequiredSecrets)
 	}
 	dev := m.Agents[0]
@@ -187,8 +189,11 @@ func TestPluginRoundTrip(t *testing.T) {
 		t.Errorf("office %+v", o)
 	}
 	conns, _ := office.LoadConnectors(nh)
-	if c := conns["github"]; c.Env["VAULT"] != "op://dev/gh/token" || c.Env["GITHUB_TOKEN"] != "" || !reflect.DeepEqual(c.Agents, []string{"dev"}) {
+	if c := conns["github"]; c.Env["VAULT"] != "op://dev/gh/token" || c.Env["LOG_LEVEL"] != "debug" || c.Env["GITHUB_TOKEN"] != "" || !reflect.DeepEqual(c.Agents, []string{"dev"}) {
 		t.Errorf("github connector %+v", c)
+	}
+	if c := conns["api"]; c.BaseURL != "https://api.example.com" || c.Token != "" || c.Auth != "bearer" {
+		t.Errorf("api connector %+v", c)
 	}
 	if c := conns["remote"]; c.URL != "https://mcp.example.com/x?v=1" || len(c.Headers) != 0 {
 		t.Errorf("remote connector %+v", c)

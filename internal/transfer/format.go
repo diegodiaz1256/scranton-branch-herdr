@@ -136,9 +136,19 @@ type Connector struct {
 	URL         string            `json:"url,omitempty"`
 	EnvNames    []string          `json:"envNames,omitempty"`
 	HeaderNames []string          `json:"headerNames,omitempty"`
-	Refs        map[string]string `json:"refs,omitempty"`   // env name -> op:// reference
+	Refs        map[string]string `json:"refs,omitempty"`   // env name -> reference (op://, env:)
 	Agents      []string          `json:"agents,omitempty"` // agent ids; empty or "*" = everyone
 	Note        string            `json:"note,omitempty"`
+	// What sb also keeps (the app ignores it): the catalog preset, env and
+	// header values that are not secret, header references, the names whose
+	// values are secret, uv overrides and a REST integration's settings.
+	Preset       string            `json:"preset,omitempty"`
+	Values       map[string]string `json:"values,omitempty"`
+	HeaderValues map[string]string `json:"headerValues,omitempty"`
+	HeaderRefs   map[string]string `json:"headerRefs,omitempty"`
+	Secret       []string          `json:"secret,omitempty"`
+	UVOverrides  []string          `json:"uvOverrides,omitempty"`
+	Rest         *Rest             `json:"rest,omitempty"`
 }
 
 // Skill is an office skill by reference (reinstall it by name).
