@@ -137,6 +137,7 @@ func SandboxFor(kind string, unsafe bool) (string, error) {
 // already live is adopted, never started twice; a slow start is adopted,
 // not retried.
 func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
+	o.Role = hive.Clean(o.Role, 80) // shown in the sidebar and the roster
 	if o.Kind == "" {
 		o.Kind = "claude"
 	}
@@ -187,11 +188,7 @@ func displayName(name, role string, god bool) string {
 	if role == "" {
 		return name
 	}
-	d := name + " · " + role
-	if len(d) > 60 {
-		d = d[:60]
-	}
-	return d
+	return hive.Clean(name+" · "+role, 60) // cut by characters, never inside one
 }
 
 func otherAgentDirs(h *hive.Hive, self string) []string {

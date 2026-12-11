@@ -45,6 +45,8 @@ sb status                                # roster, herdr state, inbox
 sb memory search jwt
 sb connectors add github --agent jim --env GITHUB_TOKEN=... -- npx -y @modelcontextprotocol/server-github
 sb office list | open <name> | close     # offices of this herdr session
+sb fire jim                              # close its pane, archive its folder
+sb stop-all                              # stop every agent; data stays
 ```
 
 ### Offices
@@ -134,6 +136,14 @@ on the selected row:
 | s / c | shared memory / connectors |
 | x | stop every agent (confirm) |
 | q / Esc | close |
+
+The roster scrolls to keep the selection visible, columns follow the popup's
+width (narrow popups drop sandbox, then engine), and the key help wraps.
+
+Messages from you (`m`, the message actions, `sb send`) are one chat turn:
+newlines become spaces and text past 4000 characters is cut, with a
+warning. In every popup Esc cancels at once; folders accept `~` and paths
+relative to the focused pane's folder.
 
 ### Agent panes never drop to a shell
 

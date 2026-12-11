@@ -213,6 +213,9 @@ func layoutManage(nHires, nRows, nNotes, width, height int) manageLayout {
 	if height-fixed() < min(want, 3) {
 		l.showNotes = false
 	}
+	for height-fixed() < 1 && len(l.help) > 1 {
+		l.help = l.help[:len(l.help)-1] // a tiny popup: less help
+	}
 	l.rowsAvail = max(height-fixed(), 1)
 	l.promptRow = height - len(l.help)
 	return l
@@ -630,7 +633,7 @@ func cmdManage(args []string) error {
 			if !need() {
 				continue
 			}
-			text, ok := ask("Message to "+hive.Clean(r.Name, 32)+" (Enter sends, Esc cancels):")
+			text, ok := ask("Message to " + hive.Clean(r.Name, 32) + " (Enter sends, Esc cancels):")
 			if !ok {
 				continue
 			}
@@ -684,7 +687,7 @@ func cmdManage(args []string) error {
 				setStatus(name + " is " + r.State + ": restart it when it is idle")
 				continue
 			}
-			if !confirm("Restart "+hive.Clean(name, 32)+" and continue its session?") {
+			if !confirm("Restart " + hive.Clean(name, 32) + " and continue its session?") {
 				continue
 			}
 			// The supervisor starts it again, resumed, when the CLI exits.
@@ -697,7 +700,7 @@ func cmdManage(args []string) error {
 			if !need() {
 				continue
 			}
-			if !confirm("Fire "+hive.Clean(r.Name, 32)+"? Closes its pane and archives its folder.") {
+			if !confirm("Fire " + hive.Clean(r.Name, 32) + "? Closes its pane and archives its folder.") {
 				continue
 			}
 			if dst, err := office.Fire(c, h, r.Name); err != nil {
@@ -742,4 +745,9 @@ func cmdManage(args []string) error {
 }
 
 // col is a fixed-width column: cut to w-1 cells and one space of gutter.
-func col(s string, w int) string { return pad(s, w-1) + " " }
+func col(s string, w int) string {
+	if w <= 0 {
+		return "" // a hidden column
+	}
+	return pad(s, w-1) + " "
+}

@@ -16,8 +16,9 @@ and WSL, next to the herdr server.
    machines.
 2. `sb` adds only what herdr lacks, in one binary under ~15 MB that starts in
    milliseconds.
-3. No resident runtime other than one small `sb daemon` (Go, a few MB of
-   RAM). Everything else runs on demand: hooks, MCP, actions.
+3. No resident runtime: the router is `sb route`, run by herdr's
+   `[[events]]` hook on each agent state change. Everything runs on
+   demand: hooks, MCP, actions, popups.
 4. The on-disk hive layout and the agent-facing protocol stay compatible with
    Scranton Branch, so agents behave the same and the protocol docs can be
    reused.
@@ -28,14 +29,14 @@ and WSL, next to the herdr server.
 
 | Subcommand | Role | Replaces in Scranton Branch |
 |---|---|---|
-| `sb daemon` | Subscribes to herdr events over the socket. Routes hive mail outbox to inbox, wakes idle agents with `agent.prompt`, applies the breaker, reports sidebar metadata. Started by `[[startup]]`, with a pidfile so only one runs. | `hive.ts` router, `workerWake.ts`, `breaker.ts`, renderer `useHive` / queue delivery |
+| `sb route` | One router pass, run by the `[[events]]` hook on `pane.agent_status_changed` (`sb watch` without the plugin). Routes hive mail outbox to inbox, wakes idle agents with `agent.prompt`, reports sidebar metadata. No daemon. | `hive.ts` router, `workerWake.ts`, `breaker.ts`, renderer `useHive` / queue delivery |
 | `sb hook <provider> <event>` | Provider lifecycle hooks (Claude Code, Codex, Gemini, OpenCode...): PreToolUse tool guard, PostToolUse, Stop, UserPromptSubmit (mid-turn steer), session reporting to herdr (`pane.report_agent_session`). | Node hook shims (`cth-hook`...), `hooks.ts` HTTP hook server, `toolGuard.ts` |
 | `sb mcp` | A stdio MCP server each agent loads: hive tools (send, inbox, done, tasks), shared memory (remember, recall, search), hire request. | `listsMcp.ts`, `mcpGateway.ts` (for our own tools), `memory.ts` |
-| `sb agent hire/start/stop` | Creates a pane, writes the agent's config (hooks, MCP servers, role prompt), starts the CLI with `herdr agent start`, registers it in the hive. | `hire.ts`, `workerLaunch.ts`, `spawnAgentCore`, `pty.ts` |
+| `sb hire`, `sb restart`, `sb fire`, `sb stop-all`, `sb run` | Creates a pane, writes the agent's config (hooks, MCP servers, role prompt), starts the CLI with `herdr agent start`, registers it in the hive. | `hire.ts`, `workerLaunch.ts`, `spawnAgentCore`, `pty.ts` |
 | `sb orchestrator` | Starts the orchestrator agent (the GOD role) in its own pane with its protocol docs. | GOD boot in `useHive` |
-| `sb ui status\|memory\|connectors\|tasks` | Small ANSI views for herdr popups: agents and state, tasks, memory search, connectors. | Pro views (no office) |
-| `sb connectors` | Reads `connectors.toml` and writes each agent's MCP config (`.mcp.json`, Codex `config.toml`, etc.) so external connectors (GitHub, Slack, filesystem, any MCP server) load natively in the CLI. | `mcpServers.ts`, `integrations*.ts` |
-| `sb cost` | Reads provider transcripts (paths come from hook payloads) and totals cost per agent from a pricing table. | `transcript.ts`, `usage.ts`, `pricing.ts`, `db.ts` |
+| `sb manage`, `sb popup`, `sb status`, `sb memory`, `sb office`, `sb hires` | The Office: manage view and the small popups behind the plugin actions (`sb action <id>`): roster and state, offices, hire review, inbox, memory search, connectors. | Pro views (no office) |
+| `sb connectors` | Reads `connectors.json` and writes each agent's MCP config (`.mcp.json`, Codex `config.toml`, etc.) so external connectors (GitHub, Slack, filesystem, any MCP server) load natively in the CLI. | `mcpServers.ts`, `integrations*.ts` |
+| `sb cost` (not built) | Planned: provider transcripts to cost per agent. Deprioritised; see "Not done". | `transcript.ts`, `usage.ts`, `pricing.ts`, `db.ts` |
 
 Storage: plain files in the hive, plus one SQLite database (pure Go
 `modernc.org/sqlite`, no CGO) for memory (FTS5), cost and the event log.
@@ -67,38 +68,26 @@ platforms = ["linux", "macos"]
 command = ["./scripts/build.sh"]   # go build, or download a release binary
 
 [[startup]]
-command = ["./bin/sb", "daemon", "--ensure"]
+command = ["./bin/sb", "init"]          # silent: restores the sidebar view
 
-[[actions]]
-id = "orchestrator"
-title = "Start the orchestrator"
-contexts = ["workspace"]
-command = ["./bin/sb", "orchestrator"]
+[[events]]
+on = "pane.agent_status_changed"
+command = ["./bin/sb", "route"]         # the router: no daemon
 
-[[actions]]
+[[actions]]                             # one per id in `sb action`
+id = "manage"
+title = "Office: manage (roster, notes, per-agent actions)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "manage"]
+
+[[panes]]                               # popups opened by the actions
 id = "hire"
 title = "Hire an agent"
-contexts = ["workspace"]
-command = ["./bin/sb", "agent", "hire", "--interactive"]
-
-[[panes]]
-id = "status"
-title = "Office status"
 placement = "popup"
-command = ["./bin/sb", "ui", "status"]
-
-[[panes]]
-id = "memory"
-title = "Shared memory"
-placement = "popup"
-command = ["./bin/sb", "ui", "memory"]
-
-[[panes]]
-id = "connectors"
-title = "Connectors"
-placement = "popup"
-command = ["./bin/sb", "ui", "connectors"]
+command = ["./bin/sb", "hire", "--interactive"]
 ```
+
+The full, current manifest is `herdr-plugin.toml`.
 
 ## Lessons from the field report (build them in from day one)
 
@@ -109,7 +98,7 @@ command = ["./bin/sb", "ui", "connectors"]
 - Mid-turn mail: delivered through the UserPromptSubmit/PostToolUse steer,
   never typed into a busy pane.
 - Hook availability: the hook is the `sb` binary itself, run locally, so it
-  has no network hop or single bridge to clog. If the daemon is down, the
+  has no network hop or single bridge to clog. If the router is not running, the
   guard still decides locally.
 - Probes: a timeout is "could not check", never "not installed".
 - Hire: one agent id per hire request. A slow start is adopted, not orphaned
@@ -121,15 +110,15 @@ command = ["./bin/sb", "ui", "connectors"]
 1. Repo, Go module, `sb` skeleton, herdr socket client (NDJSON, request/
    response plus `events.subscribe`), tests against an isolated
    `herdr --session sbtest`.
-2. `sb agent hire/start` and `sb orchestrator`: panes, per-agent config,
+2. `sb hire` and `sb orchestrator`: panes, per-agent config,
    herdr agent start, registry.
-3. Hive: mail format compatible with Scranton Branch, `sb daemon` router,
+3. Hive: mail format compatible with Scranton Branch, `sb route` router,
    wake via `agent.prompt`, sidebar metadata.
 4. `sb hook` for Claude Code first (PreToolUse guard, Stop, UserPromptSubmit
    steer), then Codex, Gemini, OpenCode.
 5. `sb mcp`: hive tools and shared memory (SQLite FTS5).
-6. `sb connectors` and `sb cost` with the breaker.
-7. `sb ui` popups, manifest, `scripts/build.sh`, README, install with
+6. `sb connectors` (`sb cost` and the breaker: not built).
+7. Popups and `sb manage`, manifest, `scripts/build.sh`, README, install with
    `herdr plugin link`.
 
 ## Open risks

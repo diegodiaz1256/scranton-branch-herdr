@@ -22,6 +22,8 @@ func registerAgentCmds() {
 	register("hire", "start a sandboxed hive agent in its own herdr pane", cmdHire)
 	register("orchestrator", "start the orchestrator (god) agent", cmdOrchestrator)
 	register("sandbox", "show which OS sandbox agents would get here", cmdSandbox)
+	register("fire", "fire an agent: close its pane, archive its folder (sb fire <name>)", cmdFire)
+	register("stop-all", "stop every agent of the office; folders, mail and memory stay", cmdStopAll)
 }
 
 // openHive opens the hive of the office this command is for (officeRoot).
@@ -347,5 +349,37 @@ func sandboxRun(name string, rest []string) error {
 		}
 		return err
 	}
+	return nil
+}
+
+func cmdFire(args []string) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New("usage: sb fire <name>")
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	dst, err := office.Fire(c, h, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s fired, archived in %s\n", args[0], dst)
+	return nil
+}
+
+func cmdStopAll(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: sb stop-all")
+	}
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	stopped, err := office.StopAll(c, h)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("stopped %d agent(s) of office %s: %s\n", len(stopped), h.Name(), strings.Join(stopped, ", "))
 	return nil
 }

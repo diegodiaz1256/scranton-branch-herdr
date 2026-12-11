@@ -12,7 +12,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -105,10 +104,7 @@ func openOffice(c *herdr.Client, name, project, ws string, god bool) (*hive.Hive
 		return nil, "", errors.New("office name must match [a-z][a-z0-9_-]{0,31}")
 	}
 	if project != "" {
-		abs, err := filepath.Abs(project)
-		if err != nil {
-			return nil, "", err
-		}
+		abs := expandPath(project, "") // ~ too, when it reached us unexpanded
 		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
 			return nil, "", fmt.Errorf("project %s is not a folder", abs)
 		}
@@ -198,22 +194,39 @@ func officePicker(c *herdr.Client, in *bufio.Reader, ws, cwd, then string) bool 
 	list := hive.ListOffices(s)
 	name, project := "", ""
 	if strings.EqualFold(line, "n") {
-		fmt.Print("office name ([a-z][a-z0-9_-]{0,31}): ")
-		if name, ok = readLine(in); !ok {
-			return false
+		for {
+			fmt.Print("office name ([a-z][a-z0-9_-]{0,31}): ")
+			if name, ok = readLine(in); !ok {
+				return false
+			}
+			if hive.NameRe.MatchString(name) {
+				break
+			}
+			fmt.Printf("  %q: use a lowercase letter, then up to 31 of a-z 0-9 _ -\n", name)
 		}
+		base := cwd // relative folders are relative to the pane's folder
 		if home, _ := os.UserHomeDir(); cwd == home {
 			cwd = ""
 		}
-		fmt.Printf("project folder [%s]: ", cwd)
-		project, _ = readLine(in)
-		if project == "" {
-			project = cwd
-		}
-		if project == "" {
-			fmt.Println("a project folder is required")
-			pause(in)
-			return false
+		for {
+			fmt.Printf("project folder (~ and relative paths are fine) [%s]: ", cwd)
+			l, ok := readInput(in)
+			if !ok {
+				return false
+			}
+			if l == "" {
+				l = cwd
+			}
+			if l == "" {
+				fmt.Println("  a project folder is required")
+				continue
+			}
+			project = expandPath(l, base)
+			if st, err := os.Stat(project); err != nil || !st.IsDir() {
+				fmt.Printf("  %s is not a folder\n", project)
+				continue
+			}
+			break
 		}
 		if hive.OfficeExists(s, name) {
 			fmt.Printf("office %s exists: opening it\n", name)
@@ -247,6 +260,9 @@ func officePicker(c *herdr.Client, in *bufio.Reader, ws, cwd, then string) bool 
 		return false
 	}
 	toast(c, "Office "+name+" open", msg)
+	if then == "manage" {
+		os.Setenv("SB_OFFICE", h.Name()) // the view runs next, in this popup
+	}
 	if then != "" && then != "open" && then != "manage" {
 		os.Setenv("SB_OFFICE", h.Name())
 		if err := runAction(c, h, then, pluginCtx{FocusedPaneCwd: cwd, WorkspaceID: ws}); err != nil {

@@ -43,7 +43,7 @@ func cmdHires(args []string) error {
 			return err
 		}
 		_, _ = office.RouteAndWake(c, h)
-		fmt.Printf("%s hired: pane %s, %s, sandbox %s\n", res.Name, res.Pane, res.Status, res.Sandbox)
+		fmt.Printf("%s hired: pane %s, %s, sandbox %s\n", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
 		return nil
 	case "reject":
 		if len(args) < 1 {

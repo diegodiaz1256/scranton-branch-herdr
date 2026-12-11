@@ -226,8 +226,8 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			continue
 		}
 		_ = c.ReportMetadata(s.Pane, map[string]any{
-			"display_agent": displayName(n, s.Opts.Role, s.Opts.Orchestrator),
-			"tokens":        map[string]any{"sb_role": orDefault(s.Opts.Role, "agent"), "sb_sandbox": roleSandbox(h, n)},
+			"display_agent": displayName(n, hive.Clean(s.Opts.Role, 80), s.Opts.Orchestrator),
+			"tokens":        map[string]any{"sb_role": orDefault(hive.Clean(s.Opts.Role, 80), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
 		if s.Kind != "claude" && s.Prompt != "" {
 			_ = c.AgentPrompt(s.Pane, s.Prompt, 0)
