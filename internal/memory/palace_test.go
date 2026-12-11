@@ -498,3 +498,43 @@ func TestOpenReadSeesFreshMemory(t *testing.T) {
 		t.Fatal(err, items)
 	}
 }
+
+// Inside the sandbox the palace is read-only and mempalace cannot open it:
+// the search runs on a private copy, made once per mine pass.
+func TestSandboxedSearchUsesSnapshot(t *testing.T) {
+	isolatedHome(t, true)
+	log := fakeMempalace(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	h := newHive(t, "jim")
+	_ = os.WriteFile(filepath.Join(h.AgentDir("jim"), "memory.md"), []byte("JWT signed with RS256"), 0o644)
+	if _, err := MinePass(h, OpenPalace(h.Root)); err != nil {
+		t.Fatal(err)
+	}
+	pal := PalacePath(h.Root)
+	_ = os.Symlink("/etc/passwd", filepath.Join(pal, "planted"))
+	if err := os.Chmod(pal, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(pal, 0o755)
+	if writable(pal) {
+		t.Skip("running as root")
+	}
+	for i := 0; i < 2; i++ {
+		a, err := Query(h.Root, "jwt", 5)
+		if err != nil || a.Mode != ModeSemantic || len(a.Items) != 1 || a.Items[0].Source != "agents/jim/memory.md" {
+			t.Fatalf("%v %+v", err, a)
+		}
+	}
+	snaps, _ := filepath.Glob(filepath.Join(tmp, "sb-palace-*"))
+	if len(snaps) != 1 {
+		t.Fatal("one snapshot per mine pass", snaps)
+	}
+	if _, err := os.Lstat(filepath.Join(snaps[0], "planted")); err == nil {
+		t.Fatal("a link was copied")
+	}
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), "search offline=1 model=minilm palace="+snaps[0]) {
+		t.Fatalf("searched the office palace, not the copy:\n%s", calls)
+	}
+}

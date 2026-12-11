@@ -112,7 +112,11 @@ func Query(root, q string, limit int) (Answer, error) {
 		return a, err
 	}
 	if a.Mode == ModeSemantic {
-		hits, serr := p.Search(q, limit, "")
+		var hits []Hit
+		sp, serr := searchPath(root, p.Path)
+		if serr == nil {
+			hits, serr = (&Palace{Bin: p.Bin, Path: sp, Model: p.Model}).Search(q, limit, "")
+		}
 		if serr != nil {
 			a.Mode, a.Label = ModeKeyword, "keyword search (semantic search failed)"
 			a.Note = serr.Error()
@@ -191,10 +195,21 @@ func hitsToItems(root string, hits []Hit) []Item {
 				}
 			}
 		}
-		if m := rememberedHead.FindStringSubmatch(h.Text); m != nil {
+		if loc := rememberedHead.FindStringSubmatchIndex(h.Text); loc != nil {
+			m := rememberedHead.FindStringSubmatch(h.Text)
 			it.ID, _ = strconv.ParseInt(m[1], 10, 64)
 			it.Created = m[2]
 			it.Source = "memory.db"
+			// The note itself, without the "# Remembered by" / "## #id · day" headings.
+			body := h.Text[loc[1]:]
+			if _, rest, ok := strings.Cut(body, "\n"); ok {
+				body = rest
+			} else {
+				body = strings.TrimLeft(body, " ·")
+			}
+			if b := strings.TrimSpace(body); b != "" {
+				it.Text = b
+			}
 		}
 		it.Agent = hive.Clean(it.Agent, 32)
 		out = append(out, it)

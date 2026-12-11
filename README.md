@@ -398,6 +398,9 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
   sandbox-exec, `memory_remember` queues the note in the agent's own
   `memory-outbox/`, and the router files it into `memory.db` with the
   folder's owner as author. Claude Code agents write it directly.
+  MemPalace cannot open a read-only palace either, so a sandboxed search
+  runs on a private copy in the agent's own temp folder, refreshed once per
+  mine pass (up to 512 MB; links are not copied).
 - **Cleanup**: MemPalace renames a suspect segment aside
   (`<uuid>.drift-<stamp>`) and never deletes it. Every pass removes the old
   copies and keeps the newest two and anything under 10 minutes old.
