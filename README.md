@@ -163,64 +163,43 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `stop-all` | workspace | Confirm, then closes every agent's pane (folders and mail stay) |
 | `review-hires` | workspace | Opens Office: manage on the pending hire requests |
 
-### Office: manage
+### Office: manage (and Office: dashboard)
 
-A large popup (`sb manage`), refreshed every second, for the focused
-workspace's office (its name in the header; the picker first if there is
-none): the roster (god first;
-agent, role, engine/model, state including `offline`, `HALTED` (by you),
-`breaker` (the cost breaker's halt) and `limited` (a usage limit), unread
-mail plus queued chat, cost today with the breaker's state, sandbox,
-current task) and the latest messages for you. Keys
-on the selected row:
+One full-screen TUI (Bubble Tea) for the focused workspace's office (the
+picker first if there is none), laid out like the app: a header (office,
+workspace, agents working / idle / halted, today's cost, your unread
+mail), a sidebar of views, bordered panels and the view's keys in the
+footer. `Office: manage` (prefix+d, Alt+Q) opens it as a popup;
+`Office: dashboard` (Alt+D) as a herdr tab of its own (live; Enter focuses
+an agent and the tab stays open). When an agent files a hire request the
+same program opens on Hires and closes once every request is decided.
 
-| Key | Does |
-|---|---|
-| ↑ ↓ / j k | select |
-| Enter | focus the agent's pane (the popup closes; the dashboard stays) |
-| 1-4 / Tab | switch view: Agents, Activity, Conversations, Tasks & Deliverables |
-| m | message: typed into its session as chat; offline agents start first |
-| t | steer: a one-line note it gets mid-turn, before its mail (idle: its next prompt) |
-| h | halt its turn (it stays up; HALTED); on a HALTED row, unhalt (the breaker's halt stays) |
-| i | its inbox |
-| r | offline: restart, resuming the session; idle: restart and continue (confirm) |
-| f | fire (confirm) |
-| a / o | hire / start or resume the orchestrator |
-| O | switch office (the picker) |
-| s / c | shared memory / connectors |
-| x | stop every agent (confirm) |
-| q / Esc | close |
+Everything works by key **and** by mouse: click the sidebar, a row, a
+card, a button (each shows its key, e.g. `h Halt`); right-click an agent
+for its menu; the wheel scrolls what is under it; a click outside a
+dialog closes it. `:` or Ctrl+K opens a command palette with every action
+(type to filter), `?` the full key list.
 
-The roster scrolls to keep the selection visible, columns follow the popup's
-width (narrow popups drop sandbox, then cost, then engine), and the key help wraps.
+| View (1-9, Tab) | Shows | Keys |
+|---|---|---|
+| 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `HALTED` by you, `breaker`, `limited`, `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire |
+| 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
+| 3 Conversations | hive mail threads (open / answered / info, ★ with you) and the selected thread as message bubbles, with a reply box | Enter read · r reply as you · ← back |
+| 4 Tasks | `tasks.json` as a board: Doing, Blocked, To do, Done | ←→ column · ↑↓ card · Enter all fields |
+| 5 Deliverables | files under `research/`, newest first, with a preview | Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder |
+| 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
+| 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
+| 8 Memory | the shared memory, newest first, with a search box | / search · Enter read |
+| 9 Connectors | the office's MCP servers | n add · d remove |
 
-### Office: dashboard (and the views of Office: manage)
+Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
+own worktree), `o` start the orchestrator, `O` switch office, `s` memory,
+`c` connectors, `x` stop every agent (confirm), `q` / Esc close.
 
-`Office: manage` (prefix+d, a popup) and `Office: dashboard` (the same view
-in a herdr tab of its own, live; Enter focuses an agent and the tab stays
-open, `q` closes it) have four views, switched with `1`-`4` or Tab /
-Shift-Tab:
-
-1. **Agents**: the roster above. While an agent works, its TASK cell shows
-   what it does now (`▸ Bash go test ./... · 2m13s`: the current tool and
-   its file, command or pattern, and how long the turn has run). Below the
-   roster, the selected agent: what it does, the last line it said (for
-   engines without hooks, the last line of its screen) and its last mail
-   each way.
-2. **Activity**: every agent's turns, tool calls, refusals and mail, newest
-   first. Enter focuses that agent, `m` messages it.
-3. **Conversations**: hive mail grouped by conversation: status (`open`:
-   a request, query or proposal nobody answered yet; `answered`; `info`),
-   when, who asked whom, how many messages, subject; ★ marks threads with
-   you. Enter reads the whole thread (scroll with ↑↓, PgUp/PgDn), `r`
-   replies as you, in the thread (an answer to a question, else a request).
-4. **Tasks & Deliverables**: the cards of `tasks.json` (doing, blocked,
-   todo, backlog, done, cancelled; owner, priority) and the files under
-   `research/`, newest first. Enter on a card shows all its fields; on a
-   file opens it in a pane beside (`$PAGER`, `less` by default; `q` closes
-   it). `.html`, `.pdf` and images open with the desktop app (`wslview`,
-   `explorer.exe` from WSL, `xdg-open`, `open`); `o` does that for any
-   file, `d` opens the file's folder.
+Colors are the app's tokens (maroon, gold, the status colors) with 256-
+and 16-color fallbacks; `NO_COLOR=1` turns color off and the view reads
+by its markers. `sb manage --plain` (or `SB_PLAIN=1`) keeps the previous
+line view for one release; piped, `sb manage` prints one plain frame.
 
 The activity comes from each agent's hook: `sb hook` appends one line per
 prompt, tool call, refusal and stop to `agents/<name>/activity.jsonl` in

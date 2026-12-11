@@ -130,11 +130,8 @@ func (m *tuiModel) roleOf(name string) (string, string) {
 
 // sidebarW: full names when there is room, else icons only.
 func sidebarW(w int) int {
-	switch {
-	case w >= 120:
+	if w >= 100 {
 		return 24
-	case w >= 96:
-		return 21
 	}
 	return 7
 }
@@ -212,6 +209,9 @@ func (m *tuiModel) header(W int) string {
 	// Drop parts that do not fit: help, then the counts.
 	if vw(left)+vw(mid)+vw(right) > W {
 		right = pal
+	}
+	if vw(left)+vw(mid)+vw(right) > W {
+		mid = on(colWorking).Render(fmt.Sprintf("●%d", working)) + stHeader.Render(" ") + on(colSuccess).Render(fmt.Sprintf("○%d", idle)) + sep + cost + sep + inbox
 	}
 	if vw(left)+vw(mid)+vw(right) > W {
 		mid = cost + sep + inbox
@@ -613,7 +613,7 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 	doing := ""
 	if d := n.doing(m.clock); d != "" {
 		doing = fg(colWorking).Render("▸ " + hive.Clean(d, 200))
-	} else if !n.ToolAt.IsZero() {
+	} else if !n.ToolAt.IsZero() && n.Tool != "" {
 		doing = stDim.Render("last " + hive.Clean(n.Tool, 40) + " " + ago(n.ToolAt, m.clock))
 	}
 	engine := hive.Clean(r.Engine, 40)
@@ -965,7 +965,11 @@ func (m *tuiModel) viewTasks(x0, y0, w, h int) []string {
 			card := []string{bar + stBold.Render(tl[0]), bar + tl[1], bar + stFaint.Render(meta)}
 			if ci == m.taskCol && i == m.taskRow[ci] {
 				for j := range card {
-					card[j] = stSel.Render(fit(ansiStrip(card[j]), inner))
+					plain := ansiStrip(card[j])
+					if noColor() {
+						plain = "▶" + strings.TrimPrefix(plain, "▌")
+					}
+					card[j] = stSel.Render(fit(plain, inner))
 				}
 			}
 			m.z.add(x+1, y0+1+len(body), cwid-2, 3, "card:"+itoa(ci)+":"+itoa(i))
