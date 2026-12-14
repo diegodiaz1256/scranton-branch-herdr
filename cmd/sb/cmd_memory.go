@@ -18,6 +18,9 @@ const memoryUsage = "usage: sb memory [status [--json] | search <query> | add <t
 // runMemory is `sb memory`: the shared memory from a terminal (and the
 // background mine pass the router starts).
 func runMemory(args []string) error {
+	if len(args) == 0 && !plainUI() {
+		return popupTUI("memory", "", "")
+	}
 	_, h, err := openHive()
 	if err != nil {
 		return err

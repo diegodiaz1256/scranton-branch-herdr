@@ -91,6 +91,9 @@ func cmdInit(args []string) error {
 }
 
 func cmdStatus(args []string) error {
+	if len(args) > 0 && args[0] == "--wait" && !plainUI() {
+		return popupTUI("status", "", "")
+	}
 	c, h, err := openHive()
 	if err != nil {
 		return err

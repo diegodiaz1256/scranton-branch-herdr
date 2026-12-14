@@ -36,6 +36,8 @@ var (
 	colLilac     = tc("#9482D3", "140", "5")
 	colPeach     = tc("#D99168", "173", "3")
 	colSelBg     = tc("#3A1A26", "236", "8")
+	colField     = tc("#2B2035", "235", "0")
+	colFieldOn   = tc("#4A3A55", "239", "8")
 	colPanelEdge = tc("#4A3A55", "239", "8")
 )
 
@@ -140,4 +142,12 @@ func clip(s string, w int) string {
 		return ansi.Truncate(s, w, "…")
 	}
 	return s
+}
+
+// lipStyleFor: a list line's text, bold and bright while it is new.
+func lipStyleFor(isNew bool) lipgloss.Style {
+	if isNew {
+		return stCream.Bold(true)
+	}
+	return lipgloss.NewStyle()
 }

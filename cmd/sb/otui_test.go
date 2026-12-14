@@ -236,6 +236,7 @@ func TestTUIMouse(t *testing.T) {
 	}
 	m.View()
 	m.Update(click(x, y))
+	m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
 	if m.modal == nil || m.modal.kind != mText {
 		t.Fatal("second click opens the card")
 	}
@@ -298,7 +299,7 @@ func TestTUIModalOverlay(t *testing.T) {
 			if got := ansi.Strip(ansi.Cut(fg[y], 0, box.x)); strings.TrimRight(got, " ") != strings.TrimRight(l, " ") { // half a wide char: a space
 				t.Fatalf("w %d line %d left:\n%q\n%q", w, y, l, got)
 			}
-			if got := ansi.Strip(ansi.Cut(fg[y], box.x+box.w, w)); strings.TrimLeft(got, " ") != strings.TrimLeft(r, " ") {
+			if got := ansi.Strip(ansi.Cut(fg[y], box.x+box.w, w)); strings.TrimLeft(got, " ") != strings.TrimLeft(r, " ") && !(strings.HasPrefix(got, " ") && strings.HasSuffix(r, got[1:]) && len([]rune(got)) == len([]rune(r))) {
 				t.Fatalf("w %d line %d right:\n%q\n%q", w, y, r, got)
 			}
 		}

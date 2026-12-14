@@ -133,6 +133,9 @@ func cmdHire(args []string) error {
 		fs.PrintDefaults()
 	}
 	if len(args) > 0 && args[0] == "--interactive" {
+		if !plainUI() {
+			return popupTUI("hire", "", "")
+		}
 		return interactiveHire()
 	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {

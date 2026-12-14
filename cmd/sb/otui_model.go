@@ -8,14 +8,12 @@ package main
 // a second; herdr calls run in tea.Cmds, never in Update.
 
 import (
-	"bufio"
 	"fmt"
-	"io"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -77,7 +75,12 @@ func (z *zones) at(x, y int, prefix string) string {
 // tuiOpts: the entry point. dash: the dashboard tab (Enter focuses and
 // stays open). hires: the hire-review popup (opens on Hires, ignores keys
 // for its first moments, closes once every request is decided).
-type tuiOpts struct{ dash, hires bool }
+// mode (otui_solo.go): the dialog or view a popup is for, with the agent it
+// is about; then: the action to go on with once an office is open.
+type tuiOpts struct {
+	dash, hires        bool
+	mode, target, then string
+}
 
 // tuiModel is the whole program state.
 type tuiModel struct {
@@ -99,8 +102,13 @@ type tuiModel struct {
 	// its scroll (-1: the newest) and the reply box.
 	convOpen bool
 	convTop  int
-	reply    textinput.Model
+	convMax  int // the last convTop that still scrolls (set on draw)
+	reply    textarea.Model
 	replying bool
+	replyTo  string // the thread the reply box is for
+	// Deliverables: the preview (focused: the arrows scroll it).
+	prevOpen         bool
+	prevTop, prevMax int
 	// Memory: the search box and the results.
 	memIn      textinput.Model
 	memFocus   bool
@@ -112,10 +120,11 @@ type tuiModel struct {
 	memMode    string // semantic | keyword (the badge)
 	memLabel   string
 	memNote    string
-	feedTop    int
-	previews   map[string][]string
+	previews   map[string]preview
 	w, ht      int
 	status     string
+	bad        bool // the status is an error
+	statusAt   time.Time
 	modal      *modal
 	z          *zones
 	clock      time.Time
@@ -125,35 +134,52 @@ type tuiModel struct {
 	started    time.Time
 	inflight   int // approvals running
 	loadedOnce bool
+	again      bool   // load once more after the running one
+	project    string // the office's folder
+	// What to select once the data has it: a thread just started, a card
+	// just changed, the first unread conversation.
+	wantThread, wantCard string
+	wantUnread           bool
+	drag                 string // the card under the pressed button
+	dragOpen             bool   // letting it go where it was opens it
+
+	// A popup with one dialog (otui_solo.go).
+	solo, busy   bool
+	mode, target string
+	then, after  string
+	last         *modal // the form that was sent, for a retry
+	off          officesView
 
 	// Skills (otui_skills.go).
 	sk skillsView
 }
 
 func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiModel {
-	m := &tuiModel{c: c, h: h, ctx: ctx, dash: dash, z: &zones{}, previews: map[string][]string{}, status: "ready · ? help · : actions", convTop: -1, w: 100, ht: 30, clock: time.Now()}
-	m.reply = textinput.New()
-	m.reply.Prompt = "› "
-	m.reply.Placeholder = "reply as you (r or click, Enter sends, Esc cancels)"
-	m.reply.CharLimit = 4000
+	m := &tuiModel{c: c, h: h, ctx: ctx, dash: dash, z: &zones{}, previews: map[string]preview{}, convTop: -1, w: 100, ht: 30, clock: time.Now()}
+	m.reply = newArea("", "your answer")
 	m.memIn = textinput.New()
 	m.memIn.Prompt = "⌕ "
-	m.memIn.Placeholder = "search the shared memory (/ or click, Enter searches)"
+	m.memIn.Placeholder = "search what the office knows"
 	if h != nil {
 		m.ld = newLoader(c, h)
 		m.d.Session = h.Name()
+		m.project = h.Office().Project
 	}
 	return m
 }
 
 type tickMsg time.Time
 
-// statusMsg sets the status line; reload reads the office again.
+// statusMsg is how an action ended: the status line; reload reads the
+// office again.
 type statusMsg struct {
-	text   string
-	reload bool
-	quit   bool
-	op     bool // an approval ended
+	text         string
+	reload       bool
+	quit         bool
+	op           bool   // an approval ended
+	fail         bool   // it did not work: text says why
+	thread, card string // select this conversation, this task
+	report       *modal // the outcome, worth a dialog
 }
 
 // fireMsg: an agent was fired; its worktree may be removed next.
@@ -161,18 +187,26 @@ type fireMsg struct {
 	name, branch, text string
 }
 
-// execDoneMsg: a legacy dialog (inbox, office picker) is closed.
-type execDoneMsg struct{ reopen bool }
-
 func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
 
 func (m *tuiModel) Init() tea.Cmd {
-	return tea.Batch(m.reload(), tick())
+	cmds := []tea.Cmd{m.reload(), tick()}
+	if m.mode != "" {
+		cmds = append(cmds, m.start(m.mode, m.target))
+	} else if m.h == nil && m.c != nil {
+		c := m.c
+		cmds = append(cmds, func() tea.Msg { return loadOffices(c) })
+	}
+	return tea.Batch(cmds...)
 }
 
 // reload starts a load unless one runs.
 func (m *tuiModel) reload() tea.Cmd {
-	if m.ld == nil || m.loading {
+	if m.ld == nil {
+		return nil
+	}
+	if m.loading {
+		m.again = true
 		return nil
 	}
 	m.loading = true
@@ -241,23 +275,36 @@ func (m *tuiModel) moveSel(d int) {
 	case navTasks:
 		m.taskRow[m.taskCol] += d
 	case navConvs:
+		if m.convOpen {
+			m.scrollConv(d)
+			return
+		}
 		m.sel[navConvs] += d
 		m.convTop = -1
+	case navDelivs:
+		if m.prevOpen {
+			m.prevTop = clampInt(clampInt(m.prevTop, 0, m.prevMax)+d, 0, m.prevMax)
+			return
+		}
+		m.sel[navDelivs] += d
+		m.prevTop = 0
 	default:
 		m.sel[m.nav] += d
 	}
 	m.clampSel()
-	if m.nav == navDelivs {
-		m.ensurePreview()
-	}
 }
 
 func (m *tuiModel) setNav(n int) tea.Cmd {
 	m.nav = clampInt(n, 0, nNav-1)
-	m.convOpen, m.replying = false, false
+	m.convOpen, m.replying, m.prevOpen = false, false, false
 	m.reply.Blur()
-	if m.nav == navDelivs {
-		m.ensurePreview()
+	if m.nav == navTasks && m.selCard() == nil {
+		for i, col := range m.kanban() { // an empty column is no place to start
+			if len(col) > 0 {
+				m.taskCol = i
+				break
+			}
+		}
 	}
 	if m.nav == navSkills {
 		m.loadSkills()
@@ -267,29 +314,6 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 		return memCmd(m.h, "")
 	}
 	return nil
-}
-
-func (m *tuiModel) ensurePreview() {
-	i := m.sel[navDelivs]
-	if i >= len(m.d.Delivs) || m.h == nil {
-		return
-	}
-	p := m.d.Delivs[i].Path
-	if _, ok := m.previews[p]; !ok {
-		switch strings.ToLower(fileExt(p)) {
-		case ".html", ".htm":
-			m.previews[p] = htmlPreview(p, 400)
-			return
-		case ".png", ".jpg", ".jpeg", ".gif":
-			m.previews[p] = imagePreview(p, max(m.w*45/100-4, 10), max(m.ht-8, 4))
-			return
-		}
-		if isRich(p) {
-			m.previews[p] = []string{"(" + strings.TrimPrefix(strings.ToLower(fileExt(p)), ".") + " file: Enter or o opens it with the system app)"}
-		} else {
-			m.previews[p] = filePreview(m.h.Root, p, 200)
-		}
-	}
 }
 
 func fileExt(p string) string {
@@ -304,55 +328,117 @@ func (m *tuiModel) typing() bool {
 	return (m.nav == navConvs && m.replying) || (m.nav == navMemory && m.memFocus)
 }
 
+// Update handles one message; a popup with nothing left to ask closes.
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	was := m.status
+	cmd := m.update(msg)
+	if m.status != was {
+		m.statusAt = m.clock
+	}
+	if m.solo && m.modal == nil && !m.busy {
+		return m, tea.Quit
+	}
+	return m, cmd
+}
+
+func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.ht = msg.Width, msg.Height
-		return m, nil
 	case tickMsg:
 		m.clock = time.Time(msg)
-		return m, tea.Batch(m.reload(), tick())
+		if m.solo { // one dialog: what it needs was read at the start
+			return tick()
+		}
+		return tea.Batch(m.reload(), tick())
 	case dataMsg:
 		if msg.gen != m.gen {
-			return m, nil
+			return nil
 		}
 		m.loading = false
-		m.d = msg.d
-		m.loadedOnce = true
-		m.clampSel()
+		m.setData(msg.d)
+		var cmd tea.Cmd
+		if m.wantUnread {
+			m.wantUnread = false
+			if m.d.HumanUnread > 0 {
+				cmd = m.nextUnread()
+			}
+		}
 		if m.hiresMode && len(m.d.Hires) == 0 && m.inflight == 0 && m.modal == nil {
-			return m, tea.Quit
+			return tea.Quit
 		}
-		if m.nav == navDelivs {
-			m.ensurePreview()
+		if m.again {
+			m.again = false
+			return tea.Batch(cmd, m.reload())
 		}
-		return m, nil
+		return cmd
 	case statusMsg:
-		m.status = msg.text
+		m.status, m.bad = msg.text, msg.fail
 		if msg.op {
 			m.inflight = max(m.inflight-1, 0)
 		}
 		if msg.quit {
-			return m, tea.Quit
+			return tea.Quit
+		}
+		if msg.thread != "" {
+			m.wantThread = msg.thread
+		}
+		if msg.card != "" {
+			m.wantCard = msg.card
+		}
+		if m.solo {
+			return m.soloDone(msg)
+		}
+		if msg.report != nil {
+			m.modal = msg.report
 		}
 		if msg.reload {
-			return m, m.reload()
+			return m.reload()
 		}
-		return m, nil
 	case fireMsg:
-		m.status = msg.text
-		if msg.branch != "" {
-			name := msg.name
-			m.modal = newConfirm("Remove worktree", "Remove worktree "+hive.Clean(msg.branch, 80)+"? Its branch stays.", func(m *tuiModel) tea.Cmd {
-				return m.run(func() statusMsg {
-					if err := office.RemoveWorktree(m.h, name, false); err != nil {
-						return statusMsg{text: "worktree kept: " + err.Error()}
-					}
-					return statusMsg{text: name + " fired; worktree removed (branch kept)", reload: true}
-				})
-			})
+		m.status, m.bad, m.busy = msg.text, false, false
+		if msg.branch == "" {
+			if m.solo {
+				return m.soloDone(statusMsg{text: msg.text})
+			}
+			return m.reload()
 		}
-		return m, m.reload()
+		name := msg.name
+		m.modal = newConfirm("Remove worktree", msg.name+" is fired. Remove its worktree "+hive.Clean(msg.branch, 80)+" too? The branch stays.", func(m *tuiModel) tea.Cmd {
+			return m.run(func() statusMsg {
+				if err := office.RemoveWorktree(m.h, name, false); err != nil {
+					return failed("worktree kept: " + err.Error())
+				}
+				return statusMsg{text: name + " fired; worktree removed (branch kept)", reload: true}
+			})
+		})
+		return m.reload()
+	case officesMsg:
+		sel := ""
+		if o := m.selOffice(); o != nil {
+			sel = o.Name
+		}
+		m.off.officesMsg = msg
+		if !m.off.loaded && sel == "" {
+			sel = msg.live
+		}
+		m.off.loaded = true
+		m.off.sel = clampInt(m.off.sel, 0, max(len(msg.list)-1, 0))
+		for i, o := range msg.list {
+			if o.Name == sel {
+				m.off.sel = i
+			}
+		}
+		if m.h == nil && m.mode == "" && m.modal == nil && len(msg.list) > 0 {
+			m.showOffices("")
+		}
+	case appOfficesMsg:
+		if md := m.modal; md != nil && md.tag == "import" {
+			md.items = m.importItems(msg.list, true)
+			md.msel = min(md.msel, max(len(md.shown())-1, 0))
+		}
+	case officeMsg:
+		return m.opened(msg)
 	case memMsg:
 		m.memItems, m.memTotal, m.memErr = msg.items, msg.total, ""
 		m.memMode, m.memLabel, m.memNote = msg.mode, msg.label, msg.note
@@ -360,26 +446,92 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.memErr = msg.err.Error()
 		}
 		m.clampSel()
-		return m, nil
-	case execDoneMsg:
-		if msg.reopen {
-			if c2, h2, err := openHive(); err == nil {
-				m.c, m.h = c2, h2
-				m.gen++
-				m.ld, m.loading = newLoader(c2, h2), false
-				m.d = tuiData{Session: h2.Name()}
-				m.sel = [nNav]int{}
-				m.memLoaded = false
-				m.status = "office " + h2.Name()
+	case tea.MouseMsg:
+		return m.mouse(msg)
+	case tea.KeyMsg:
+		return m.key(msg)
+	}
+	return nil
+}
+
+// setData takes a new snapshot. Each view keeps what is selected, not its
+// row number: lists move under the human as mail and work come in.
+func (m *tuiModel) setData(d tuiData) {
+	agent, cost, hire, deliv, conn, card, conv := "", "", "", "", "", "", m.wantThread
+	if r := m.selRow(); r != nil {
+		agent = r.Name
+	}
+	if r := m.selRow2(navCost); r != nil {
+		cost = r.Name
+	}
+	if p := m.selHire(); p != nil {
+		hire = p.Name
+	}
+	if i := m.sel[navDelivs]; i > 0 && i < len(m.d.Delivs) {
+		deliv = m.d.Delivs[i].Path
+	}
+	if id, _, ok := m.selConn(); ok {
+		conn = id
+	}
+	if c := m.selCard(); c != nil {
+		card = c.key()
+	}
+	if t := m.selThread(); t != nil && conv == "" {
+		conv = t.ID
+	}
+	var ev *feedItem
+	if i := m.sel[navActivity]; i > 0 && i < len(m.d.Feed) { // the first row follows the newest
+		it := m.d.Feed[i]
+		ev = &it
+	}
+	m.d = d
+	m.loadedOnce = true
+	for i, r := range d.Rows {
+		if r.Name == agent {
+			m.sel[navAgents] = i
+		}
+		if r.Name == cost {
+			m.sel[navCost] = i
+		}
+	}
+	for i, p := range d.Hires {
+		if p.Name == hire {
+			m.sel[navHires] = i
+		}
+	}
+	for i, x := range d.Delivs {
+		if x.Path == deliv {
+			m.sel[navDelivs] = i
+		}
+	}
+	for i, t := range d.Threads {
+		if t.ID == conv {
+			m.sel[navConvs] = i
+			if t.ID == m.wantThread {
+				m.wantThread, m.convOpen, m.convTop = "", m.nav == navConvs, -1
 			}
 		}
-		return m, m.reload()
-	case tea.MouseMsg:
-		return m, m.mouse(msg)
-	case tea.KeyMsg:
-		return m, m.key(msg)
 	}
-	return m, nil
+	for i := range d.Feed {
+		if ev != nil && d.Feed[i] == *ev {
+			m.sel[navActivity] = i
+			break
+		}
+	}
+	if conn != "" && !m.connCat {
+		for i, id := range m.connIDs() {
+			if id == conn {
+				m.sel[navConns] = i
+			}
+		}
+	}
+	if card != "" {
+		m.selectCard(card)
+	}
+	if m.wantCard != "" && m.selectCard(m.wantCard) {
+		m.wantCard = ""
+	}
+	m.clampSel()
 }
 
 // run runs an action off the UI goroutine.
@@ -393,11 +545,20 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	if m.hiresMode && time.Since(m.started) < 1500*time.Millisecond && k != "ctrl+c" {
 		return nil // the popup opened under the human's typing: ignore it
 	}
-	if !m.hiresMode && time.Since(m.started) < 700*time.Millisecond && k != "ctrl+c" {
+	if !m.hiresMode && time.Since(m.started) < 700*time.Millisecond && k != "ctrl+c" && (m.dash || strayKey(msg)) {
 		return nil // stray terminal replies right after start are not keys
+	}
+	if m.busy {
+		if k == "ctrl+c" {
+			return tea.Quit
+		}
+		return nil
 	}
 	if m.modal != nil {
 		return m.modalKey(msg)
+	}
+	if m.h == nil && m.d.Session == "" {
+		return m.noOfficeKey(k)
 	}
 	if m.typing() {
 		return m.typingKey(msg)
@@ -406,8 +567,8 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+c", "q":
 		return tea.Quit
 	case "esc":
-		if m.nav == navConvs && m.convOpen {
-			m.convOpen = false
+		if m.convOpen || m.prevOpen {
+			m.convOpen, m.prevOpen = false, false
 			return nil
 		}
 		if m.dash {
@@ -463,30 +624,30 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 			return m.run(func() statusMsg {
 				stopped, err := office.StopAll(m.c, m.h)
 				if err != nil {
-					return statusMsg{text: "stop all: " + err.Error()}
+					return failed("stop all: " + err.Error())
 				}
 				return statusMsg{text: fmt.Sprintf("stopped %d agent(s): %s", len(stopped), strings.Join(stopped, ", ")), reload: true}
 			})
 		})
+		m.modal.ok = "Stop all"
 	case "s":
-		cmd := m.setNav(navMemory)
-		m.memFocus = true
-		m.memIn.Focus()
-		return cmd
+		return m.start("memory", "")
+	case "i":
+		return m.nextUnread()
+	case "N":
+		m.openCompose("")
 	case "c":
 		return m.setNav(navConns)
 	case "o":
 		m.status = "starting the orchestrator…"
 		return m.run(func() statusMsg {
 			if err := runAction(m.c, m.h, "orchestrator", m.ctx); err != nil {
-				return statusMsg{text: "orchestrator: " + err.Error()}
+				return failed("orchestrator: " + err.Error())
 			}
 			return statusMsg{text: "orchestrator is up", reload: true}
 		})
 	case "O":
-		ws, cwd := m.ctx.WorkspaceID, m.ctx.cwd()
-		c := m.c
-		return m.exec(func() { officePicker(c, bufio.NewReader(os.Stdin), ws, cwd, "") }, true)
+		return m.openOffices("")
 	case "Y":
 		return m.approveAll()
 	}
@@ -524,34 +685,44 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 	case navConvs:
 		switch k {
 		case "enter", "right", "l":
-			m.convOpen, m.convTop = true, -1
-			return nil, true
+			return m.openThread(), true
 		case "r":
-			if m.sel[navConvs] < len(m.d.Threads) {
-				m.convOpen, m.replying = true, true
-				m.reply.Focus()
-			}
+			return m.startReply(), true
+		case "n", "+":
+			m.openCompose("")
 			return nil, true
-		case "left":
+		case "u", "i":
+			return m.nextUnread(), true
+		case "M":
+			if m.d.HumanUnread > 0 {
+				m.status = "all read"
+			}
+			return m.markRead("all"), true
+		case "left", "h":
 			m.convOpen = false
+			return nil, true
+		case " ":
+			if m.convOpen {
+				m.scrollConv(10)
+			}
 			return nil, true
 		}
 	case navTasks:
-		switch k {
-		case "left", "h":
-			m.taskCol = max(m.taskCol-1, 0)
-			return nil, true
-		case "right", "l":
-			m.taskCol = min(m.taskCol+1, 3)
-			return nil, true
-		case "enter":
-			if c := m.selCard(); c != nil {
-				r := cardReader(*c, 100)
-				m.modal = newText(r.Title, r.Lines)
-			}
-			return nil, true
+		if cmd, ok := m.tasksKey(k); ok {
+			return cmd, true
 		}
 	case navDelivs:
+		switch k {
+		case "right", "l":
+			m.prevOpen = len(m.d.Delivs) > 0
+			return nil, true
+		case "left", "h":
+			m.prevOpen = false
+			return nil, true
+		case " ":
+			m.prevTop = clampInt(m.prevTop+10, 0, m.prevMax)
+			return nil, true
+		}
 		if i := m.sel[navDelivs]; i < len(m.d.Delivs) {
 			if cmd, ok := m.delivAction(k, m.d.Delivs[i]); ok {
 				return cmd, true
@@ -578,7 +749,18 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			if it.Score > 0 {
 				foot = append(foot, fmt.Sprintf("semantic match: %.2f", it.Score))
 			}
-			m.modal = newText(title, append(cleanLines(it.Text, 8000), foot...))
+			m.modal = newText(title, nil)
+			m.modal.draw = func(_ *tuiModel, w int) []string {
+				out := mdMail(it.Text, w)
+				for _, l := range foot {
+					out = append(out, stFaint.Render(clip(l, w)))
+				}
+				return out
+			}
+			return nil, true
+		}
+		if k == "n" || k == "+" {
+			m.openRemember()
 			return nil, true
 		}
 		if k == "/" || k == "enter" {
@@ -635,31 +817,36 @@ func (m *tuiModel) typingKey(msg tea.KeyMsg) tea.Cmd {
 		m.memIn, cmd = m.memIn.Update(msg)
 		return cmd
 	}
+	if cmd, ok := areaKey(&m.reply, msg); ok {
+		return cmd
+	}
 	switch k {
 	case "esc":
-		m.replying = false
+		m.replying = false // the draft stays for the next r
 		m.reply.Blur()
-		return nil
-	case "enter":
-		text := strings.TrimSpace(m.reply.Value())
-		m.replying = false
-		m.reply.Blur()
-		if text == "" || m.sel[navConvs] >= len(m.d.Threads) {
+	case "enter", "ctrl+s":
+		return m.sendReply()
+	}
+	return nil
+}
+
+// openRemember: the human saves something to the shared memory.
+func (m *tuiModel) openRemember() {
+	fs := []field{areaField("Remember", "", "a fact, a decision, a lesson: short and self-contained"), textField("Tags", "", "comma separated (optional)")}
+	m.modal = newForm("Remember something", fs, func(m *tuiModel, v []string) tea.Cmd {
+		if v[0] == "" {
+			m.modal.err = "Write what to remember."
 			return nil
 		}
-		m.reply.SetValue("")
-		t := m.d.Threads[m.sel[navConvs]]
-		m.convTop = -1
-		return m.run(func() statusMsg {
-			to, p := humanReply(t, text)
-			msg := m.h.Send(p, "human", nil)
-			_, _ = office.RouteAndWake(m.c, m.h)
-			return statusMsg{text: "replied to " + to + " (" + msg.Act + ")", reload: true}
-		})
-	}
-	var cmd tea.Cmd
-	m.reply, cmd = m.reply.Update(msg)
-	return cmd
+		return tea.Sequence(m.run(func() statusMsg {
+			msg, err := rememberFor(m.h, "human", v[0], v[1])
+			if err != nil {
+				return failed("not remembered: " + err.Error())
+			}
+			return statusMsg{text: msg}
+		}), memCmd(m.h, m.memIn.Value()))
+	})
+	m.modal.ok = "Save"
 }
 
 // agentAction is one per-agent action (the detail pane's buttons, the
@@ -675,56 +862,25 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 		dash := m.dash
 		return m.run(func() statusMsg {
 			if err := m.c.Call("agent.focus", map[string]any{"target": orDefaultStr(r.Pane, r.Name)}, nil); err != nil {
-				return statusMsg{text: "focus: " + err.Error()}
+				return failed("focus: " + err.Error())
 			}
 			return statusMsg{text: "focused " + name, quit: !dash}
 		})
 	case "m":
-		m.modal = newForm("Message "+cn, []field{textField("Message", "", "typed into its session (offline: it starts, resumed)")}, func(m *tuiModel, v []string) tea.Cmd {
-			if v[0] == "" {
-				m.modal.err = "write a message first"
-				return nil
-			}
-			m.status = "sending to " + name + "…"
-			return m.run(func() statusMsg {
-				res, err := office.Chat(m.c, m.h, name, v[0], func(string) {})
-				switch {
-				case err != nil:
-					return statusMsg{text: "message: " + err.Error()}
-				case res.Truncated:
-					return statusMsg{text: "sent to " + name + ", cut to 4000 characters", reload: true}
-				case res.Delivered:
-					return statusMsg{text: "typed into " + name + "'s session; it answers there (Enter focuses it)", reload: true}
-				}
-				return statusMsg{text: name + " is busy: your message is typed in when it is idle", reload: true}
-			})
-		})
+		m.openMessage(name, "")
 	case "t":
-		m.modal = newForm("Steer "+cn+" (mid-turn note)", []field{textField("Note", "", "read at its next tool call")}, func(m *tuiModel, v []string) tea.Cmd {
-			if v[0] == "" {
-				m.modal.err = "write a note first"
-				return nil
-			}
-			return m.run(func() statusMsg {
-				msg, err := office.Steer(m.c, m.h, name, v[0])
-				if err != nil {
-					msg = "steer: " + err.Error()
-				}
-				return statusMsg{text: msg, reload: true}
-			})
-		})
+		m.openSteer(name)
 	case "h":
 		return m.run(func() statusMsg { return statusMsg{text: toggleHalt(m.c, m.h, r), reload: true} })
 	case "i":
-		h := m.h
-		return m.exec(func() { _ = inboxPopup(h, name, bufio.NewReader(os.Stdin)) }, false)
+		return m.openInbox(name)
 	case "r":
 		if !r.Live {
 			m.status = "restarting " + name + " (resumed)…"
 			return m.run(func() statusMsg {
 				res, err := office.Restart(m.c, m.h, name, 60*time.Second)
 				if err != nil {
-					return statusMsg{text: "restart: " + err.Error()}
+					return failed("restart: " + err.Error())
 				}
 				msg := name + " is back in pane " + res.Pane + ", session resumed"
 				if res.Note != "" {
@@ -746,11 +902,12 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 		m.modal = newConfirm("Restart "+cn, "Restart "+cn+" and continue its session?", func(m *tuiModel) tea.Cmd {
 			return m.run(func() statusMsg {
 				if err := office.Recycle(m.h, name); err != nil {
-					return statusMsg{text: "restart: " + err.Error()}
+					return failed("restart: " + err.Error())
 				}
 				return statusMsg{text: name + " is restarting, resuming its session", reload: true}
 			})
 		})
+		m.modal.ok = "Restart"
 	case "f":
 		m.modal = newConfirm("Fire "+cn, "Fire "+cn+"? Closes its pane and archives its folder.", func(m *tuiModel) tea.Cmd {
 			return func() tea.Msg {
@@ -760,11 +917,12 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 				}
 				dst, err := office.Fire(m.c, m.h, name)
 				if err != nil {
-					return statusMsg{text: "fire: " + err.Error()}
+					return failed("fire: " + err.Error())
 				}
 				return fireMsg{name: name, branch: branch, text: name + " fired, archived in " + dst}
 			}
 		})
+		m.modal.ok = "Fire"
 	}
 	return nil
 }
@@ -779,12 +937,13 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 		m.modal = newForm("Reject "+cn, []field{textField("Reason", "", "optional: the requester is told")}, func(m *tuiModel, v []string) tea.Cmd {
 			return m.run(func() statusMsg {
 				if err := office.RejectHire(m.h, name, v[0]); err != nil {
-					return statusMsg{text: "reject: " + err.Error()}
+					return failed("reject: " + err.Error())
 				}
 				_, _ = office.RouteAndWake(m.c, m.h)
 				return statusMsg{text: name + " rejected; " + p.From + " was told", reload: true}
 			})
 		})
+		m.modal.ok = "Reject"
 	case "e", "enter":
 		fields := []field{textField("Role", p.Role, "agent"), selectField("Engine", engineKinds, orDefaultStr(p.Kind, "claude")),
 			textField("Folder", p.Cwd, "office project (~ and relative paths are fine)"), toggleField("Own worktree", p.Worktree, "a git worktree on branch sb/"+name+" (git folders only)")}
@@ -808,6 +967,7 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 			m.status = name + " updated: y approves it"
 			return m.reload()
 		})
+		m.modal.ok = "Save"
 	}
 	return nil
 }
@@ -850,8 +1010,8 @@ var engineKinds = []string{"claude", "codex", "gemini", "opencode", "qwen", "kim
 func (m *tuiModel) openHire() {
 	fields := []field{textField("Name", "", "a-z, 0-9, _ - (up to 32)"), textField("Role", "", "what it does, e.g. backend dev"),
 		textField("Goal", "", "standing goal (optional)"), selectField("Engine", engineKinds, "claude"),
-		textField("Folder", m.ctx.cwd(), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>")}
-	m.modal = newForm("Hire an agent (sandboxed, in its own pane)", fields, func(m *tuiModel, v []string) tea.Cmd {
+		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>")}
+	m.modal = newForm("Hire an agent", fields, func(m *tuiModel, v []string) tea.Cmd {
 		if m.h == nil {
 			m.modal.err = "no office open"
 			return nil
@@ -873,7 +1033,7 @@ func (m *tuiModel) openHire() {
 		return m.run(func() statusMsg {
 			res, err := office.Hire(m.c, m.h, o)
 			if err != nil {
-				return statusMsg{text: "hire: " + err.Error(), reload: true}
+				return statusMsg{text: "hire: " + err.Error(), reload: true, fail: true}
 			}
 			s := fmt.Sprintf("%s hired: pane %s, %s, sandbox %s", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
 			if res.Note != "" {
@@ -882,6 +1042,7 @@ func (m *tuiModel) openHire() {
 			return statusMsg{text: s, reload: true}
 		})
 	})
+	m.modal.ok = "Hire"
 }
 
 // delivAction: Enter opens (viewer pane, or the system app for rich
@@ -894,7 +1055,7 @@ func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
 				return statusMsg{text: openSystem(d.Path)}
 			}
 			if err := openViewer(m.c, d.Path); err != nil {
-				return statusMsg{text: "open: " + err.Error() + " · " + d.Path}
+				return failed("open: " + err.Error() + " · " + d.Path)
 			}
 			return statusMsg{text: "opened " + d.Rel + " in a pane (q closes it)"}
 		}), true
@@ -903,7 +1064,7 @@ func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
 	case "d":
 		return m.run(func() statusMsg {
 			if err := openViewer(m.c, dirOf(d.Path)); err != nil {
-				return statusMsg{text: "open: " + err.Error()}
+				return failed("open: " + err.Error())
 			}
 			return statusMsg{text: "opened the folder in a pane"}
 		}), true
@@ -927,62 +1088,12 @@ func dirOf(p string) string {
 	return p
 }
 
-// funcExec runs a cooked-mode dialog while Bubble Tea has released the
-// terminal.
-type funcExec struct{ fn func() }
-
-func (f funcExec) Run() error          { f.fn(); return nil }
-func (f funcExec) SetStdin(io.Reader)  {}
-func (f funcExec) SetStdout(io.Writer) {}
-func (f funcExec) SetStderr(io.Writer) {}
-
-func (m *tuiModel) exec(fn func(), reopen bool) tea.Cmd {
-	return tea.Exec(funcExec{fn: func() {
-		fmt.Print("\x1b[H\x1b[2J")
-		keyQueue = nil
-		fn()
-	}}, func(error) tea.Msg { return execDoneMsg{reopen: reopen} })
-}
-
-// kanban is the task board's columns: doing, blocked, todo, done.
-var kanbanNames = [4]string{"Doing", "Blocked", "To do", "Done"}
-
-func kanbanCol(status string) int {
-	switch status {
-	case "doing", "in_progress", "in-progress", "active", "working":
-		return 0
-	case "blocked":
-		return 1
-	case "done", "cancelled", "canceled", "complete", "completed":
-		return 3
-	}
-	return 2
-}
-
-func (m *tuiModel) kanban() [4][]taskCard {
-	var cols [4][]taskCard
-	for _, c := range m.d.Tasks {
-		i := kanbanCol(c.Status)
-		cols[i] = append(cols[i], c)
-	}
-	return cols
-}
-
-func (m *tuiModel) selCard() *taskCard {
-	cols := m.kanban()
-	col := cols[m.taskCol]
-	if i := m.taskRow[m.taskCol]; i < len(col) {
-		return &col[i]
-	}
-	return nil
-}
-
 // paletteItems is every action, for the command palette.
 func (m *tuiModel) paletteItems() []menuItem {
 	var items []menuItem
 	for i := 0; i < nNav; i++ {
 		n := i
-		items = append(items, menuItem{"Go to " + navItems[i].name, itoa(i + 1), func(m *tuiModel) tea.Cmd { return m.setNav(n) }})
+		items = append(items, menuItem{"Go to " + navItems[i].name, navKey(i), func(m *tuiModel) tea.Cmd { return m.setNav(n) }})
 	}
 	if r := m.selRow(); r != nil {
 		items = append(items, m.agentMenu(*r)...)
@@ -991,9 +1102,13 @@ func (m *tuiModel) paletteItems() []menuItem {
 		menuItem{"Hire an agent", "a", func(m *tuiModel) tea.Cmd { m.openHire(); return nil }},
 		menuItem{"Approve all hire requests", "Y", func(m *tuiModel) tea.Cmd { return m.approveAll() }},
 		menuItem{"Start the orchestrator", "o", func(m *tuiModel) tea.Cmd { return m.globalKey("o") }},
-		menuItem{"Switch office", "O", func(m *tuiModel) tea.Cmd { return m.globalKey("O") }},
+		menuItem{"New conversation (hive mail)", "N", func(m *tuiModel) tea.Cmd { m.openCompose(""); return nil }},
+		menuItem{"Next unread message for you", "i", func(m *tuiModel) tea.Cmd { return m.nextUnread() }},
+		menuItem{"New task", "", func(m *tuiModel) tea.Cmd { m.nav = navTasks; m.openTask(nil); return nil }},
+		menuItem{"Remember something", "", func(m *tuiModel) tea.Cmd { m.openRemember(); return nil }},
+		menuItem{"Offices: open, create, export, import", "O", func(m *tuiModel) tea.Cmd { return m.globalKey("O") }},
 		menuItem{"Search shared memory", "s", func(m *tuiModel) tea.Cmd { return m.globalKey("s") }},
-		menuItem{"Add a connector", "c n", func(m *tuiModel) tea.Cmd { m.nav = navConns; m.openConnector(); return nil }},
+		menuItem{"Add a connector", "", func(m *tuiModel) tea.Cmd { m.nav = navConns; m.openConnector(); return nil }},
 		menuItem{"Stop every agent", "x", func(m *tuiModel) tea.Cmd { return m.globalKey("x") }},
 		menuItem{"Keys and help", "?", func(m *tuiModel) tea.Cmd { m.modal = newText("Keys", helpText()); return nil }},
 		menuItem{"Quit", "q", func(m *tuiModel) tea.Cmd { return tea.Quit }},
@@ -1025,42 +1140,77 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 // helpText is the ? dialog.
 func helpText() []string {
 	return []string{
-		"Everywhere",
-		"  1-9 0 / Tab / Shift+Tab views (0: Skills; or click the sidebar)",
-		"  ↑↓ jk PgUp PgDn g G     select (or click, wheel scrolls)",
-		"  : or Ctrl+K             command palette (every action, type to filter)",
-		"  a hire · x stop all · s memory · c connectors · o orchestrator · O switch office",
-		"  ? this help · q / Esc   close",
+		"In the office view",
+		"  1-9 0, Tab        views (or click the sidebar)",
+		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
+		"  :                 every action, type to filter",
+		"  a                 hire an agent",
+		"  i                 your next unread message",
+		"  N                 new conversation",
+		"  O                 offices: open, create, close, export, import",
+		"  o                 start the orchestrator",
+		"  x                 stop every agent",
+		"  q                 close (Esc too, in the popup)",
 		"",
-		"Agents (buttons in the detail pane; right-click a row for its menu)",
-		"  Enter focus its pane · m message · t steer mid-turn · h halt/unhalt",
-		"  r restart and resume · i inbox · f fire",
+		"Agents (right-click a row for its menu)",
+		"  Enter             go to its pane",
+		"  m t               message it · steer it mid-turn",
+		"  h r               halt or unhalt · restart and resume",
+		"  i f               its inbox · fire it",
 		"",
-		"Hires: y approve · n reject · e edit · Y approve all",
-		"Activity: Enter focus that agent · m message it",
-		"Conversations: Enter/→ read · r reply as you · ← / Esc back",
-		"Tasks: ←→ hl column · ↑↓ card · Enter all fields (click a selected card opens it)",
-		"Deliverables: Enter open (viewer pane / system app) · o system app · d folder",
-		"Cost: Enter go to the agent · h halt/unhalt",
-		"Memory: / or Enter search · Esc leaves the box",
-		"Connectors: n add (preset) · e edit · g grants · t test · d remove · Enter details · v catalog",
-		"Skills: n add · e agents · d remove · Enter read SKILL.md · R reload (marketplaces: sb skills market)",
+		"Conversations",
+		"  Enter →           read (it counts as read) · ← back to the list",
+		"  n r               new conversation · reply",
+		"  u M               next unread · mark all read",
 		"",
-		"Dialogs: Tab/↑↓ fields · ←→ Space choices · Enter next/OK · Ctrl+S OK · Esc or a click outside cancels",
+		"Tasks (or drag a card onto a column)",
+		"  ←→ ↑↓             column · card",
+		"  n e w             new · edit · assign",
+		"  < > t             move left or right · move to a status",
+		"  d r               cancel · answer its question",
+		"",
+		"Deliverables",
+		"  Enter o d         open · open with the system's app · its folder",
+		"  → Space           scroll the preview · ← back to the list",
+		"",
+		"Other views",
+		"  Hires             y approve · n reject · e edit · Y approve all",
+		"  Cost              Enter go to the agent · h halt",
+		"  Memory            / search · n remember something · Enter read",
+		"  Connectors        n add · e edit · g grants · t test · d remove · v catalog",
+		"  Skills            n add · e agents · d remove · Enter read · R reload",
+		"",
+		"Writing",
+		"  Enter sends or goes on · Ctrl+J breaks the line · Tab next field",
+		"  Ctrl+S sends from any field · Esc cancels",
 	}
+}
+
+// navKey is the key of a view in the sidebar.
+func navKey(i int) string {
+	if i > 9 {
+		return ""
+	}
+	return itoa((i + 1) % 10)
 }
 
 // runOfficeTUI runs the Office TUI on the alternate screen with the mouse
 // on (clicks and the wheel; Shift+drag still selects text in most
-// terminals).
+// terminals). h is nil while no office is open.
 func runOfficeTUI(c *herdr.Client, h *hive.Hive, ctx pluginCtx, o tuiOpts) error {
 	setupColors()
 	m := newTUIModel(c, h, ctx, o.dash)
 	m.started = time.Now()
+	m.mode, m.target, m.then, m.solo = o.mode, o.target, o.then, soloModes[o.mode]
 	if o.hires {
-		m.hiresMode, m.started = true, time.Now()
+		m.hiresMode = true
 		m.nav = navHires
 	}
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
-	return err
+	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
+		return err
+	}
+	if m.after != "" {
+		return runActionFromLauncher(m.after)
+	}
+	return nil
 }

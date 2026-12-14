@@ -147,15 +147,15 @@ id = "ask"
 title = "Scranton Branch"
 placement = "popup"
 width = "70%"
-height = 8
+height = 14
 command = ["./bin/sb", "popup"]
 
 [[panes]]
 id = "office"
 title = "Offices"
 placement = "popup"
-width = "80%"
-height = "60%"
+width = "85%"
+height = "75%"
 command = ["./bin/sb", "popup"]
 
 [[panes]]
@@ -163,7 +163,7 @@ id = "hire"
 title = "Hire an agent"
 placement = "popup"
 width = "70%"
-height = 16
+height = 20
 command = ["./bin/sb", "hire", "--interactive"]
 
 [[panes]]
@@ -171,7 +171,7 @@ id = "inbox"
 title = "Inbox"
 placement = "popup"
 width = "90%"
-height = "70%"
+height = "80%"
 command = ["./bin/sb", "popup", "inbox"]
 
 [[panes]]
@@ -179,6 +179,7 @@ id = "status"
 title = "Office status"
 placement = "popup"
 width = "90%"
+height = "80%"
 command = ["./bin/sb", "status", "--wait"]
 
 [[panes]]
@@ -194,7 +195,7 @@ id = "connectors"
 title = "Connectors"
 placement = "popup"
 width = "90%"
-height = "70%"
+height = "80%"
 command = ["./bin/sb", "popup", "connectors"]
 
 # Office: manage. Keyboard driven, refreshed every second, stays open

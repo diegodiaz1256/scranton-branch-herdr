@@ -305,7 +305,7 @@ func (m *tuiModel) openPresetForm(p connect.PresetDef) {
 		m.connCat = false
 		return m.run(func() statusMsg {
 			if err := saveConnector(m.h, id, &c); err != nil {
-				return statusMsg{text: "connector: " + err.Error()}
+				return failed("connector: " + err.Error())
 			}
 			state, detail := connect.State(c, connect.Status{}, false)
 			if state != "ready" {
@@ -432,7 +432,7 @@ func (m *tuiModel) openConnEdit(id string, c office.Connector) {
 		}
 		return m.run(func() statusMsg {
 			if err := saveConnector(m.h, id, &c); err != nil {
-				return statusMsg{text: "connector: " + err.Error()}
+				return failed("connector: " + err.Error())
 			}
 			return statusMsg{text: "connector " + id + " updated; t tests it", reload: true}
 		})
@@ -465,7 +465,7 @@ func (m *tuiModel) openConnGrants(id string, c office.Connector) {
 		}
 		return m.run(func() statusMsg {
 			if err := saveConnector(m.h, id, &c); err != nil {
-				return statusMsg{text: "connector: " + err.Error()}
+				return failed("connector: " + err.Error())
 			}
 			return statusMsg{text: id + " granted to " + grantText(c) + "; agents get it on their next start", reload: true}
 		})
@@ -476,7 +476,7 @@ func (m *tuiModel) removeConnector(id string) {
 	m.modal = newConfirm("Remove connector", "Remove connector "+hive.Clean(id, 40)+"? Agents lose it on their next start.", func(m *tuiModel) tea.Cmd {
 		return m.run(func() statusMsg {
 			if err := saveConnector(m.h, id, nil); err != nil {
-				return statusMsg{text: "connector: " + err.Error()}
+				return failed("connector: " + err.Error())
 			}
 			return statusMsg{text: "connector " + id + " removed", reload: true}
 		})
@@ -518,13 +518,18 @@ func (m *tuiModel) viewConns(x0, y0, w, h int) []string {
 	sel := m.sel[navConns]
 	var detail []string
 	if !m.connCat {
-		btns = []btnSpec{{"n", "Add", "cbtn:n", true}, {"e", "Edit", "cbtn:e", false}, {"g", "Grants", "cbtn:g", false},
-			{"t", "Test", "cbtn:t", false}, {"d", "Remove", "cbtn:d", false}, {"v", "Catalog", "cbtn:v", false}}
+		btns = []btnSpec{{"n", "Add", "cbtn:n", true}}
 		if len(ids) == 0 {
-			body = append(body, stDim.Render(clip("No connectors yet: n adds one from the catalog (GitHub, Linear, Slack, Notion, Sentry, Postgres, REST APIs…).", cw)))
+			body = append(body, stCream.Bold(true).Render("No connectors yet."), "")
+			for _, l := range wrapText("They give agents tools outside this machine: GitHub, Linear, Slack, Notion, Sentry, Postgres, REST APIs… Pick one from the catalog, give its key, and choose who may use it.", cw, 0) {
+				body = append(body, stDim.Render(l))
+			}
 		} else {
+			btns = append(btns, btnSpec{"e", "Edit", "cbtn:e", false}, btnSpec{"g", "Grants", "cbtn:g", false},
+				btnSpec{"t", "Test", "cbtn:t", false}, btnSpec{"d", "Remove", "cbtn:d", false})
 			body = append(body, stFaint.Render("  "+fit("ID", 18)+fit("KIND", 7)+fit("STATE", 16)+fit("AGENTS", 18)+"TARGET"))
 		}
+		btns = append(btns, btnSpec{"v", "Catalog", "cbtn:v", false})
 		if id, c, ok := m.selConn(); ok {
 			detail = connectorDetail(m.h, id, c)
 		}

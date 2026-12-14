@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -89,7 +90,12 @@ func openPopup(c *herdr.Client, entry string, p pluginCtx, env map[string]string
 		env["SB_WORKSPACE"] = p.WorkspaceID
 	}
 	params["env"] = env
-	return c.Call("plugin.pane.open", params, nil)
+	err := c.Call("plugin.pane.open", params, nil)
+	for i := 0; err != nil && i < 20 && os.Getenv("SB_AFTER_POPUP") != ""; i++ {
+		time.Sleep(100 * time.Millisecond) // the popup we come from is closing
+		err = c.Call("plugin.pane.open", params, nil)
+	}
+	return err
 }
 
 func toast(c *herdr.Client, title, body string) {
@@ -229,7 +235,8 @@ func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
 }
 
 // cmdPopup is the body of the small popups. Each asks one thing and exits;
-// herdr closes the popup when it does. An empty line or Esc cancels.
+// herdr closes the popup when it does. They are dialogs of the Office TUI
+// (otui_solo.go); what follows is the previous line version (SB_PLAIN=1).
 func cmdPopup(args []string) error {
 	mode, target := os.Getenv("SB_POPUP"), os.Getenv("SB_TARGET")
 	if len(args) > 0 {
@@ -237,6 +244,9 @@ func cmdPopup(args []string) error {
 	}
 	if len(args) > 1 {
 		target = args[1]
+	}
+	if tuiMode(mode) && !plainUI() {
+		return popupTUI(mode, target, os.Getenv("SB_THEN"))
 	}
 	in := bufio.NewReader(os.Stdin)
 	switch mode {

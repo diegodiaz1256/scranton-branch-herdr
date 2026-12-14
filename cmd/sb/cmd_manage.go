@@ -54,6 +54,7 @@ type manageRow struct {
 // manageNote is one recent message for the human.
 type manageNote struct {
 	When, From, Subject string
+	ID                  string // the message
 }
 
 func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
@@ -547,6 +548,10 @@ func cmdManage(args []string) error {
 		}
 	}
 	c, h, err := openHive()
+	tui := !plainView && term.IsTerminal(0) && term.IsTerminal(1)
+	if tui && errors.Is(err, hive.ErrNoOffice) {
+		return runOfficeTUI(c, nil, envCtx(), tuiOpts{dash: dash}) // it says how to open or create one
+	}
 	if errors.Is(err, hive.ErrNoOffice) && term.IsTerminal(0) {
 		// No office for this workspace: pick one first.
 		if !officePicker(c, bufio.NewReader(os.Stdin), os.Getenv("SB_WORKSPACE"), os.Getenv("SB_CWD"), "") {
@@ -557,13 +562,9 @@ func cmdManage(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !plainView && term.IsTerminal(0) && term.IsTerminal(1) {
+	if tui {
 		// The Office TUI (otui_*.go).
-		p := pluginCtx{FocusedPaneCwd: os.Getenv("SB_CWD"), WorkspaceID: os.Getenv("SB_WORKSPACE")}
-		if p.FocusedPaneCwd == "" {
-			p = readPluginCtx()
-		}
-		return runOfficeTUI(c, h, p, tuiOpts{dash: dash, hires: hiresMode})
+		return runOfficeTUI(c, h, envCtx(), tuiOpts{dash: dash, hires: hiresMode})
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.

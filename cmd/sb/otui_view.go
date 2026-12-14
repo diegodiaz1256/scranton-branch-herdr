@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -140,6 +139,9 @@ func sidebarW(w int) int {
 func (m *tuiModel) View() string {
 	m.z.reset()
 	W, H := m.w, m.ht
+	if m.solo {
+		return m.viewSolo(max(W, 20), max(H, 5))
+	}
 	if W < 40 || H < 10 {
 		out := make([]string, max(H, 1))
 		out[0] = fit("Office: window too small (40x10 at least) · q quits", max(W, 1))
@@ -167,6 +169,9 @@ func (m *tuiModel) View() string {
 			l := lines[y]
 			left := fit(ansi.Truncate(l, x0, ""), x0)
 			right := ansi.TruncateLeft(l, x0+vw(b), "")
+			if vw(right) > W-x0-vw(b) { // the box ends on half a wide character
+				right = " " + ansi.TruncateLeft(l, x0+vw(b)+1, "")
+			}
 			reset := ""
 			if !noColor() {
 				reset = "\x1b[0m"
@@ -181,7 +186,10 @@ func (m *tuiModel) View() string {
 func (m *tuiModel) header(W int) string {
 	on := func(c lipgloss.TerminalColor) lipgloss.Style { return stHeader.Foreground(c).Bold(true) }
 	brand := stHeadKey.Render(" ▣ SCRANTON BRANCH ")
-	off := "Office " + hive.Clean(orDefaultStr(m.d.Session, "?"), 24)
+	off := "Office " + hive.Clean(m.d.Session, 24)
+	if m.d.Session == "" {
+		off = "no office open"
+	}
 	if ws := m.ctx.WorkspaceID; ws != "" {
 		off += " · ws " + hive.Clean(ws, 12)
 	}
@@ -206,14 +214,17 @@ func (m *tuiModel) header(W int) string {
 	mid := strings.Join(stats, sep) + sep + cost + sep + inbox
 	pal, hlp := stHeadKey.Render(" : ")+stHeader.Render("actions "), stHeadKey.Render(" ? ")+stHeader.Render("help ")
 	right := pal + hlp
+	if m.d.Session == "" { // nothing to count yet
+		mid, inbox, right, pal = "", "", hlp, hlp
+	}
 	// Drop parts that do not fit: help, then the counts.
-	if vw(left)+vw(mid)+vw(right) > W {
+	if m.d.Session != "" && vw(left)+vw(mid)+vw(right) > W {
 		right = pal
 	}
-	if vw(left)+vw(mid)+vw(right) > W {
+	if m.d.Session != "" && vw(left)+vw(mid)+vw(right) > W {
 		mid = on(colWorking).Render(fmt.Sprintf("●%d", working)) + stHeader.Render(" ") + on(colSuccess).Render(fmt.Sprintf("○%d", idle)) + sep + cost + sep + inbox
 	}
-	if vw(left)+vw(mid)+vw(right) > W {
+	if m.d.Session != "" && vw(left)+vw(mid)+vw(right) > W {
 		mid = cost + sep + inbox
 	}
 	if vw(left)+vw(mid)+vw(right) > W {
@@ -223,6 +234,10 @@ func (m *tuiModel) header(W int) string {
 	line := left + mid + stHeader.Render(strings.Repeat(" ", gap)) + right
 	x := vw(left) + vw(mid) + gap
 	m.z.add(vw(left)+vw(mid)-vw(inbox), 0, vw(inbox), 1, "hdr:inbox")
+	if m.d.Session == "" {
+		m.z.add(x, 0, vw(hlp), 1, "hdr:help")
+		return fit(line, W)
+	}
 	m.z.add(x, 0, vw(pal), 1, "hdr:palette")
 	if right != pal {
 		m.z.add(x+vw(pal), 0, vw(hlp), 1, "hdr:help")
@@ -236,6 +251,9 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 	case navAgents:
 		return itoa(len(m.d.Rows)), false
 	case navConvs:
+		if m.d.HumanUnread > 0 {
+			return itoa(m.d.HumanUnread), true
+		}
 		open := 0
 		for _, t := range m.d.Threads {
 			if t.Status == "open" {
@@ -243,7 +261,7 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 			}
 		}
 		if open > 0 {
-			return itoa(open), true
+			return itoa(open), false
 		}
 	case navHires:
 		if len(m.d.Hires) > 0 {
@@ -269,7 +287,7 @@ func (m *tuiModel) sidebar(x0, y0, w, h int) []string {
 		badge, hot := m.navBadge(i)
 		var s string
 		if inner >= 14 {
-			left := fmt.Sprintf(" %d %s %s", i+1, it.icon, it.name)
+			left := fmt.Sprintf(" %s %s %s", navKey(i), it.icon, it.name)
 			b := ""
 			if badge != "" {
 				b = " " + badge + " "
@@ -279,9 +297,13 @@ func (m *tuiModel) sidebar(x0, y0, w, h int) []string {
 			}
 			s = fit(left, inner-vw(b)) + b
 		} else {
-			s = fmt.Sprintf("%d%s", (i+1)%10, it.icon)
-			if hot && badge != "" {
-				s += stBadge.Render(clip(badge, inner-2))
+			s = navKey(i) + it.icon
+			if badge != "" && inner-2 >= vw(badge) {
+				st := stDim
+				if hot {
+					st = stBadge
+				}
+				s = fit(s, inner-vw(badge)) + st.Render(badge)
 			}
 		}
 		if i == m.nav {
@@ -311,59 +333,108 @@ func (m *tuiModel) sidebar(x0, y0, w, h int) []string {
 	return panel(title, w, h, body, false, 0)
 }
 
-// footer is the status line and the current view's keys.
+// footer is the status line (an error in red) and the view's keys: those
+// of the view first, cut where they end, then the ones that always work.
 func (m *tuiModel) footer(W int) []string {
-	st := stCream.Render(" " + hive.Clean(m.status, 400))
-	hm := help.New()
-	hm.Width = W - 1
-	hm.ShortSeparator = " · "
-	hm.Styles.ShortKey = stGold
-	hm.Styles.ShortDesc = stDim
-	hm.Styles.ShortSeparator = stFaint
-	hm.Ellipsis = "…"
-	return []string{fit(st, W), fit(" "+hm.ShortHelpView(m.bindings()), W)}
+	text := hive.Clean(m.status, 400)
+	st := stCream
+	switch {
+	case m.bad:
+		st, text = fg(colBlocked).Bold(true), "✗ "+text
+	case text != "" && m.clock.Sub(m.statusAt) > 20*time.Second:
+		st = stFaint // old news
+	}
+	one := func(b key.Binding) string {
+		return stGold.Render(b.Help().Key) + stDim.Render(" "+b.Help().Desc)
+	}
+	sep := stFaint.Render(" · ")
+	own, always := m.bindings()
+	tail := ""
+	for _, b := range always {
+		tail += sep + one(b)
+	}
+	line := ""
+	for _, b := range own {
+		next := one(b)
+		if line != "" {
+			next = line + sep + next
+		}
+		if vw(next)+vw(tail)+2 > W {
+			break
+		}
+		line = next
+	}
+	if line == "" {
+		tail = strings.TrimPrefix(tail, sep)
+	}
+	return []string{fit(" "+st.Render(clip(text, W-2)), W), fit(" "+line+tail, W)}
 }
 
 func kb(k, desc string) key.Binding { return key.NewBinding(key.WithKeys(k), key.WithHelp(k, desc)) }
 
-// bindings: the footer's keys for the current view.
-func (m *tuiModel) bindings() []key.Binding {
+// bindings: the footer's keys of the current view, the most used first,
+// and the ones of every view.
+func (m *tuiModel) bindings() (own, always []key.Binding) {
 	if m.modal != nil {
-		return []key.Binding{kb("⏎", "ok"), kb("esc", "cancel"), kb("tab", "next field")}
+		return []key.Binding{kb("esc", "back")}, nil
 	}
 	if m.typing() {
-		return []key.Binding{kb("⏎", "send"), kb("esc", "cancel")}
+		if m.nav == navMemory {
+			return []key.Binding{kb("⏎", "search"), kb("esc", "back")}, nil
+		}
+		return []key.Binding{kb("⏎", "send"), kb("ctrl+j", "new line"), kb("esc", "cancel")}, nil
 	}
-	tail := []key.Binding{kb("a", "hire"), kb(":", "actions"), kb("?", "help"), kb("q", "close")}
+	if m.h == nil && m.d.Session == "" {
+		return []key.Binding{kb("n", "create an office"), kb("O", "open one"), kb("i", "import")}, []key.Binding{kb("?", "help"), kb("q", "close")}
+	}
 	var b []key.Binding
 	switch m.nav {
 	case navAgents:
-		b = []key.Binding{kb("⏎", "focus"), kb("m", "message"), kb("t", "steer"), kb("h", "halt"), kb("r", "restart"), kb("i", "inbox"), kb("f", "fire")}
+		if len(m.d.Rows) == 0 {
+			b = []key.Binding{kb("o", "start the orchestrator"), kb("a", "hire")}
+			break
+		}
+		b = []key.Binding{kb("⏎", "focus"), kb("m", "message"), kb("t", "steer"), kb("h", "halt"), kb("i", "inbox"), kb("r", "restart"), kb("f", "fire"), kb("a", "hire")}
 	case navActivity:
 		b = []key.Binding{kb("⏎", "focus agent"), kb("m", "message it")}
 	case navConvs:
-		b = []key.Binding{kb("⏎", "read"), kb("r", "reply"), kb("←", "back")}
+		b = []key.Binding{kb("⏎", "read"), kb("r", "reply"), kb("n", "new"), kb("u", "next unread"), kb("M", "mark all read")}
+		if m.convOpen {
+			b = []key.Binding{kb("↑↓", "scroll"), kb("r", "reply"), kb("←", "back"), kb("u", "next unread"), kb("n", "new")}
+		}
 	case navTasks:
-		b = []key.Binding{kb("←→", "column"), kb("↑↓", "card"), kb("⏎", "details")}
+		b = []key.Binding{kb("←→↑↓", "card"), kb("⏎", "open"), kb("n", "new"), kb("e", "edit"), kb("w", "assign"), kb("< >", "move"), kb("t", "move to"), kb("d", "cancel")}
 	case navDelivs:
-		b = []key.Binding{kb("⏎", "open"), kb("o", "system app"), kb("d", "folder")}
+		b = []key.Binding{kb("⏎", "open"), kb("→", "scroll it"), kb("o", "system app"), kb("d", "folder")}
+		if m.prevOpen {
+			b = []key.Binding{kb("↑↓", "scroll"), kb("←", "back"), kb("⏎", "open"), kb("o", "system app")}
+		}
 	case navHires:
-		b = []key.Binding{kb("y", "approve"), kb("n", "reject"), kb("e", "edit"), kb("Y", "approve all")}
+		if len(m.d.Hires) > 0 {
+			b = []key.Binding{kb("y", "approve"), kb("n", "reject"), kb("e", "edit"), kb("Y", "approve all")}
+		}
+		b = append(b, kb("a", "hire"))
 	case navCost:
 		b = []key.Binding{kb("⏎", "go to agent"), kb("h", "halt")}
 	case navMemory:
-		b = []key.Binding{kb("/", "search"), kb("⏎", "read")}
+		b = []key.Binding{kb("/", "search"), kb("⏎", "read"), kb("n", "remember")}
 	case navConns:
 		b = []key.Binding{kb("n", "add"), kb("e", "edit"), kb("g", "grants"), kb("t", "test"), kb("d", "remove"), kb("v", "catalog")}
 	case navSkills:
 		b = []key.Binding{kb("n", "add"), kb("e", "agents"), kb("d", "remove"), kb("⏎", "read")}
 	}
-	return append(append([]key.Binding{kb("1-9", "views")}, b...), tail...)
+	return b, []key.Binding{kb(":", "actions"), kb("?", "help"), kb("q", "close")}
 }
 
 func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 	var out []string
-	switch m.nav {
+	nav := m.nav
+	if m.h == nil && m.d.Session == "" || nav == navAgents && m.loadedOnce && len(m.d.Rows) == 0 && len(m.d.Hires) == 0 {
+		nav = -1
+	}
+	switch nav {
+	case -1:
+		out = m.viewWelcome(x0, y0, w, h)
 	case navActivity:
 		out = m.viewActivity(x0, y0, w, h)
 	case navConvs:
@@ -546,10 +617,7 @@ func (m *tuiModel) viewAgents(x0, y0, w, h int) []string {
 	sel := m.sel[navAgents]
 	top := listTop(sel, len(rows), room)
 	if len(rows) == 0 {
-		body = append(body, "", stDim.Render("  No agents yet."), stDim.Render("  o starts the orchestrator · a hires an agent"))
-		bl, zs := flowButtons([]btnSpec{{"o", "Orchestrator", "g:o", true}, {"a", "Hire", "g:a", false}}, cw)
-		m.addZones(x0+2, y0+1+len(body), zs)
-		body = append(body, bl...)
+		body = append(body, "", stDim.Render("  Nobody works here yet."))
 	}
 	for i := top; i < min(top+room, len(rows)); i++ {
 		line := m.rosterRow(rows[i], c)
@@ -566,14 +634,18 @@ func (m *tuiModel) viewAgents(x0, y0, w, h int) []string {
 		}
 		body = append(body, stFaint.Render(strings.Repeat("─", cw)))
 		m.z.add(x0+1, y0+1+len(body), rw-2, 1, "nav:2")
-		body = append(body, stGold.Render("Latest for you")+stFaint.Render("  (click: Conversations)"))
+		body = append(body, stGold.Render("Latest for you")+stFaint.Render("  i opens the next unread"))
 		if len(m.d.Notes) == 0 {
 			body = append(body, stDim.Render("  nothing yet; the agents answer your chat in their own pane"))
 		}
 		for i := len(m.d.Notes) - 1; i >= 0 && len(body) < rh-2; i-- {
 			nt := m.d.Notes[i]
 			role, eng := m.roleOf(nt.From)
-			m.z.add(x0+1, y0+1+len(body), rw-2, 1, "nav:2")
+			id := "nav:2"
+			if nt.ID != "" {
+				id = "note:" + nt.ID
+			}
+			m.z.add(x0+1, y0+1+len(body), rw-2, 1, id)
 			body = append(body, "  "+stFaint.Render(fit(hive.Clean(nt.When, 5), 6))+m.glyph(nt.From, role, eng)+
 				avatarFg(m.av(nt.From, role, eng).Color).Render(fit(hive.Clean(nt.From, 32), 12))+hive.Clean(nt.Subject, 300))
 		}
@@ -618,7 +690,7 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 	if d := n.doing(m.clock); d != "" {
 		doing = fg(colWorking).Render("▸ " + hive.Clean(d, 200))
 	} else if !n.ToolAt.IsZero() && n.Tool != "" {
-		doing = stDim.Render("last " + hive.Clean(n.Tool, 40) + " " + ago(n.ToolAt, m.clock))
+		doing = stDim.Render("last " + hive.Clean(n.Tool, 40) + " " + since(n.ToolAt, m.clock))
 	}
 	engine := hive.Clean(r.Engine, 40)
 	if a.Badge != "" {
@@ -688,9 +760,9 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 			return ""
 		}
 		if out {
-			return fg(colPeach).Render("→ "+hive.Clean(mm.To, 32)) + " " + hive.Clean(mm.Subject, 200) + stFaint.Render(" · "+ago(mm.At, m.clock))
+			return fg(colPeach).Render("→ "+hive.Clean(mm.To, 32)) + " " + hive.Clean(mm.Subject, 200) + stFaint.Render(" · "+since(mm.At, m.clock))
 		}
-		return fg(colThinking).Render("← "+hive.Clean(mm.From, 32)) + " " + hive.Clean(mm.Subject, 200) + stFaint.Render(" · "+ago(mm.At, m.clock))
+		return fg(colThinking).Render("← "+hive.Clean(mm.From, 32)) + " " + hive.Clean(mm.Subject, 200) + stFaint.Render(" · "+since(mm.At, m.clock))
 	}
 	if n.LastIn != nil || n.LastOut != nil {
 		body = append(body, "", stGold.Render("Mail"))
@@ -790,7 +862,7 @@ func (m *tuiModel) viewActivity(x0, y0, w, h int) []string {
 	body = append(body, stFaint.Render(strings.Repeat("─", cw)))
 	if sel < len(m.d.Feed) {
 		it := m.d.Feed[sel]
-		for _, l := range wrapText(hive.Clean(it.Agent, 32)+" · "+kindMark(it.Kind)+" · "+ago(it.At, m.clock)+": "+hive.Clean(it.Detail, 600), cw, 2) {
+		for _, l := range wrapText(hive.Clean(it.Agent, 32)+" · "+kindMark(it.Kind)+" · "+since(it.At, m.clock)+": "+hive.Clean(it.Detail, 600), cw, 2) {
 			body = append(body, l)
 		}
 	}
@@ -798,225 +870,95 @@ func (m *tuiModel) viewActivity(x0, y0, w, h int) []string {
 	return panel(fmt.Sprintf("Activity · %d events", len(m.d.Feed)), w, h, body, true, 1)
 }
 
-// ---- Conversations ----
+// ---- Deliverables ----
 
-func threadPill(s string) string {
-	c := colInk500
-	switch s {
-	case "open":
-		c = colWorking
-	case "answered":
-		c = colSuccess
-	}
-	if noColor() {
-		return "[" + s + "]"
-	}
-	return lipgloss.NewStyle().Foreground(c).Bold(true).Render("● " + s)
+// preview is a file's text drawn for a width; a newer file is read again.
+type preview struct {
+	mod   time.Time
+	w     int
+	lines []string
 }
 
-func (m *tuiModel) viewConvs(x0, y0, w, h int) []string {
-	wide := w >= 90
-	lw := w
-	if wide {
-		lw = clampInt(w*38/100, 32, 60)
+// filePreview draws the first lines of a file: Markdown and HTML as text,
+// an image as pixels, the rest as it is.
+func (m *tuiModel) filePreview(d deliverable, w, h int) []string {
+	if p, ok := m.previews[d.Path]; ok && p.mod.Equal(d.ModTime) && p.w == w {
+		return p.lines
 	}
-	if !wide && m.convOpen {
-		return m.threadPanel(x0, y0, w, h, true)
-	}
-	cw := lw - 4
-	var body []string
-	room := (h - 2) / 2
-	sel := m.sel[navConvs]
-	top := listTop(sel, len(m.d.Threads), room)
-	if len(m.d.Threads) == 0 {
-		body = append(body, stDim.Render("(no conversations yet)"))
-	}
-	for i := top; i < min(top+room, len(m.d.Threads)); i++ {
-		t := m.d.Threads[i]
-		star := " "
-		if t.WithUser {
-			star = stGold.Render("★")
-		}
-		l1 := star + " " + stBold.Render(hive.Clean(orDefaultStr(t.Subject, "(no subject)"), 200))
-		l2 := "  " + fit(threadPill(t.Status), 11) + stDim.Render(hive.Clean(t.who(), 80)+fmt.Sprintf(" · %d · %s", len(t.Msgs), ago(t.Last, m.clock)))
-		if i == sel {
-			l1, l2 = selLine("  "+hive.Clean(orDefaultStr(t.Subject, "(no subject)"), 200), cw), stSel.Render(fit(ansiStrip(l2), cw))
-		}
-		m.z.add(x0+1, y0+1+len(body), lw-2, 2, "thread:"+itoa(i))
-		body = append(body, l1, l2)
-	}
-	m.z.add(x0, y0, lw, h, "scroll:list")
-	open := 0
-	for _, t := range m.d.Threads {
-		if t.Status == "open" {
-			open++
-		}
-	}
-	list := panel(fmt.Sprintf("Conversations · %d · %d open", len(m.d.Threads), open), lw, h, body, !m.convOpen || !wide, 1)
-	if !wide {
-		return list
-	}
-	return hjoin(list, m.threadPanel(x0+lw, y0, w-lw, h, m.convOpen))
-}
-
-// threadLines are a thread's message bubbles.
-func (m *tuiModel) threadLines(t thread, cw int) []string {
+	const most = 2000
 	var lines []string
-	for i, msg := range t.Msgs {
-		if i > 0 {
-			lines = append(lines, "")
+	switch ext := strings.ToLower(fileExt(d.Path)); ext {
+	case ".html", ".htm":
+		for _, l := range htmlPreview(d.Path, most) {
+			lines = append(lines, wrapText(hive.Clean(l, 4000), w, 0)...)
 		}
-		at, _ := time.Parse(time.RFC3339Nano, msg.CreatedAt)
-		role, eng := m.roleOf(msg.From)
-		a := m.av(msg.From, role, eng)
-		col := avatarFg(a.Color)
-		from := hive.Clean(msg.From, 32)
-		indent := ""
-		if msg.From == "human" {
-			from, col, indent = "you", fg(colGold), "    "
-		}
-		head := indent + m.glyph(msg.From, role, eng) + col.Bold(true).Render(from) + stDim.Render(" → "+hive.Clean(msg.To, 32)) + "  " +
-			fg(colThinking).Render(hive.Clean(msg.Act, 12)) + stFaint.Render(" · "+ago(at, m.clock))
-		if msg.RequiresReply {
-			head += stGold.Render(" · expects a reply")
-		}
-		lines = append(lines, head)
-		bar := indent + col.Render("┃ ")
-		if s := hive.Clean(msg.Subject, 400); s != "" && (i == 0 || msg.Subject != t.Msgs[i-1].Subject) {
-			for _, l := range wrapText(s, cw-2-len(indent), 0) {
-				lines = append(lines, bar+stBold.Render(l))
-			}
-		}
-		for _, bl := range strings.Split(msg.Body, "\n") {
-			for _, l := range wrapText(hive.Clean(bl, 4000), cw-2-len(indent), 0) {
-				lines = append(lines, bar+l)
+	case ".png", ".jpg", ".jpeg", ".gif":
+		lines = imagePreview(d.Path, w, max(h, 4))
+	default:
+		b, err := readCapped(d.Path)
+		switch {
+		case err != nil && d.Size == 0:
+			lines = []string{stDim.Render("(empty file)")}
+		case err != nil:
+			lines = []string{fg(colBlocked).Render(clip("cannot read it: "+err.Error(), w))}
+		case strings.ContainsRune(string(b[:min(len(b), 4096)]), 0):
+			lines = []string{stDim.Render("Not a text file: o opens it with the system's app.")}
+		case ext == ".md" || ext == ".markdown":
+			lines = mdLines(string(b), w)
+		default:
+			for _, l := range strings.Split(strings.ReplaceAll(string(b), "\t", "    "), "\n") {
+				if len(lines) > most {
+					break
+				}
+				l = strings.TrimRight(hive.Clean(l, 4000), " ")
+				if l == "" {
+					lines = append(lines, "")
+				}
+				for l != "" {
+					part := ansi.Truncate(l, w, "")
+					if part == "" {
+						break
+					}
+					lines = append(lines, part)
+					l = l[len(part):]
+				}
 			}
 		}
 	}
+	if len(lines) > most {
+		lines = append(lines[:most], stFaint.Render("… Enter opens the whole file"))
+	}
+	if len(m.previews) > 40 {
+		m.previews = map[string]preview{}
+	}
+	m.previews[d.Path] = preview{d.ModTime, w, lines}
 	return lines
 }
 
-func (m *tuiModel) threadPanel(x0, y0, w, h int, active bool) []string {
-	cw := w - 4
-	sel := m.sel[navConvs]
-	if sel >= len(m.d.Threads) {
-		return panel("Thread", w, h, []string{stDim.Render("Pick a conversation.")}, false, 1)
-	}
-	t := m.d.Threads[sel]
-	lines := m.threadLines(t, cw)
-	btns, zs := flowButtons([]btnSpec{{"r", "Reply", "rbtn:r", true}, {"←", "Back", "rbtn:back", false}}, cw)
-	foot := []string{stFaint.Render(strings.Repeat("─", cw))}
-	if m.replying {
-		m.reply.Width = cw - 4
-		foot = append(foot, m.reply.View())
-	} else {
-		foot = append(foot, btns...)
-	}
-	room := h - 2 - len(foot)
-	top := m.convTop
-	if top < 0 || top > max(len(lines)-room, 0) {
-		top = max(len(lines)-room, 0)
-	}
-	var body []string
-	for i := top; i < min(top+room, len(lines)); i++ {
-		body = append(body, lines[i])
-	}
-	for len(body) < room {
-		body = append(body, "")
-	}
-	fy := y0 + 1 + len(body) + 1
-	if m.replying {
-		m.z.add(x0+1, fy, w-2, 1, "reply")
-	} else {
-		m.addZones(x0+2, fy, zs)
-	}
-	m.z.add(x0, y0, w, h-len(foot)-1, "scroll:reader")
-	body = append(body, foot...)
-	title := hive.Clean(orDefaultStr(t.Subject, t.ID), 120) + " · " + t.Status
-	return panel(title, w, h, body, active, 1)
-}
-
-// ---- Tasks ----
-
-var kanbanColors = [4]lipgloss.TerminalColor{colWorking, colBlocked, colThinking, colSuccess}
-
-func (m *tuiModel) viewTasks(x0, y0, w, h int) []string {
-	cols := m.kanban()
-	if len(m.d.Tasks) == 0 {
-		return panel("Tasks", w, h, []string{stDim.Render("(no task cards in tasks.json: the orchestrator writes them)")}, true, 1)
-	}
-	var blocks [][]string
-	x := x0
-	for ci := 0; ci < 4; ci++ {
-		cwid := w / 4
-		if ci == 3 {
-			cwid = w - 3*(w/4)
-		}
-		inner := cwid - 4
-		cards := cols[ci]
-		per := 4
-		room := max((h-2+1)/per, 1)
-		top := listTop(m.taskRow[ci], len(cards), room)
-		var body []string
-		for i := top; i < min(top+room, len(cards)); i++ {
-			c := cards[i]
-			bar := lipgloss.NewStyle().Foreground(kanbanColors[ci]).Render("▌")
-			tl := wrapText(hive.Clean(orDefaultStr(c.Title, c.ID), 300), inner-1, 2)
-			for len(tl) < 2 {
-				tl = append(tl, "")
-			}
-			meta := "@" + hive.Clean(orDefaultStr(c.Assignee, "nobody"), 32)
-			if c.Priority != "" {
-				meta += " · " + hive.Clean(c.Priority, 8)
-			}
-			if c.ID != "" {
-				meta += " · #" + hive.Clean(c.ID, 12)
-			}
-			card := []string{bar + stBold.Render(tl[0]), bar + tl[1], bar + stFaint.Render(meta)}
-			if ci == m.taskCol && i == m.taskRow[ci] {
-				for j := range card {
-					plain := ansiStrip(card[j])
-					if noColor() {
-						plain = "▶" + strings.TrimPrefix(plain, "▌")
-					}
-					card[j] = stSel.Render(fit(plain, inner))
-				}
-			}
-			m.z.add(x+1, y0+1+len(body), cwid-2, 3, "card:"+itoa(ci)+":"+itoa(i))
-			body = append(body, card...)
-			body = append(body, "")
-		}
-		if len(cards) == 0 {
-			body = append(body, stFaint.Render("(none)"))
-		}
-		m.z.add(x, y0, cwid, h, "scroll:col:"+itoa(ci))
-		blocks = append(blocks, panel(fmt.Sprintf("%s · %d", kanbanNames[ci], len(cards)), cwid, h, body, ci == m.taskCol, 1))
-		x += cwid
-	}
-	return hjoin(blocks...)
-}
-
-// ---- Deliverables ----
-
 func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
+	if len(m.d.Delivs) == 0 {
+		body := []string{"", stCream.Bold(true).Render("No deliverables yet."), ""}
+		for _, l := range wrapText("The files agents make for you (reports, pages, images) go to the office's research folder and show up here, with a preview.", w-4, 0) {
+			body = append(body, stDim.Render(l))
+		}
+		return panel("Deliverables", w, h, body, true, 1)
+	}
 	side := w >= 90
 	lw, lh := w, h
 	if side {
-		lw = clampInt(w*42/100, 30, 64)
+		lw = clampInt(w*38/100, 34, 60)
 	} else {
-		lh = max(min(len(m.d.Delivs)+2, h/2), 4)
+		lh = clampInt(len(m.d.Delivs)+2, 4, max(h*35/100, 5))
 	}
 	cw := lw - 4
 	sel := m.sel[navDelivs]
 	room := lh - 2
 	top := listTop(sel, len(m.d.Delivs), room)
 	var body []string
-	if len(m.d.Delivs) == 0 {
-		body = append(body, stDim.Render("(nothing in research/ yet)"))
-	}
 	for i := top; i < min(top+room, len(m.d.Delivs)); i++ {
 		d := m.d.Delivs[i]
-		line := "  " + stFaint.Render(fit(ago(d.ModTime, m.clock), 10)) + stDim.Render(fit(humanSize(d.Size), 7)) + hive.Clean(d.Rel, 400)
+		meta := fit(strings.TrimSuffix(since(d.ModTime, m.clock), " ago"), 5) + fit(humanSize(d.Size), 7)
+		line := "  " + stFaint.Render(meta) + clipLeft(hive.Clean(d.Rel, 400), cw-14)
 		if i == sel {
 			line = selLine(line, cw)
 		}
@@ -1024,7 +966,7 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 		body = append(body, line)
 	}
 	m.z.add(x0, y0, lw, lh, "scroll:list")
-	list := panel(fmt.Sprintf("Deliverables · %d (research/)", len(m.d.Delivs)), lw, lh, body, true, 1)
+	list := panel(fmt.Sprintf("Deliverables · %d", len(m.d.Delivs)), lw, lh, body, !m.prevOpen, 1)
 	px, py, pw, ph := x0+lw, y0, w-lw, h
 	if !side {
 		px, py, pw, ph = x0, y0+lh, w, h-lh
@@ -1044,33 +986,50 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 	cw := w - 4
 	d := m.d.Delivs[sel]
 	btns, zs := flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"o", "System app", "dbtn:o", false}, {"d", "Folder", "dbtn:d", false}}, cw)
-	body := []string{stDim.Render(clip(humanSize(d.Size)+" · "+ago(d.ModTime, m.clock)+" · "+hive.Clean(d.Path, 400), cw)), ""}
-	room := h - 2 - len(btns) - 1
-	for _, l := range m.previews[d.Path] {
-		if len(body) >= room {
-			break
-		}
-		body = append(body, l)
+	head := humanSize(d.Size) + " · " + since(d.ModTime, m.clock) + " · "
+	body := []string{stDim.Render(head + clipLeft(hive.Clean(tilde(d.Path), 400), cw-vw(head))), ""}
+	room := max(h-2-len(btns)-1-len(body), 1)
+	lines := m.filePreview(d, cw, room)
+	m.prevMax = max(len(lines)-room, 0)
+	top := clampInt(m.prevTop, 0, m.prevMax)
+	for i := top; i < min(top+room, len(lines)); i++ {
+		body = append(body, lines[i])
 	}
-	for len(body) < room {
+	for len(body) < room+2 {
 		body = append(body, "")
 	}
-	body = body[:max(room, 0)]
-	body = append(body, "")
+	rule := ""
+	if m.prevMax > 0 {
+		how := "→ or the wheel scrolls"
+		if m.prevOpen {
+			how = "↑↓ PgDn scroll · ← back"
+		}
+		rule = fmt.Sprintf("── %d–%d of %d · %s ", top+1, min(top+room, len(lines)), len(lines), how)
+	}
+	body = append(body, stFaint.Render(clip(rule+strings.Repeat("─", max(cw-vw(rule), 0)), cw)))
+	m.z.add(x0, y0, w, h, "scroll:preview")
+	m.z.add(x0, y0, w, h, "preview")
 	m.addZones(x0+2, y0+1+len(body), zs)
 	body = append(body, btns...)
-	return panel(hive.Clean(d.Rel, 200), w, h, body, false, 1)
+	return panel(hive.Clean(d.Rel, 200), w, h, body, m.prevOpen, 1)
 }
 
 // ---- Hires ----
 
 func (m *tuiModel) viewHires(x0, y0, w, h int) []string {
 	cw := w - 4
+	if len(m.d.Hires) == 0 {
+		body := []string{"", stCream.Bold(true).Render("No hire requests waiting."), ""}
+		for _, l := range wrapText("The orchestrator asks here when it needs another agent, with its role, engine and folder. You can also hire one yourself.", cw, 0) {
+			body = append(body, stDim.Render(l))
+		}
+		body = append(body, "")
+		bl, zs := flowButtons([]btnSpec{{"a", "Hire an agent", "g:a", true}}, cw)
+		m.addZones(x0+2, y0+1+len(body), zs)
+		return panel("Hire requests", w, h, append(body, bl...), true, 1)
+	}
 	var body []string
 	foot, fzs := flowButtons([]btnSpec{{"Y", "Approve all", "hdr:approveall", true}, {"a", "Hire someone", "g:a", false}}, cw)
-	if len(m.d.Hires) == 0 {
-		body = append(body, stDim.Render("No hire requests waiting. Agents ask through hire_request; you approve them here."))
-	}
 	sel := m.sel[navHires]
 	per := 5
 	room := max((h-2-len(foot)-1)/per, 1)
@@ -1118,12 +1077,13 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 		top = max(top, c.Today)
 	}
 	nameW := clampInt(cw*18/100, 10, 22)
-	barW := max(cw-4-nameW-10-10-22, 4)
-	body := []string{
-		stGold.Render(fmt.Sprintf("$%.2f", m.d.todayUSD())) + stDim.Render(fmt.Sprintf(" today across %d agent(s) · the breaker halts an agent over its budget; a usage limit waits for its reset", len(m.d.Rows))),
-		"",
-		stFaint.Render("  " + fit("AGENT", nameW+2) + fit("TODAY", 10) + fit("TOTAL", 10) + fit("", barW+2) + "STATE"),
+	barW := clampInt(cw-4-nameW-10-10-22, 4, 70)
+	body := []string{stGold.Render(fmt.Sprintf("$%.2f", m.d.todayUSD())) + stDim.Render(fmt.Sprintf(" today across %d agent(s)", len(m.d.Rows)))}
+	for _, l := range wrapText("An agent over its budget is halted. One at its usage limit waits for the reset.", cw, 2) {
+		body = append(body, stFaint.Render(l))
 	}
+	body = append(body, "",
+		stFaint.Render("  "+fit("AGENT", nameW+2)+fit("TODAY", 10)+fit("TOTAL", 10)+fit("", barW+2)+"STATE"))
 	sel := m.sel[navCost]
 	room := h - 2 - len(body)
 	t0 := listTop(sel, len(m.d.Rows), room)
@@ -1159,6 +1119,12 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 	cw := w - 4
 	m.memIn.Width = cw - 4
+	btns, zs := flowButtons([]btnSpec{{"/", "Search", "mem:input", !m.memFocus}, {"n", "Remember", "vk:n", false}}, cw)
+	h -= len(btns) // under the panel
+	m.addZones(x0+1, y0+h, zs)
+	for i := range btns {
+		btns[i] = " " + btns[i]
+	}
 	body := []string{m.memIn.View(), stFaint.Render(strings.Repeat("─", cw))}
 	m.z.add(x0+1, y0+1, w-2, 1, "mem:input")
 	switch {
@@ -1168,21 +1134,35 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 		body = append(body, stDim.Render("loading…"))
 	default:
 		q := strings.TrimSpace(m.memIn.Value())
-		what := fmt.Sprintf("newest %d of %d memories", len(m.memItems), m.memTotal)
+		what := fmt.Sprintf("newest %d of %d", len(m.memItems), m.memTotal)
 		if q != "" {
 			what = fmt.Sprintf("%d match(es) for “%s”", len(m.memItems), hive.Clean(q, 60))
+		}
+		if m.memTotal == 0 && q == "" {
+			what = "empty"
 		}
 		body = append(body, memBadge(m.memMode)+" "+stDim.Render(clip(what+" · "+m.memLabel, max(cw-12, 10))))
 		if m.memNote != "" {
 			body = append(body, fg(colBlocked).Render(clip("semantic search failed: "+hive.Clean(m.memNote, 200), cw)))
 		}
 		if len(m.memItems) == 0 {
-			body = append(body, stDim.Render("(nothing remembered matches)"))
+			body = append(body, "")
+			text := "Nothing matches. Fewer or other words may; empty shows the newest."
+			if m.memTotal == 0 && q == "" {
+				text = "Nothing is remembered yet. Agents save decisions and lessons here for each other, and n saves one of yours."
+			}
+			for _, l := range wrapText(text, cw, 0) {
+				body = append(body, stDim.Render(l))
+			}
 		}
 	}
 	sel := m.sel[navMemory]
 	room := h - 2 - len(body)
 	top := listTop(sel, len(m.memItems), room)
+	srcW := 22
+	if cw < 90 {
+		srcW = 12
+	}
 	for i := top; i < min(top+room, len(m.memItems)); i++ {
 		it := m.memItems[i]
 		txt := strings.ReplaceAll(orDefaultStr(it.Snippet, it.Text), "\n", " ")
@@ -1196,7 +1176,7 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 		}
 		line := "  " + stGold.Render(fit(id, 6)) + stFaint.Render(fit(hive.Clean(day(it.Created), 10), 11)) +
 			avatarFg(m.av(it.Agent, "", "").Color).Render(fit(hive.Clean(it.Agent, 32), 12)) +
-			stDim.Render(fit(hive.Clean(src, 120), 22)) + hive.Clean(txt, 400)
+			stDim.Render(fit(hive.Clean(src, 120), srcW)) + hive.Clean(txt, 400)
 		if i == sel {
 			line = selLine(line, cw)
 		}
@@ -1204,11 +1184,7 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 		body = append(body, line)
 	}
 	m.z.add(x0, y0+2, w, h-2, "scroll:list")
-	title := "Shared memory"
-	if m.memMode != "" {
-		title += " · " + m.memMode
-	}
-	return panel(title, w, h, body, true, 1)
+	return append(panel("Shared memory", w, h, body, true, 1), btns...)
 }
 
 // memBadge is the search mode: semantic (MemPalace) or keyword (FTS5).

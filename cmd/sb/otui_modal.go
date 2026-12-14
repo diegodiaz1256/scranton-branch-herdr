@@ -1,16 +1,20 @@
 package main
 
-// The Office TUI's dialogs: a form (text fields, a select, a toggle), a
-// confirm, a menu (the command palette and an agent's context menu, with
-// a fuzzy filter) and a text reader. Each is a box over the view; a click
-// outside it closes it, its buttons are clickable and show their key.
+// The Office TUI's dialogs: a form (text fields, a multi-line box, a
+// select, a toggle), a confirm, a menu (the command palette and an agent's
+// context menu, with a fuzzy filter), a text reader with its own buttons,
+// and custom ones (the office picker). Each is a box over the view; a
+// click outside it closes it, its buttons are clickable and show their
+// key. A popup that asks one thing is the same dialog alone (m.solo).
 
 import (
 	"strings"
 
+	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type modalKind int
@@ -20,6 +24,7 @@ const (
 	mConfirm
 	mMenu
 	mText
+	mCustom
 )
 
 type fieldKind int
@@ -28,6 +33,7 @@ const (
 	fText fieldKind = iota
 	fSelect
 	fToggle
+	fArea
 )
 
 // field is one form row.
@@ -35,6 +41,7 @@ type field struct {
 	label string
 	kind  fieldKind
 	in    textinput.Model
+	area  textarea.Model
 	opts  []string
 	opt   int
 	on    bool
@@ -53,6 +60,8 @@ func (f field) value() string {
 			return "y"
 		}
 		return "n"
+	case fArea:
+		return f.area.Value()
 	}
 	return f.in.Value()
 }
@@ -64,6 +73,68 @@ func textField(label, val, placeholder string) field {
 	in.CharLimit = 4000
 	in.SetValue(val)
 	return field{label: label, kind: fText, in: in}
+}
+
+// newArea is a multi-line text box: Enter is the caller's (send), Ctrl+J
+// or Alt+Enter break the line, a paste keeps its lines.
+func newArea(val, placeholder string) textarea.Model {
+	a := textarea.New()
+	a.Prompt = ""
+	a.ShowLineNumbers = false
+	a.Placeholder = placeholder
+	a.CharLimit = 20000
+	a.MaxHeight = 0
+	st := func(c lipgloss.TerminalColor) textarea.Style {
+		b := lipgloss.NewStyle().Background(c)
+		return textarea.Style{Base: b, CursorLine: b.Foreground(colCream), Text: b.Foreground(colCream), Placeholder: b.Foreground(colInk300), EndOfBuffer: b, Prompt: b, LineNumber: b, CursorLineNumber: b}
+	}
+	a.FocusedStyle, a.BlurredStyle = st(colFieldOn), st(colField)
+	a.SetValue(val)
+	return a
+}
+
+func areaField(label, val, placeholder string) field {
+	return field{label: label, kind: fArea, area: newArea(val, placeholder)}
+}
+
+// areaKey edits a box; false: the key is not an edit (Enter, Esc, Tab).
+func areaKey(a *textarea.Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	switch msg.String() {
+	case "ctrl+j", "alt+enter":
+		a.InsertString("\n")
+		return nil, true
+	case "enter":
+		// A line that ends in a backslash goes on, as in a shell.
+		if v := a.Value(); strings.HasSuffix(v, "\\") {
+			a.SetValue(strings.TrimSuffix(v, "\\") + "\n")
+			return nil, true
+		}
+		return nil, false
+	case "esc", "tab", "shift+tab", "ctrl+s", "ctrl+c":
+		return nil, false
+	case "up":
+		if a.Line() == 0 {
+			return nil, false
+		}
+	case "down":
+		if a.Line() >= a.LineCount()-1 {
+			return nil, false
+		}
+	}
+	var cmd tea.Cmd
+	*a, cmd = a.Update(msg)
+	return cmd, true
+}
+
+// areaView draws a box w wide and as tall as its text, lo to hi lines.
+func areaView(a *textarea.Model, w, lo, hi int) []string {
+	a.SetWidth(max(w, 4))
+	n := 0
+	for _, l := range strings.Split(a.Value(), "\n") {
+		n += 1 + strWidth(l)/max(w, 4)
+	}
+	a.SetHeight(clampInt(n, lo, max(hi, lo)))
+	return strings.Split(a.View(), "\n")
 }
 
 func selectField(label string, opts []string, cur string) field {
@@ -90,6 +161,13 @@ type menuItem struct {
 	run        func(m *tuiModel) tea.Cmd
 }
 
+// modalBtn is a text dialog's own button.
+type modalBtn struct {
+	key, label string
+	primary    bool
+	run        func(m *tuiModel) tea.Cmd
+}
+
 // modal is the open dialog.
 type modal struct {
 	kind   modalKind
@@ -104,14 +182,40 @@ type modal struct {
 	items  []menuItem
 	filter textinput.Model
 	msel   int
-	// text reader
-	top int
+	// text reader: draw makes its lines for a width (nil: text, wrapped)
+	top  int
+	draw func(m *tuiModel, w int) []string
+	btns []modalBtn
+	// custom: its body (h lines of room), its keys and its clicks
+	body  func(m *tuiModel, w, h int) ([]string, []bz)
+	onKey func(m *tuiModel, k string) tea.Cmd
+	onHit func(m *tuiModel, id string, double bool) tea.Cmd
+	wide  int // the widest the box may be (0: the kind's default)
+	ok    string
+	back  func(m *tuiModel) // where Esc goes (nil: the view)
+	tag   string            // which dialog this is, for late answers
+	first string            // a form's values when it opened
+}
+
+// closeModal closes the dialog, back to the one it came from.
+func (m *tuiModel) closeModal() {
+	md := m.modal
+	m.modal = nil
+	if md != nil && md.back != nil {
+		md.back(m)
+	}
 }
 
 func newForm(title string, fields []field, onOK func(m *tuiModel, vals []string) tea.Cmd) *modal {
 	md := &modal{kind: mForm, title: title, fields: fields, onOK: onOK}
 	md.focusField(0)
+	md.first = strings.Join(md.values(), "\x00")
 	return md
+}
+
+// typed: the form holds something the human would have to write again.
+func (md *modal) typed() bool {
+	return md.kind == mForm && strings.Join(md.values(), "\x00") != md.first
 }
 
 func newConfirm(title string, text string, onOK func(m *tuiModel) tea.Cmd) *modal {
@@ -136,10 +240,19 @@ func (md *modal) focusField(i int) {
 	}
 	md.focus = (i + len(md.fields)) % len(md.fields)
 	for j := range md.fields {
-		if j == md.focus && md.fields[j].kind == fText {
-			md.fields[j].in.Focus()
-		} else {
-			md.fields[j].in.Blur()
+		f := &md.fields[j]
+		f.in.Blur()
+		if f.kind == fArea {
+			f.area.Blur()
+		}
+		if j != md.focus {
+			continue
+		}
+		switch f.kind {
+		case fText:
+			f.in.Focus()
+		case fArea:
+			f.area.Focus()
 		}
 	}
 }
@@ -154,25 +267,30 @@ func (md *modal) values() []string {
 
 // fuzzy: every rune of q appears in s, in order (case folded).
 func fuzzy(s, q string) bool {
-	s, q = strings.ToLower(s), strings.ToLower(strings.TrimSpace(q))
+	want := []rune(strings.ToLower(strings.TrimSpace(q)))
 	i := 0
-	for _, r := range s {
-		if i < len(q) && rune(q[i]) == r {
+	for _, r := range strings.ToLower(s) {
+		if i < len(want) && want[i] == r {
 			i++
 		}
 	}
-	return i >= len(q)
+	return i >= len(want)
 }
 
-// shown is the menu's filtered items.
+// shown is the menu's filtered items: those that hold the text as typed
+// first, then the loose matches.
 func (md *modal) shown() []menuItem {
-	var out []menuItem
+	var out, loose []menuItem
+	q := strings.ToLower(strings.TrimSpace(md.filter.Value()))
 	for _, it := range md.items {
-		if fuzzy(it.title+" "+it.key, md.filter.Value()) {
+		switch hay := it.title + " " + it.key; {
+		case strings.Contains(strings.ToLower(hay), q):
 			out = append(out, it)
+		case fuzzy(hay, q):
+			loose = append(loose, it)
 		}
 	}
-	return out
+	return append(out, loose...)
 }
 
 // submit runs the dialog's action and closes it (a form that sets err
@@ -184,39 +302,52 @@ func (m *tuiModel) submitModal() tea.Cmd {
 		items := md.shown()
 		if md.msel < len(items) {
 			m.modal = nil
-			return items[md.msel].run(m)
+			return m.soloBusy(items[md.msel].run(m))
 		}
 		return nil
-	case mText:
-		m.modal = nil
+	case mText, mCustom:
+		m.closeModal()
 		return nil
 	}
 	md.err = ""
+	m.last = md
 	cmd := md.onOK(m, md.values())
 	if md.err == "" && m.modal == md {
 		m.modal = nil
 	}
-	return cmd
+	return m.soloBusy(cmd)
 }
 
 // modalKey handles a key while a dialog is open.
 func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 	md := m.modal
 	k := msg.String()
-	if k == "esc" || k == "ctrl+c" {
+	if k == "ctrl+c" {
 		m.modal = nil
 		return nil
 	}
+	if k == "esc" {
+		m.closeModal()
+		return nil
+	}
 	switch md.kind {
+	case mCustom:
+		return md.onKey(m, k)
 	case mConfirm:
 		switch k {
 		case "y", "Y", "enter":
 			return m.submitModal()
 		case "n", "N", "q":
-			m.modal = nil
+			m.closeModal()
 		}
 		return nil
 	case mText:
+		for _, b := range md.btns {
+			if b.key == k {
+				m.modal = nil
+				return m.soloBusy(b.run(m))
+			}
+		}
 		switch k {
 		case "up", "k":
 			md.top = max(md.top-1, 0)
@@ -226,8 +357,12 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 			md.top = max(md.top-10, 0)
 		case "pgdown", " ":
 			md.top += 10
+		case "home", "g":
+			md.top = 0
+		case "end", "G":
+			md.top = 1 << 20 // clamped on draw
 		case "q", "enter":
-			m.modal = nil
+			m.closeModal()
 		}
 		return nil
 	case mMenu:
@@ -249,6 +384,11 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	// A form.
 	f := &md.fields[md.focus]
+	if f.kind == fArea {
+		if cmd, ok := areaKey(&f.area, msg); ok {
+			return cmd
+		}
+	}
 	switch k {
 	case "tab", "down":
 		md.focusField(md.focus + 1)
@@ -272,6 +412,13 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 			f.opt = (f.opt + len(f.opts) - 1) % len(f.opts)
 		case "right", "l", " ":
 			f.opt = (f.opt + 1) % len(f.opts)
+		default: // a letter jumps to the next option that starts with it
+			for i := 1; len(k) == 1 && i <= len(f.opts); i++ {
+				if j := (f.opt + i) % len(f.opts); strings.HasPrefix(strings.ToLower(f.opts[j]), k) {
+					f.opt = j
+					break
+				}
+			}
 		}
 		return nil
 	case fToggle:
@@ -293,13 +440,26 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 // modalClick handles a click on a dialog zone.
-func (m *tuiModel) modalClick(id string) tea.Cmd {
+func (m *tuiModel) modalClick(id string, double bool) tea.Cmd {
 	md := m.modal
 	switch {
 	case id == "m:ok":
 		return m.submitModal()
 	case id == "m:cancel":
-		m.modal = nil
+		m.closeModal()
+	case md.kind == mCustom:
+		return md.onHit(m, strings.TrimPrefix(id, "m:"), double)
+	case strings.HasPrefix(id, "m:btn:"):
+		if i := atoiSafe(strings.TrimPrefix(id, "m:btn:")); i < len(md.btns) {
+			m.modal = nil
+			return m.soloBusy(md.btns[i].run(m))
+		}
+	case strings.HasPrefix(id, "m:prev:"):
+		if i := atoiSafe(strings.TrimPrefix(id, "m:prev:")); i < len(md.fields) {
+			f := &md.fields[i]
+			f.opt = (f.opt + len(f.opts) - 1) % len(f.opts)
+			md.focusField(i)
+		}
 	case strings.HasPrefix(id, "m:field:"):
 		i := atoiSafe(strings.TrimPrefix(id, "m:field:"))
 		if i < len(md.fields) {
@@ -331,128 +491,253 @@ func atoiSafe(s string) int {
 	return n
 }
 
-// renderModal draws the dialog box centered in a w x h screen and
-// registers its zones. It returns the box lines and its top-left corner.
+// renderModal draws the dialog box centered in a w x h screen (a popup's
+// only dialog fills it) and registers its zones. It returns the box lines
+// and its top-left corner.
 func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 	md := m.modal
-	bw := min(w-4, 76)
-	if md.kind == mText {
-		bw = min(w-4, 110)
+	bw := 78
+	switch md.kind {
+	case mText:
+		bw = 110
+	case mConfirm:
+		bw = 66
 	}
-	cw := bw - 4
+	if md.wide > 0 {
+		bw = md.wide
+	}
+	margin := 4
+	if m.solo {
+		bw, margin = w, 0
+	} else if w < 60 {
+		margin = 0
+	}
+	bw = min(w-margin, bw)
+	cw, room := bw-4, max(h-4, 3) // the body's width and most lines
+	if m.solo {
+		cw, room = w-2, max(h-2, 3)
+	}
 	var body []string
-	type zl struct {
-		line   int
-		x0, x1 int
-		id     string
-	}
-	var zs []zl
-	btnRow := func(btns []string, ids []string) {
-		line, x := "", 0
-		for i, b := range btns {
-			if i > 0 {
-				line += " "
-				x++
-			}
-			zs = append(zs, zl{len(body), x, x + vw(b), ids[i]})
-			line += b
-			x += vw(b)
+	var zs []bz
+	btnRow := func(btns []btnSpec) {
+		ls, z := flowButtons(btns, cw)
+		for i := range z {
+			z[i].line += len(body)
 		}
-		body = append(body, line)
+		zs = append(zs, z...)
+		body = append(body, ls...)
 	}
 	switch md.kind {
+	case mCustom:
+		body, zs = md.body(m, cw, room)
+		for i := range zs {
+			zs[i].id = "m:" + zs[i].id
+		}
 	case mConfirm:
 		for _, t := range md.text {
 			body = append(body, wrapText(t, cw, 0)...)
 		}
 		body = append(body, "")
-		btnRow([]string{button("y", "Yes", true), button("n/Esc", "No", false)}, []string{"m:ok", "m:cancel"})
+		btnRow([]btnSpec{{"y", orDefaultStr(md.ok, "Yes"), "m:ok", true}, {"n", "No", "m:cancel", false}})
 	case mForm:
+		foot := 0
+		var errs []string
+		if md.err != "" {
+			errs = wrapText(md.err, cw, 3)
+			foot += len(errs) + 1
+		}
+		hint := "Enter or Tab next field · Ctrl+S " + strings.ToLower(orDefaultStr(md.ok, "OK")) + " · Esc cancels"
+		if md.focus == len(md.fields)-1 {
+			hint = "Enter " + strings.ToLower(orDefaultStr(md.ok, "OK")) + " · Esc cancels"
+		}
+		if f := md.fields[md.focus]; f.kind == fArea {
+			hint = "Enter " + strings.ToLower(orDefaultStr(md.ok, "OK")) + " · Ctrl+J new line · Esc cancels"
+		} else if f.kind == fSelect || f.kind == fToggle {
+			hint = "←→ or Space changes it · Tab next field · Ctrl+S " + strings.ToLower(orDefaultStr(md.ok, "OK"))
+		}
+		foot += 3 // blank, buttons, hint
 		lw := 0
 		for _, f := range md.fields {
-			lw = max(lw, vw(f.label))
+			if f.kind != fArea {
+				lw = max(lw, vw(f.label))
+			}
 		}
 		lw = min(lw, cw/3)
-		for i, f := range md.fields {
-			mark := "  "
-			if i == md.focus {
-				mark = stGold.Render("▸ ")
+		var rows []string
+		var rz []bz
+		f0, f1 := 0, 0 // the focused field's rows
+		for i := range md.fields {
+			f := &md.fields[i]
+			on := i == md.focus
+			mark, lab := "  ", stDim.Render(clip(f.label, cw-4))
+			if on {
+				mark, lab = stGold.Render("▸ "), stGold.Render(clip(f.label, cw-4))
+				f0 = len(rows)
 			}
-			var val string
-			switch f.kind {
-			case fText:
-				f.in.Width = max(cw-lw-6, 4)
-				val = f.in.View()
-			case fSelect:
-				val = stGold.Render("◂ ") + stBold.Render(f.value()) + stGold.Render(" ▸")
-			case fToggle:
-				if f.on {
-					val = stGold.Render("[x] yes")
-				} else {
-					val = stDim.Render("[ ] no")
+			id := "m:field:" + itoa(i)
+			if f.kind == fArea {
+				rows = append(rows, mark+lab)
+				others := 0
+				for _, g := range md.fields {
+					if g.kind != fArea {
+						others++
+					}
+				}
+				space := room - foot - others - 1 - len(wrapText(f.hint, cw-2, 2))
+				lo := 3
+				if m.solo {
+					lo = max(space, 3) // a popup's box uses what there is
+				}
+				for _, l := range areaView(&f.area, cw-2, lo, max(min(space, 12), lo)) {
+					rz = append(rz, bz{len(rows), 0, cw, id})
+					rows = append(rows, "  "+l)
+				}
+			} else {
+				var val string
+				switch f.kind {
+				case fText:
+					bg := lipgloss.NewStyle().Background(colField)
+					if on {
+						bg = lipgloss.NewStyle().Background(colFieldOn)
+					}
+					f.in.TextStyle, f.in.PlaceholderStyle = bg.Foreground(colCream), bg.Foreground(colInk300)
+					f.in.Width = max(cw-lw-5, 4)
+					val = f.in.View()
+				case fSelect:
+					val = stGold.Render("◂ ") + stBold.Render(f.value()) + stGold.Render(" ▸") + stFaint.Render("  "+itoa(f.opt+1)+"/"+itoa(len(f.opts)))
+				case fToggle:
+					if f.on {
+						val = stGold.Render("[x] yes")
+					} else {
+						val = stDim.Render("[ ] no")
+					}
+				}
+				rz = append(rz, bz{len(rows), 0, cw, id})
+				if f.kind == fSelect {
+					rz = append(rz, bz{len(rows), lw + 4, lw + 6, "m:prev:" + itoa(i)})
+				}
+				rows = append(rows, mark+fit(lab, lw)+"  "+val)
+			}
+			if f.hint != "" && on {
+				ind := lw + 4
+				if f.kind == fArea {
+					ind = 2
+				}
+				for _, l := range wrapText(f.hint, cw-ind, 2) {
+					rows = append(rows, strings.Repeat(" ", ind)+stFaint.Render(l))
 				}
 			}
-			zs = append(zs, zl{len(body), 0, cw, "m:field:" + itoa(i)})
-			body = append(body, mark+fit(stDim.Render(f.label), lw)+"  "+val)
-			if f.hint != "" && i == md.focus {
-				body = append(body, "  "+strings.Repeat(" ", lw)+"  "+stFaint.Render(clip(f.hint, cw-lw-4)))
+			if on {
+				f1 = len(rows)
 			}
 		}
-		if md.err != "" {
-			body = append(body, "")
-			for _, l := range wrapText(md.err, cw, 3) {
-				body = append(body, lipgloss.NewStyle().Foreground(colBlocked).Render(l))
+		// More fields than lines: a window that holds the focused one.
+		top, n := 0, max(room-foot, 1)
+		if len(rows) > n {
+			top = clampInt(f0-(n-(f1-f0))/2, 0, len(rows)-n)
+		}
+		for i := top; i < min(top+n, len(rows)); i++ {
+			body = append(body, rows[i])
+		}
+		for _, z := range rz {
+			if z.line -= top; z.line >= 0 && z.line < n {
+				zs = append(zs, z)
 			}
+		}
+		if len(rows) > n {
+			hint = "fields " + itoa(md.focus+1) + "/" + itoa(len(md.fields)) + " · " + hint
+		}
+		if len(errs) > 0 {
+			body = append(body, "")
+			for _, l := range errs {
+				body = append(body, fg(colBlocked).Bold(true).Render(l))
+			}
+		}
+		for m.solo && len(body) < room-3 {
+			body = append(body, "")
 		}
 		body = append(body, "")
-		btnRow([]string{button("⏎", "OK", true), button("Esc", "Cancel", false)}, []string{"m:ok", "m:cancel"})
-		body = append(body, stFaint.Render(clip("Tab/↑↓ move · ←→/Space change a choice · Ctrl+S submits", cw)))
+		btnRow([]btnSpec{{"⏎", orDefaultStr(md.ok, "OK"), "m:ok", true}, {"Esc", "Cancel", "m:cancel", false}})
+		body = append(body, stFaint.Render(clip(hint, cw)))
 	case mMenu:
-		body = append(body, md.filter.View())
+		md.filter.Width = cw - 4
+		body = append(body, md.filter.View(), stFaint.Render(strings.Repeat("─", cw)))
 		items := md.shown()
-		room := max(min(h-8, 16), 3)
-		top := manageTop(md.msel, len(items), room)
-		for i := top; i < min(top+room, len(items)); i++ {
+		n := max(room-4, 3)
+		if !m.solo {
+			n = min(n, 18)
+		}
+		kw := 0
+		for _, it := range md.items {
+			kw = max(kw, vw(it.key))
+		}
+		top := manageTop(md.msel, len(items), n)
+		for i := top; i < min(top+n, len(items)); i++ {
 			it := items[i]
-			kh := stGold.Render(fit(it.key, 8))
-			line := kh + " " + it.title
+			line := "  " + fit(it.title, cw-kw-4) + "  " + stGold.Render(fit(it.key, kw))
 			if i == md.msel {
-				line = stSel.Render(fit("▶ "+ansiStrip(kh)+" "+it.title, cw))
-			} else {
-				line = "  " + line
+				line = selLine(line, cw)
 			}
-			zs = append(zs, zl{len(body), 0, cw, "m:item:" + itoa(i)})
+			zs = append(zs, bz{len(body), 0, cw, "m:item:" + itoa(i)})
 			body = append(body, line)
 		}
 		if len(items) == 0 {
-			body = append(body, stDim.Render("  (no action matches)"))
+			body = append(body, stDim.Render("  Nothing matches. Backspace widens the search."))
 		}
-		body = append(body, "", stFaint.Render(clip("↑↓ select · Enter runs · Esc closes · click runs", cw)))
-	case mText:
-		room := max(h-6, 3)
-		var lines []string
-		for _, t := range md.text {
-			lines = append(lines, wrapText(t, cw, 0)...)
+		for m.solo && len(body) < room-2 {
+			body = append(body, "")
 		}
-		md.top = clampInt(md.top, 0, max(len(lines)-room, 0))
-		for i := md.top; i < min(md.top+room, len(lines)); i++ {
-			body = append(body, lines[i])
-		}
-		foot := "↑↓ scroll · Esc/q closes"
-		if len(lines) > room {
-			foot = "lines " + itoa(md.top+1) + "–" + itoa(min(md.top+room, len(lines))) + " of " + itoa(len(lines)) + " · " + foot
+		foot := "↑↓ select · Enter or a click runs · Esc closes"
+		if len(items) > n {
+			foot = itoa(md.msel+1) + "/" + itoa(len(items)) + " · " + foot
 		}
 		body = append(body, "", stFaint.Render(clip(foot, cw)))
+	case mText:
+		var lines []string
+		if md.draw != nil {
+			lines = md.draw(m, cw)
+		} else {
+			for _, t := range md.text {
+				lines = append(lines, wrapText(t, cw, 0)...)
+			}
+		}
+		btns := make([]btnSpec, 0, len(md.btns)+1)
+		for i, b := range md.btns {
+			btns = append(btns, btnSpec{b.key, b.label, "m:btn:" + itoa(i), b.primary})
+		}
+		btns = append(btns, btnSpec{"Esc", "Close", "m:cancel", false})
+		bl, _ := flowButtons(btns, cw)
+		n := max(room-2-len(bl), 2)
+		md.top = clampInt(md.top, 0, max(len(lines)-n, 0))
+		for i := md.top; i < min(md.top+n, len(lines)); i++ {
+			body = append(body, lines[i])
+		}
+		for m.solo && len(body) < n {
+			body = append(body, "")
+		}
+		rule := strings.Repeat("─", cw)
+		if len(lines) > n {
+			rule = ansi.Truncate("── lines "+itoa(md.top+1)+"–"+itoa(min(md.top+n, len(lines)))+" of "+itoa(len(lines))+" · ↑↓ PgUp PgDn scroll "+strings.Repeat("─", cw), cw, "")
+		}
+		body = append(body, stFaint.Render(rule))
+		btnRow(btns)
 	}
-	box := panel(md.title, bw, len(body)+2, body, true, 1)
+	var box []string
+	ox, oy := 2, 1 // the body in the box
+	if m.solo {    // herdr draws the popup's border
+		ox, oy = 1, 2
+		box = soloFrame(md.title, body, w, h)
+	} else {
+		box = panel(md.title, bw, len(body)+2, body, true, 1)
+	}
 	x0, y0 := max((w-bw)/2, 0), max((h-len(box))/2, 0)
 	m.z.add(x0, y0, bw, len(box), "m:box")
 	for _, z := range zs {
-		m.z.add(x0+2+z.x0, y0+1+z.line, z.x1-z.x0, 1, z.id)
+		if z.line < len(body) {
+			m.z.add(x0+ox+z.x0, y0+oy+z.line, z.x1-z.x0, 1, z.id)
+		}
 	}
-	if md.kind == mText {
-		m.z.add(x0, y0, bw, len(box), "scroll:modal")
-	}
+	m.z.add(x0, y0, bw, len(box), "scroll:modal")
 	return box, x0, y0
 }
 

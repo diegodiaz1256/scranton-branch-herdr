@@ -64,7 +64,7 @@ func notesFrom(msgs []logMsg, max int) []manageNote {
 		if m.To != "human" {
 			continue
 		}
-		notes = append(notes, manageNote{When: m.At.Local().Format("15:04"), From: m.From, Subject: m.Subject})
+		notes = append(notes, manageNote{When: m.At.Local().Format("15:04"), From: m.From, Subject: m.Subject, ID: m.ID})
 	}
 	if len(notes) > max {
 		notes = notes[len(notes)-max:]

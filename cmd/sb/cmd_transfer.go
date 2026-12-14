@@ -63,20 +63,8 @@ func officeExport(s string, args []string) error {
 	if file == "" {
 		file = name + transfer.Ext
 	}
-	tmp := file + ".part"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	m, warns, err := exportOffice(s, name, file)
 	if err != nil {
-		return err
-	}
-	m, warns, err := transfer.ExportPlugin(&hive.Hive{Root: hive.OfficeRoot(s, name)}, f, version)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, file)
-	}
-	if err != nil {
-		os.Remove(tmp)
 		return err
 	}
 	for _, w := range warns {
@@ -87,6 +75,46 @@ func officeExport(s string, args []string) error {
 		fmt.Printf("  secrets NOT included (set them where you import it): %s\n", strings.Join(m.RequiredSecrets, ", "))
 	}
 	return nil
+}
+
+// exportOffice writes the office to file, whole or not at all.
+func exportOffice(s, name, file string) (*transfer.Manifest, []string, error) {
+	tmp := file + ".part"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, warns, err := transfer.ExportPlugin(&hive.Hive{Root: hive.OfficeRoot(s, name)}, f, version)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, file)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return nil, nil, err
+	}
+	return m, warns, nil
+}
+
+// importOffice imports src (an exported file, or an app office's folder),
+// or app itself (one of the app's offices on this machine).
+func importOffice(app *transfer.AppOffice, src string, opts transfer.ImportOpts) (*transfer.ImportResult, []string, error) {
+	if app == nil {
+		st, err := os.Stat(src)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !st.IsDir() {
+			res, err := transfer.ImportFile(src, opts)
+			return res, nil, err
+		}
+		if app, err = appOfficeAt(src); err != nil {
+			return nil, nil, err
+		}
+	}
+	return transfer.ImportAppOffice(*app, opts, version)
 }
 
 func officeImport(s string, args []string) error {
@@ -105,36 +133,18 @@ func officeImport(s string, args []string) error {
 	if len(pos) > 1 {
 		return errors.New("usage: sb office import <file.sboffice | app-office-folder> [--name N] [--project DIR] | sb office import --app")
 	}
-	var res *transfer.ImportResult
-	var warns []string
-	switch {
-	case len(pos) == 0 || *fromApp:
-		o, err := pickAppOffice(pos)
-		if err != nil {
+	var app *transfer.AppOffice
+	src := ""
+	if len(pos) == 0 || *fromApp {
+		if app, err = pickAppOffice(pos); err != nil {
 			return err
 		}
-		res, warns, err = transfer.ImportAppOffice(*o, opts, version)
-		if err != nil {
-			return err
-		}
-	default:
-		src := expandPath(pos[0], "")
-		st, err := os.Stat(src)
-		if err != nil {
-			return err
-		}
-		if st.IsDir() {
-			o, err := appOfficeAt(src)
-			if err != nil {
-				return err
-			}
-			res, warns, err = transfer.ImportAppOffice(*o, opts, version)
-			if err != nil {
-				return err
-			}
-		} else if res, err = transfer.ImportFile(src, opts); err != nil {
-			return err
-		}
+	} else {
+		src = expandPath(pos[0], "")
+	}
+	res, warns, err := importOffice(app, src, opts)
+	if err != nil {
+		return err
 	}
 	for _, w := range append(warns, res.Warnings...) {
 		fmt.Println("  note:", w)

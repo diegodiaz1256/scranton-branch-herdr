@@ -55,7 +55,7 @@ func TestTUISkillsView(t *testing.T) {
 	}
 	// Enter and a click on the selected row both open the SKILL.md.
 	m.Update(tkey("enter"))
-	if m.modal == nil || !strings.Contains(strings.Join(m.modal.text, "\n"), "BODY-LINE") {
+	if m.modal == nil || !strings.Contains(m.View(), "BODY-LINE") {
 		t.Fatal("Enter did not open the SKILL.md")
 	}
 	m.modal = nil

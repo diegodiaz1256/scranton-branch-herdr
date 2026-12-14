@@ -6,9 +6,8 @@ package main
 
 import (
 	"os"
-	"strings"
+	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -33,7 +32,8 @@ type tuiData struct {
 	Goals       map[string]string
 	Branches    map[string]string
 	HumanUnread int
-	Notes       []manageNote // the newest messages for the human
+	HumanPend   map[string]bool // ids of the human's unread messages
+	Notes       []manageNote    // the newest messages for the human
 	Conns       map[string]office.Connector
 	ConnStates  map[string]connState
 	Icons       avatar.Mode
@@ -76,6 +76,7 @@ type loader struct {
 	tasksAt   time.Time
 	screenAt  time.Time
 	last      tuiData
+	stale     atomic.Bool // tasks.json was just changed: read it now
 }
 
 func newLoader(c *herdr.Client, h *hive.Hive) *loader {
@@ -99,13 +100,17 @@ func (l *loader) load(sel string) tuiData {
 	d := tuiData{Session: h.Name(), At: time.Now(), Icons: avatar.Resolve(h.Office().Icons)}
 	d.Hires, d.Rows = office.PendingHires(h), manageRows(c, h)
 	msgs := readLogMsgs(h)
-	d.HumanUnread = len(h.Pending("human"))
+	d.HumanPend = map[string]bool{}
+	for _, p := range h.Pending("human") {
+		d.HumanPend[p.ID] = true
+	}
+	d.HumanUnread = len(d.HumanPend)
 	d.Notes = notesFrom(msgs, 10)
 	members := h.Members()
 	d.Now, d.Feed = loadNow(h, members, msgs, 300)
 	pushDoing(c, d.Rows, d.Now, l.doingSent)
 	d.Threads = l.mc.threads(h)
-	if time.Since(l.tasksAt) >= 4*time.Second {
+	if l.stale.Swap(false) || time.Since(l.tasksAt) >= 4*time.Second {
 		l.last.Tasks, l.last.Delivs, l.tasksAt = loadTasks(h), loadDeliverables(h, 300), time.Now()
 	}
 	d.Tasks, d.Delivs = l.last.Tasks, l.last.Delivs
@@ -158,30 +163,7 @@ func memCmd(h *hive.Hive, q string) tea.Cmd {
 	}
 }
 
-// filePreview is the first lines of a text file, cleaned (nil for a
-// binary or unreadable one).
-func filePreview(root, p string, maxLines int) []string {
-	b, err := hive.ReadNoFollow(root, p)
-	if err != nil {
-		return []string{"(cannot read: " + hive.Clean(err.Error(), 200) + ")"}
-	}
-	if len(b) > 16<<10 {
-		b = b[:16<<10]
-	}
-	if !utf8.Valid(b) && !utf8.Valid(b[:max(len(b)-4, 0)]) {
-		return []string{"(binary file: o opens it with the system app)"}
-	}
-	var out []string
-	for _, l := range strings.Split(string(b), "\n") {
-		out = append(out, hive.Clean(strings.ReplaceAll(l, "\t", "    "), 1000))
-		if len(out) >= maxLines {
-			break
-		}
-	}
-	return out
-}
-
-// fileExists for the hire form's folder check.
+// isDir is the forms' folder check.
 func isDir(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()

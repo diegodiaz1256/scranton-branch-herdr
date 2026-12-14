@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -401,11 +402,13 @@ func launcherPopup() error {
 // launcher itself was opened in (its focused pane, its workspace).
 func runActionFromLauncher(id string) error {
 	cmd := exec.Command(sbBin(), "action", id)
-	env := os.Environ()
+	// herdr shows one popup at a time: the action outlives this one (its own
+	// session) and opens its popup once this one is gone (openPopup).
+	env := append(os.Environ(), "SB_AFTER_POPUP=1")
 	if ctx := os.Getenv("SB_CTX"); ctx != "" {
 		env = append(env, "HERDR_PLUGIN_CONTEXT_JSON="+ctx)
 	}
 	cmd.Env = env
-	cmd.Stdout, cmd.Stderr = nil, nil
-	return cmd.Run()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Start()
 }

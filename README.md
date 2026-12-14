@@ -180,51 +180,61 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `dashboard` | workspace, pane | The same view live in a tab of its own (stays open) |
 | `orchestrator` | workspace | Starts or resumes the office's god; a toast if it already runs |
 | `hire` | workspace | Popup: name, engine, role, goal, folder |
-| `message-god` | workspace, selection | Popup with one line for god; with a selection, sends it as is |
+| `message-god` | workspace, selection | Popup with a text box for god; with a selection, sends it as is |
 | `message-agent` | pane, selection | Same, to the agent in the focused pane |
-| `inbox` | pane, workspace | Unread mail of the focused agent; on any other pane, yours |
+| `inbox` | pane, workspace | Unread mail of the focused agent; on any other pane, Conversations at your next unread message |
 | `halt` | pane | Halts the focused agent (its turn ends, it stays up); on a halted one, unhalts it |
-| `steer` | pane | Popup with one line: a note for the focused agent mid-turn (idle: its next prompt) |
+| `steer` | pane | Popup with a text box: a note for the focused agent mid-turn (idle: its next prompt) |
 | `fire` | pane | Confirm, then closes the agent's pane and moves its folder to `hive/archive/` |
-| `status` | workspace | Roster, herdr state, inbox counts |
-| `memory` | workspace | Search or add shared memory |
-| `connectors` | workspace | List, add (`id command...` or `id https://url`), remove (`-id`) |
+| `status` | workspace | The Office view on Agents |
+| `memory` | workspace | The Office view on Memory: search, or `n` to remember something |
+| `connectors` | workspace | The Office view on Connectors |
 | `stop-all` | workspace | Confirm, then closes every agent's pane (folders and mail stay) |
 | `review-hires` | workspace | Opens Office: manage on the pending hire requests |
 
 ### Office: manage (and Office: dashboard)
 
-One full-screen TUI (Bubble Tea) for the focused workspace's office (the
-picker first if there is none), laid out like the app: a header (office,
+One full-screen TUI (Bubble Tea) for the focused workspace's office (if
+there is none it says how to create, open or import one), laid out like the app: a header (office,
 workspace, agents working / idle / halted, today's cost, your unread
 mail), a sidebar of views, bordered panels and the view's keys in the
 footer. `Office: manage` (prefix+d, Alt+Q) opens it as a popup;
 `Office: dashboard` (Alt+D) as a herdr tab of its own (live; Enter focuses
 an agent and the tab stays open). When an agent files a hire request the
 same program opens on Hires and closes once every request is decided.
+The small popups (message, steer, hire, fire, offices, launcher, shortcuts)
+are single dialogs of the same program: what fails goes back to the dialog
+with what you typed, and what works ends in a herdr toast.
 
 Everything works by key **and** by mouse: click the sidebar, a row, a
 card, a button (each shows its key, e.g. `h Halt`); right-click an agent
 for its menu; the wheel scrolls what is under it; a click outside a
-dialog closes it. `:` or Ctrl+K opens a command palette with every action
+dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a command palette with every action
 (type to filter), `?` the full key list.
 
 | View (1-9, Tab) | Shows | Keys |
 |---|---|---|
 | 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `HALTED` by you, `breaker`, `limited`, `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire |
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
-| 3 Conversations | hive mail threads (open / answered / info, ★ with you) and the selected thread as message bubbles, with a reply box | Enter read · r reply as you · ← back |
-| 4 Tasks | `tasks.json` as a board: Doing, Blocked, To do, Done | ←→ column · ↑↓ card · Enter all fields |
-| 5 Deliverables | files under `research/`, newest first, with a preview | Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder |
+| 3 Conversations | hive mail threads (waiting / answered / note, ● unread by you) and the selected thread as message bubbles, with a reply box. Opening one marks it read | Enter read · r reply as you · n new (to an agent or everyone) · u next unread · M mark all read · ← back |
+| 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · r answer its question |
+| 5 Deliverables | files under `research/`, newest first, with a preview: Markdown and HTML as formatted text, images as pixels | → scroll the preview · Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder |
 | 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
-| 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read |
+| 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read · n remember something |
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
-own worktree), `o` start the orchestrator, `O` switch office, `s` memory,
-`c` connectors, `x` stop every agent (confirm), `q` / Esc close.
+own worktree), `o` start the orchestrator, `O` offices (open, create, close,
+export, import), `i` your next unread message, `N` new conversation, `s`
+memory, `c` connectors, `x` stop every agent (confirm), `q` / Esc close
+(Esc does not close the dashboard tab). In a text box Enter sends and Ctrl+J
+breaks the line.
+
+A change to a task card is written to `tasks.json` as it is on disk at that
+moment (only that card, whole or not at all), and the agents it concerns and
+the orchestrator are told by hive mail.
 
 Colors are the app's tokens (maroon, gold, the status colors) with 256-
 and 16-color fallbacks; `NO_COLOR=1` turns color off and the view reads

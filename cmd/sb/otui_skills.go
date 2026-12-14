@@ -63,7 +63,7 @@ func (m *tuiModel) skillPreview(s skills.Info) []string {
 func (m *tuiModel) skillsRun(fn func() string) tea.Cmd {
 	return m.run(func() statusMsg {
 		txt := fn()
-		return statusMsg{text: txt, reload: true}
+		return statusMsg{text: txt, reload: true, fail: strings.HasPrefix(txt, "skill: ")}
 	})
 }
 
@@ -170,7 +170,9 @@ func (m *tuiModel) skillsKey(k string) (tea.Cmd, bool) {
 		return nil, true
 	case "enter", "p":
 		if s != nil {
-			m.modal = newText(hive.Clean(s.Name, 40)+" · SKILL.md", m.skillPreview(*s))
+			text := strings.Join(m.skillPreview(*s), "\n")
+			m.modal = newText(hive.Clean(s.Name, 40)+" · SKILL.md", nil)
+			m.modal.draw = func(_ *tuiModel, w int) []string { return mdLines(text, w) }
 		}
 		return nil, true
 	case "R":
@@ -205,7 +207,11 @@ func (m *tuiModel) viewSkills(x0, y0, w, h int) []string {
 	cw := w - 4
 	btns, zs := flowButtons([]btnSpec{{"n", "Add", "skbtn:n", true}, {"e", "Agents", "skbtn:e", false},
 		{"d", "Remove", "skbtn:d", false}, {"⏎", "Read", "skbtn:enter", false}}, cw)
-	body := []string{stDim.Render(clip("Agents get these at their next start (Claude: office plugin, Codex: own skills, others: prompt index). Marketplaces: sb skills market.", cw)), ""}
+	body := []string{}
+	for _, l := range wrapText("Know-how the agents load at their next start. More of them: sb skills market, in a shell.", cw, 2) {
+		body = append(body, stDim.Render(l))
+	}
+	body = append(body, "")
 	if m.sk.err != "" {
 		body = append(body, fg(colBlocked).Render(hive.Clean(m.sk.err, 300)))
 	}
@@ -237,7 +243,7 @@ func (m *tuiModel) viewSkills(x0, y0, w, h int) []string {
 			head += stFaint.Render(" · " + hive.Clean(s.Source, 120))
 		}
 		body = append(body, clip(head, cw))
-		p := m.skillPreview(*s)
+		p := mdLines(strings.Join(m.skillPreview(*s), "\n"), cw)
 		for j := 0; j < len(p) && j < room-1; j++ {
 			body = append(body, clip(p[j], cw))
 		}

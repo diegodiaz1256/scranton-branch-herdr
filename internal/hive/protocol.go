@@ -55,6 +55,8 @@ var protocolDocs = []protocolDoc{
 			"- `tasks.json` — the task cards (`backlog / todo / doing / blocked / done / cancelled`, with title,\n" +
 			"  assignee, priority, deps, `deliverable`). God is its only writer: tell god when your card changes\n" +
 			"  status (`inform`), and god keeps tasks.json right.\n" +
+			"- The human also adds and changes cards from the office view, and tells whoever it concerns by mail.\n" +
+			"  god: read tasks.json again right before you write it, change only your card, and keep theirs.\n" +
 			"- `cancelled` means the human stopped the task. Nobody works on a cancelled card: stop at once if it\n" +
 			"  was yours, don't move it out of `cancelled`, and keep it in tasks.json (it is history).\n" +
 			"- Deliverables for the human go in `research/<ticket>/` or `research/<yyyy-mm-dd>-<topic>/`: one main\n" +

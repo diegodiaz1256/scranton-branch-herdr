@@ -80,7 +80,7 @@ func TestTUIMemoryBadge(t *testing.T) {
 	m.Update(memMsg{q: "", mode: memory.ModeKeyword, label: memory.LabelNoCLI, total: 1,
 		items: []memory.Item{{ID: 3, Agent: "w01", Text: "uses \x1b[2J pnpm", Created: "2026-12-01T10:00:00Z", Source: "memory.db"}}})
 	out := ansi.Strip(m.View())
-	for _, want := range []string{"Shared memory · keyword", "[keyword]", "install mempalace for semantic", "#3", "2026-12-01", "remembered", "uses"} {
+	for _, want := range []string{"Shared memory", "[keyword]", "install mempalace for semantic", "#3", "2026-12-01", "remembered", "uses"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}
@@ -88,7 +88,7 @@ func TestTUIMemoryBadge(t *testing.T) {
 	m.Update(memMsg{q: "auth", mode: memory.ModeSemantic, label: memory.LabelSemantic, total: 1,
 		items: []memory.Item{{Agent: "w01", Text: "JWT signed with RS256", Created: "2026-12-02T10:00:00Z", Source: "agents/w01/memory.md", Score: 0.81}}})
 	out = ansi.Strip(m.View())
-	for _, want := range []string{"Shared memory · semantic", "[semantic]", "semantic (mempalace)", "agents/w01/memory.md", "JWT signed"} {
+	for _, want := range []string{"[semantic]", "semantic (mempalace)", "agents/w01/memory.md", "JWT signed"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}

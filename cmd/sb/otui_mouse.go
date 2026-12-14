@@ -14,9 +14,16 @@ import (
 
 func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
 	ev := tea.MouseEvent(msg)
+	if m.busy {
+		return nil
+	}
+	if ev.Action == tea.MouseActionRelease && m.drag != "" && m.modal == nil {
+		return m.dropCard(ev.X, ev.Y)
+	}
 	if ev.Action != tea.MouseActionPress {
 		return nil
 	}
+	m.drag = ""
 	switch ev.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		d := 1
@@ -28,20 +35,26 @@ func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
 		id := m.z.at(ev.X, ev.Y, "")
 		if m.modal != nil {
 			if m.z.at(ev.X, ev.Y, "m:") == "" {
-				m.modal = nil // a click outside closes it
+				if !m.solo && !m.modal.typed() {
+					m.closeModal() // a click outside closes it, unless it would lose text
+				}
 				return nil
 			}
-			return m.modalClick(id)
 		}
 		double := id != "" && id == m.lastClick && time.Since(m.lastClickT) < 450*time.Millisecond
 		m.lastClick, m.lastClickT = id, time.Now()
 		if double {
 			m.lastClick = ""
 		}
+		if m.modal != nil {
+			return m.modalClick(id, double)
+		}
 		return m.click(id, double)
 	case tea.MouseButtonRight:
 		if m.modal != nil {
-			m.modal = nil
+			if !m.solo && !m.modal.typed() {
+				m.closeModal()
+			}
 			return nil
 		}
 		id := m.z.at(ev.X, ev.Y, "")
@@ -59,32 +72,48 @@ func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
 func (m *tuiModel) wheel(x, y, d int) tea.Cmd {
 	if m.modal != nil {
 		if m.z.at(x, y, "scroll:modal") != "" {
-			m.modal.top = max(m.modal.top+3*d, 0)
+			switch md := m.modal; md.kind {
+			case mMenu:
+				md.msel = clampInt(md.msel+d, 0, max(len(md.shown())-1, 0))
+			case mCustom:
+				return md.onKey(m, map[int]string{-1: "up", 1: "down"}[d])
+			case mForm:
+				if f := &md.fields[md.focus]; f.kind == fArea {
+					for i := 0; i < 2; i++ {
+						if d < 0 {
+							f.area.CursorUp()
+						} else {
+							f.area.CursorDown()
+						}
+					}
+				}
+			default:
+				md.top = max(md.top+3*d, 0)
+			}
 		}
 		return nil
 	}
 	id := m.z.at(x, y, "scroll:")
 	switch {
 	case id == "scroll:reader":
-		if m.convTop < 0 {
-			m.convTop = 1 << 20 // the bottom; clamped on draw
-			if sel := m.sel[navConvs]; sel < len(m.d.Threads) {
-				m.convTop = max(len(m.threadLines(m.d.Threads[sel], max(m.w/2, 20)))-5, 0)
-			}
-		}
-		m.convTop = max(m.convTop+3*d, 0)
+		m.scrollConv(3 * d)
+	case id == "scroll:preview":
+		m.prevTop = clampInt(clampInt(m.prevTop, 0, m.prevMax)+3*d, 0, m.prevMax)
 	case strings.HasPrefix(id, "scroll:col:"):
 		m.taskCol = atoiSafe(strings.TrimPrefix(id, "scroll:col:"))
 		m.moveSel(d)
 	case id != "":
+		conv, prev := m.convOpen, m.prevOpen
+		m.convOpen, m.prevOpen = false, false // the wheel is over the list, not the reader
 		m.moveSel(d)
+		m.convOpen, m.prevOpen = conv && m.w >= 100, prev
 	}
 	return nil
 }
 
 // click acts on a zone id.
 func (m *tuiModel) click(id string, double bool) tea.Cmd {
-	if m.typing() && id != "reply" && id != "mem:input" {
+	if m.typing() && id != "reply" && id != "mem:input" && !strings.HasPrefix(id, "rbtn:") {
 		m.replying, m.memFocus = false, false
 		m.reply.Blur()
 		m.memIn.Blur()
@@ -101,12 +130,31 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		case "help":
 			m.modal = newText("Keys", helpText())
 		case "inbox":
-			return m.setNav(navConvs)
+			if m.d.HumanUnread == 0 {
+				return m.setNav(navConvs)
+			}
+			return m.nextUnread()
 		case "approveall":
 			return m.approveAll()
 		}
 	case "g":
+		if m.h == nil && m.d.Session == "" {
+			return m.noOfficeKey(rest)
+		}
 		return m.globalKey(rest)
+	case "vk": // a view's button: the same as its key
+		cmd, _ := m.viewKey(rest)
+		return cmd
+	case "note": // a message for the human: its conversation
+		m.setNav(navConvs)
+		for ti, t := range m.d.Threads {
+			for _, msg := range t.Msgs {
+				if msg.ID == rest {
+					m.sel[navConvs] = ti
+					return m.openThread()
+				}
+			}
+		}
 	case "agent":
 		m.sel[navAgents] = i
 		m.clampSel()
@@ -126,35 +174,54 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 			return cmd
 		}
 	case "thread":
-		if m.sel[navConvs] != i {
-			m.convTop = -1
-		}
 		m.sel[navConvs] = i
-		m.convOpen = true
-	case "reply":
-		m.replying = true
-		m.reply.Focus()
-	case "rbtn":
-		if rest == "r" {
-			cmd, _ := m.viewKey("r")
-			return cmd
+		m.clampSel()
+		return m.openThread()
+	case "reader":
+		if !m.convOpen {
+			return m.openThread()
 		}
-		m.convOpen = false
+	case "reply":
+		if m.replyTo != "" {
+			m.replying = true
+			m.reply.Focus()
+		}
+	case "rbtn":
+		switch rest {
+		case "r":
+			return m.startReply()
+		case "send":
+			return m.sendReply()
+		case "esc":
+			m.replying = false
+			m.reply.Blur()
+		case "open":
+			return m.openThread()
+		default:
+			m.convOpen = false
+		}
+	case "tcol":
+		m.taskCol = clampInt(i, 0, 3)
 	case "card":
 		col, row, _ := strings.Cut(rest, ":")
-		c, r := atoiSafe(col), atoiSafe(row)
-		if c == m.taskCol && r == m.taskRow[c] {
-			cmd, _ := m.viewKey("enter")
-			return cmd
-		}
+		c, r := clampInt(atoiSafe(col), 0, 3), atoiSafe(row)
+		was := m.selCard()
 		m.taskCol, m.taskRow[c] = c, r
+		m.clampSel()
+		if now := m.selCard(); now != nil {
+			m.drag, m.dragOpen = now.key(), double || (was != nil && was.key() == now.key())
+		}
 	case "deliv":
-		m.sel[navDelivs] = i
-		m.ensurePreview()
+		if m.sel[navDelivs] != i {
+			m.prevTop = 0
+		}
+		m.sel[navDelivs], m.prevOpen = i, false
 		if double {
 			cmd, _ := m.viewKey("enter")
 			return cmd
 		}
+	case "preview":
+		m.prevOpen = true
 	case "dbtn":
 		cmd, _ := m.viewKey(rest)
 		return cmd
