@@ -1,5 +1,5 @@
-// Package cost is the office's spend layer: Claude Code transcripts read
-// incrementally into a per agent/day/model ledger (hive/cost.db), the
+// Package cost is the office's spend layer: the session files of Claude
+// Code, Codex and Gemini CLI read incrementally into a per agent/day/model ledger (hive/cost.db), the
 // breaker (per-agent and per-office caps, runaway detection: steer first,
 // then halt) and the provider usage-limit state of each agent. Ported from
 // Scranton Branch (src/main/transcript.ts, pricing.ts, usage.ts, db.ts,
@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Price is USD per million tokens for one model family.
@@ -24,7 +25,13 @@ type Price struct {
 	Output     float64 `json:"output"`
 	CacheRead  float64 `json:"cache_read"`
 	CacheWrite float64 `json:"cache_write"`
-	re         *regexp.Regexp
+	// LongAbove: a request with more input tokens than this (cached ones
+	// included) costs twice the input and cache prices and 1.5 times the
+	// output price, as OpenAI and Google publish it. 0: no such tier.
+	LongAbove int64 `json:"long_above,omitempty"`
+	// Until: the rule holds for usage before this day (a promotional price).
+	Until string `json:"until,omitempty"`
+	re    *regexp.Regexp
 }
 
 // Table is an ordered list of rules (first match wins) and a default.
@@ -104,18 +111,40 @@ func NormalizeModel(m string) string {
 
 // For returns the price row of a model id.
 func (t *Table) For(model string) Price {
-	m := strings.ToLower(NormalizeModel(model))
-	for _, r := range t.Rules {
-		if r.re.MatchString(m) {
-			return r
-		}
+	if p, ok := t.rule(model, time.Now()); ok {
+		return p
 	}
 	return t.Default
 }
 
+func (t *Table) rule(model string, at time.Time) (Price, bool) {
+	m := strings.ToLower(NormalizeModel(model))
+	for _, r := range t.Rules {
+		if r.re.MatchString(m) && (r.Until == "" || Day(at) < r.Until) {
+			return r, true
+		}
+	}
+	return Price{}, false
+}
+
+// price is what one request cost.
+func (t *Table) price(r Record, at time.Time) float64 {
+	p, ok := t.rule(r.Model, at)
+	if !ok && !r.Strict {
+		p = t.Default
+	}
+	if in := r.Usage.Input + r.Usage.CacheRead + r.Usage.CacheWrite; p.LongAbove > 0 && in > p.LongAbove {
+		p.Input, p.CacheRead, p.CacheWrite, p.Output = 2*p.Input, 2*p.CacheRead, 2*p.CacheWrite, 1.5*p.Output
+	}
+	return p.of(r.Usage)
+}
+
 // Cost prices a token split for a model.
 func (t *Table) Cost(model string, u Usage) float64 {
-	p := t.For(model)
+	return t.For(model).of(u)
+}
+
+func (p Price) of(u Usage) float64 {
 	return (float64(u.Input)*p.Input + float64(u.Output)*p.Output +
 		float64(u.CacheRead)*p.CacheRead + float64(u.CacheWrite)*p.CacheWrite) / 1e6
 }

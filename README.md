@@ -528,7 +528,7 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
 
 ## Cost, the breaker and usage limits
 
-**Cost.** For Claude Code agents, `sb hook claude` reads the session
+**Cost.** `sb hook claude` reads the agent's session
 transcript (`transcript_path` from the hook payload) incrementally on
 Stop, SubagentStop and at most every 10 s on PostToolUse. It prices each
 assistant message by its own model, counts a message written as several
@@ -548,8 +548,24 @@ sb cost --office         # one line per office of this herdr session
 sb cost --json
 ```
 
-Other CLIs (Codex, Gemini...) have no hook here, so no cost is recorded
-for them yet.
+**Codex and Gemini** agents are counted from their own session files:
+
+- Codex: the rollouts in `agents/<name>/.codex/sessions` (the
+  `token_usage_record` lines, or `token_count` in versions before 0.160).
+- Gemini CLI 0.40 or later: `~/.gemini/tmp/<project>/chats/*.jsonl`
+  (`tokens` of each message). Older versions wrote another format, which is
+  not read.
+
+These CLIs run whole inside the OS sandbox, hooks included, and the ledger
+is read-only there. So the router reads the session from outside, at each
+agent state change, and halts the agent when a cap is reached. The budget
+note at 80 % does not reach them.
+
+Their prices are the published API list prices, also for an agent that runs
+on a subscription. A model without a published price (or with a name that
+`pricing.json` does not know) keeps its tokens, costs $0 and is named under
+the table of `sb cost`; `token_cap` still holds it. Every other CLI has no
+cost here: its session format is not confirmed.
 
 **Breaker** (`breaker.ts`). It runs in each agent's own hook, so it needs
 no daemon. The first step is a steer: a note added to the running turn.

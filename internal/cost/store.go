@@ -35,6 +35,7 @@ func OpenStore(hiveRoot string) (*Store, error) {
 			usd REAL NOT NULL DEFAULT 0, PRIMARY KEY(agent, day, model))`,
 		`CREATE TABLE IF NOT EXISTS cursors(path TEXT PRIMARY KEY, agent TEXT NOT NULL,
 			off INTEGER NOT NULL, ino INTEGER NOT NULL, ids TEXT NOT NULL DEFAULT '[]', updated TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS cursor_state(path TEXT PRIMARY KEY, state TEXT NOT NULL)`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("cost db: %w", err)
@@ -49,6 +50,8 @@ type Cursor struct {
 	Off int64
 	Ino uint64
 	IDs []string // recent message ids (dedupe across reads)
+	// File is what the format's parser remembers (Codex, Gemini).
+	File fileState
 }
 
 // Cursor returns the read position of path.
@@ -59,6 +62,10 @@ func (s *Store) Cursor(path string) Cursor {
 	if s.db.QueryRow(`SELECT off, ino, ids FROM cursors WHERE path=?`, path).Scan(&c.Off, &ino, &ids) == nil {
 		c.Ino = uint64(ino)
 		_ = json.Unmarshal([]byte(ids), &c.IDs)
+	}
+	var state string
+	if s.db.QueryRow(`SELECT state FROM cursor_state WHERE path=?`, path).Scan(&state) == nil {
+		_ = json.Unmarshal([]byte(state), &c.File)
 	}
 	return c
 }
@@ -80,6 +87,7 @@ func (s *Store) Apply(agent, path string, cur Cursor, recs []Record, t *Table, n
 	}
 	type key struct{ day, model string }
 	sum := map[key]Usage{}
+	cost := map[key]float64{}
 	var added Usage
 	var usd float64
 	for _, r := range recs {
@@ -90,8 +98,11 @@ func (s *Store) Apply(agent, path string, cur Cursor, recs []Record, t *Table, n
 			seen[r.ID] = true
 			cur.IDs = append(cur.IDs, r.ID)
 		}
-		if r.Usage.Total() == 0 {
+		if r.Usage.Total() == 0 || (r.Strict && !r.Time.After(cur.File.Skip) && !r.Time.IsZero()) {
 			continue
+		}
+		if r.Strict && r.Time.After(cur.File.Last) {
+			cur.File.Last = r.Time
 		}
 		when := r.Time
 		if when.IsZero() {
@@ -101,6 +112,7 @@ func (s *Store) Apply(agent, path string, cur Cursor, recs []Record, t *Table, n
 		u := sum[k]
 		u.Add(r.Usage)
 		sum[k] = u
+		cost[k] += t.price(r, when)
 	}
 	if len(cur.IDs) > keepIDs {
 		cur.IDs = cur.IDs[len(cur.IDs)-keepIDs:]
@@ -117,7 +129,7 @@ func (s *Store) Apply(agent, path string, cur Cursor, recs []Record, t *Table, n
 	sort.Slice(keys, func(i, j int) bool { return keys[i].day+keys[i].model < keys[j].day+keys[j].model })
 	for _, k := range keys {
 		u := sum[k]
-		c := t.Cost(k.model, u)
+		c := cost[k]
 		if _, err := tx.Exec(`INSERT INTO usage(agent, day, model, input, output, cache_read, cache_write, usd) VALUES(?,?,?,?,?,?,?,?)
 			ON CONFLICT(agent, day, model) DO UPDATE SET input=input+excluded.input, output=output+excluded.output,
 			cache_read=cache_read+excluded.cache_read, cache_write=cache_write+excluded.cache_write, usd=usd+excluded.usd`,
@@ -133,6 +145,12 @@ func (s *Store) Apply(agent, path string, cur Cursor, recs []Record, t *Table, n
 		path, agent, cur.Off, int64(cur.Ino), string(ids), now.UTC().Format(time.RFC3339)); err != nil {
 		return Usage{}, 0, err
 	}
+	if cur.File != (fileState{}) {
+		b, _ := json.Marshal(cur.File)
+		if _, err := tx.Exec(`INSERT INTO cursor_state(path, state) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET state=excluded.state`, path, string(b)); err != nil {
+			return Usage{}, 0, err
+		}
+	}
 	return added, usd, tx.Commit()
 }
 
@@ -142,6 +160,8 @@ type Row struct {
 	USD    float64  `json:"usd"`
 	Usage  Usage    `json:"tokens"`
 	Models []string `json:"models,omitempty"`
+	// Unpriced are the models among them with tokens and no known price.
+	Unpriced []string `json:"unpriced,omitempty"`
 }
 
 // ByAgent totals per agent, for one day ("" = every day).
@@ -176,6 +196,9 @@ func (s *Store) ByAgent(day string) ([]Row, error) {
 		out[i].USD += usd
 		out[i].Usage.Add(u)
 		out[i].Models = append(out[i].Models, model)
+		if usd == 0 && model != "<synthetic>" {
+			out[i].Unpriced = append(out[i].Unpriced, model)
+		}
 	}
 	return out, rows.Err()
 }

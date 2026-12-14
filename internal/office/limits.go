@@ -98,8 +98,10 @@ func Halted(h *hive.Hive, name string) bool { return cost.LoadState(h, name).Hal
 const workingGrace = 30 * time.Second
 
 // routeTokens is the router's per-agent step: an agent seen working again
-// is no longer limited, and its sidebar gets $sb_cost and $sb_limit.
+// is no longer limited, a sandboxed Codex or Gemini gets its spend counted,
+// and the sidebar gets $sb_cost and $sb_limit.
 func routeTokens(h *hive.Hive, name string, a herdr.Agent, now time.Time) map[string]any {
+	cost.Sweep(h, name, now)
 	if a.Status == "working" {
 		// herdr's state lags the screen: right after the stop (the Stop
 		// hook's own router pass) it still says working. Only a later

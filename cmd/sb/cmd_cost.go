@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +24,7 @@ import (
 )
 
 func init() {
-	register("cost", "spend per agent from Claude transcripts: sb cost [--today] [--office] [--json]", cmdCost)
+	register("cost", "spend per agent, from the Claude, Codex and Gemini session files: sb cost [--today] [--office] [--json]", cmdCost)
 	register("limits", "breaker and usage limits: list | reset <agent>|--all | set <key> <value> | wake", cmdLimits)
 	cost.Notify = func(title, body string) { _ = herdr.New().Notify(title, body) }
 }
@@ -69,13 +71,22 @@ func cmdCost(args []string) error {
 	fmt.Printf("%-14s %10s %12s %12s %14s %12s  %s\n", "AGENT", "USD", "INPUT", "OUTPUT", "CACHE READ", "CACHE WRITE", "MODELS")
 	var total float64
 	var tu cost.Usage
+	var unpriced []string
 	for _, r := range rows {
 		fmt.Printf("%-14s %10s %12d %12d %14d %12d  %s\n", hive.Clean(r.Agent, 14), fmt.Sprintf("$%.4f", r.USD),
 			r.Usage.Input, r.Usage.Output, r.Usage.CacheRead, r.Usage.CacheWrite, hive.Clean(strings.Join(r.Models, ","), 60))
 		total += r.USD
 		tu.Add(r.Usage)
+		for _, m := range r.Unpriced {
+			if !slices.Contains(unpriced, m) {
+				unpriced = append(unpriced, m)
+			}
+		}
 	}
 	fmt.Printf("%-14s %10s %12d %12d %14d %12d\n", "total", fmt.Sprintf("$%.4f", total), tu.Input, tu.Output, tu.CacheRead, tu.CacheWrite)
+	if len(unpriced) > 0 {
+		fmt.Printf("\nno known price, counted as $0: %s (add rules to %s)\n", hive.Clean(strings.Join(unpriced, ", "), 200), filepath.Join(h.Root, "pricing.json"))
+	}
 	if c := h.Office().Caps; c.CostCapUSD > 0 || c.OfficeCapUSD > 0 || c.TokenCap > 0 {
 		fmt.Printf("\ncaps per day: agent $%.2f · office $%.2f · agent tokens %d (0 = off)\n", c.CostCapUSD, c.OfficeCapUSD, c.TokenCap)
 	}

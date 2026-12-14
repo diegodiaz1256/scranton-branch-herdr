@@ -27,10 +27,11 @@ func ingest(h *hive.Hive, name, path string, s *State, now time.Time) error {
 	}
 	defer st.Close()
 	t := TableFor(h.Root)
+	src := sourceOf(h, name, path)
 	cur := st.Cursor(path)
 	var hits []*Hit
 	for range 8 { // MaxRead each; a long history comes in a few reads
-		data, off, ino, err := ReadTail(path, cur.Off, cur.Ino)
+		data, off, ino, err := src.readTail(path, cur.Off, cur.Ino)
 		if err != nil {
 			return err
 		}
@@ -38,9 +39,10 @@ func ingest(h *hive.Hive, name, path string, s *State, now time.Time) error {
 			break
 		}
 		if off < cur.Off || (cur.Ino != 0 && ino != cur.Ino) {
-			cur.IDs = nil // a new file: no ids to dedupe against
+			// A new file: no ids to dedupe against.
+			cur.IDs, cur.File = nil, fileState{Skip: cur.File.Last}
 		}
-		recs := ParseLines(data)
+		recs := src.parse(data, &cur.File)
 		for _, r := range recs {
 			if r.ErrText == "" {
 				continue

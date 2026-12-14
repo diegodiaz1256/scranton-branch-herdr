@@ -200,7 +200,7 @@ type HookResult struct {
 	Block   string // UserPromptSubmit: block the prompt
 }
 
-// Hook runs the spend layer for one Claude Code hook event of agent name.
+// Hook runs the spend layer for one hook event (Claude Code's names) of agent name.
 // It never fails the hook: a ledger it cannot read is skipped.
 func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) HookResult {
 	var r HookResult
@@ -208,6 +208,7 @@ func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) Hoo
 		return r
 	}
 	str := func(k string) string { s, _ := p[k].(string); return s }
+	noteSession(h, name, str("transcript_path"), str("session_id"))
 	switch event {
 	case "PreToolUse":
 		if s := LoadState(h, name); s.Halted {
@@ -250,6 +251,9 @@ func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) Hoo
 		}
 		if event != "PostToolUse" || now.Sub(s.LastIngest) >= IngestEvery || (tp != "" && tp != s.Transcript) {
 			_ = ingest(h, name, tp, s, now)
+			if event == "Stop" {
+				ingestSiblings(h, name, tp, str("session_id"), s, now)
+			}
 		}
 		if s.Limited != nil && event == "PostToolUse" {
 			s.Limited = nil // a tool ran: the agent is not stopped by a limit
@@ -272,6 +276,9 @@ func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) Hoo
 			r.Stop = HaltText(name, v.Why)
 		}
 		return r
+	}
+	if v.Steer != "" && LoadState(h, name).Steered != v.Key {
+		return r // the state cannot be written from here (see Sweep): the note would come with every call
 	}
 	r.Context = v.Steer
 	return r

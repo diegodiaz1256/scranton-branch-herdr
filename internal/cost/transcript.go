@@ -59,6 +59,9 @@ type Record struct {
 	// ErrText is the text of an API error record (usage limit, 429,
 	// overloaded), "" otherwise.
 	ErrText string
+	// Strict: a model without a rule has no price (not the table's default,
+	// which is a Claude one).
+	Strict bool
 }
 
 type rawLine struct {
@@ -143,18 +146,18 @@ var ProjectsRoot = func() string {
 }
 
 // ErrOutside: a transcript path outside the projects folder.
-var ErrOutside = errors.New("transcript outside the Claude projects folder")
+var ErrOutside = errors.New("transcript outside the CLI's sessions folder")
 
 // MaxRead bounds one incremental read.
 const MaxRead = 16 << 20
 
-// insideProjects resolves the projects folder (the user's own config folder
-// may be a link; nothing below it may be) and checks path is a .jsonl
-// below it, named either through the link or the real folder.
-func insideProjects(path string) (root, p string, ok bool) {
-	link := filepath.Clean(ProjectsRoot())
+// inside resolves the sessions folder (the user's own config folder may be a
+// link, an agent's may not; nothing below either may be) and checks path is
+// a .jsonl below it, named either through the link or the real folder.
+func (s source) inside(path string) (root, p string, ok bool) {
+	link := filepath.Clean(s.root)
 	root = link
-	if r, err := filepath.EvalSymlinks(link); err == nil {
+	if r, err := filepath.EvalSymlinks(link); err == nil && s.base == "" {
 		root = r
 	}
 	p = filepath.Clean(path)
@@ -170,13 +173,21 @@ func insideProjects(path string) (root, p string, ok bool) {
 	return root, p, false
 }
 
-// ReadTail reads the complete lines of a transcript after offset, never
+// ReadTail is readTail for a Claude transcript.
+func ReadTail(path string, offset int64, ino uint64) ([]byte, int64, uint64, error) {
+	return claudeSource().readTail(path, offset, ino)
+}
+
+// readTail reads the complete lines of a transcript after offset, never
 // through a link. A file that shrank or was replaced (other inode) is read
 // from the start. It returns the bytes, the new offset and the inode.
-func ReadTail(path string, offset int64, ino uint64) ([]byte, int64, uint64, error) {
-	root, path, ok := insideProjects(path)
+func (s source) readTail(path string, offset int64, ino uint64) ([]byte, int64, uint64, error) {
+	root, path, ok := s.inside(path)
 	if !ok {
 		return nil, offset, ino, fmt.Errorf("%s: %w", path, ErrOutside)
+	}
+	if s.base != "" {
+		root = s.base
 	}
 	if err := hive.SafeDir(root, filepath.Dir(path), false); err != nil {
 		return nil, offset, ino, err
