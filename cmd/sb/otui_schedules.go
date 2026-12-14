@@ -341,3 +341,17 @@ func (m *tuiModel) replaceCard(card taskCard) tea.Cmd {
 	m.modal.ok = "Replace"
 	return nil
 }
+
+// requestText is a temp or archive request in full: the human reads the
+// whole job before saying yes.
+func requestText(p office.PendingHire) []string {
+	out := []string{"From    " + hive.Clean(p.From, 32), "Asks    " + hive.Clean(p.Role, 400)}
+	if p.Temp == nil {
+		return out
+	}
+	out = append(out, "Folder  "+hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 300), "Engine  "+hive.Clean(strings.TrimSuffix(orDefaultStr(p.Kind, "claude")+"/"+p.Model, "/"), 60))
+	if p.Temp.TokenCap > 0 {
+		out = append(out, fmt.Sprintf("Cap     %d tokens", p.Temp.TokenCap))
+	}
+	return append(append(out, "", "The job:"), cleanLines(p.Temp.Objective, 400)...)
+}

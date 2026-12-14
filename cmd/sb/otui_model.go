@@ -1023,6 +1023,10 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 		})
 		m.modal.ok = "Reject"
 	case "e", "enter":
+		if p.Archive || p.Temp != nil && k == "enter" {
+			m.modal = newText("Request · "+cn, requestText(p))
+			return nil
+		}
 		fields := []field{textField("Role", p.Role, "agent"), selectField("Engine", engineKinds, orDefaultStr(p.Kind, "claude")),
 			textField("Folder", p.Cwd, "office project (~ and relative paths are fine)"), toggleField("Own worktree", p.Worktree, "a git worktree on branch sb/"+name+" (git folders only)")}
 		m.modal = newForm("Edit hire request "+cn, fields, func(m *tuiModel, v []string) tea.Cmd {

@@ -179,6 +179,18 @@ func TestApproveAllSkipsArchives(t *testing.T) {
 	}
 }
 
+// The human can read a temp's whole job before approving it.
+func TestTempRequestReads(t *testing.T) {
+	m := fakeTUI(100, 30)
+	job := strings.Repeat("word ", 100) + "\nTHE-END \x1b[2J"
+	m.d.Hires = []office.PendingHire{{HireRequest: office.HireRequest{Name: "worker-a", Role: "TEMP"}, From: "god", Temp: &office.TempJob{Objective: job}}}
+	m.setNav(navHires)
+	m.Update(tkey("enter"))
+	if m.modal == nil || !strings.Contains(strings.Join(m.modal.text, "\n"), "THE-END") || strings.Contains(m.View(), "\x1b[2J") {
+		t.Fatal("the whole job is not shown")
+	}
+}
+
 func TestAutomationTools(t *testing.T) {
 	_, h, _ := schedTUI(t)
 	names := func(self string, god bool) string { return toolNames(automationTools(nil, h, self, god)) }

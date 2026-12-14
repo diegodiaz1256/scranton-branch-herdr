@@ -11,7 +11,7 @@ import (
 )
 
 func registerHireCmds() {
-	register("hires", "hire requests waiting for you: list | approve <name> | reject <name> [reason] | edit <name> [--role R] [--kind K] [--cwd DIR] | auto [on|off]", cmdHires)
+	register("hires", "hire requests waiting for you: list | show <name> | approve <name> | reject <name> [reason] | edit <name> [--role R] [--kind K] [--cwd DIR] | auto [on|off]", cmdHires)
 }
 
 func cmdHires(args []string) error {
@@ -34,6 +34,14 @@ func cmdHires(args []string) error {
 		}
 		fmt.Printf("auto-approve for the orchestrator: %v\n", office.AutoApproveHires(h))
 		return nil
+	case "show":
+		for _, p := range office.PendingHires(h) {
+			if len(args) == 1 && p.Name == args[0] {
+				fmt.Println(strings.Join(requestText(p), "\n"))
+				return nil
+			}
+		}
+		return errors.New("usage: sb hires show <name of a waiting request>")
 	case "approve":
 		if len(args) != 1 {
 			return errors.New("usage: sb hires approve <name>")

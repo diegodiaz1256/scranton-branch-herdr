@@ -159,7 +159,7 @@ starts until you decide. You get a toast ("Hire request: pam (tester)") and the
 request waits at the top of **Office: manage** (prefix+d, or the
 **Office: review hires** action): `y` approve, `n` reject (with a reason,
 which goes back to the requester as `act=refuse`), `e` edit the role, engine or
-folder first, `Y` approve all. From a shell: `sb hires list|approve|reject|edit|auto`.
+folder first, `Y` approve all. From a shell: `sb hires list|show|approve|reject|edit|auto`.
 `sb hires auto on` (office.json `auto_approve_hires`) lets god's requests start
 at once. Approved agents get the same sandbox and guard as any other. An agent
 can only ask for a folder inside the office's project; `/`, your home folder
@@ -168,7 +168,8 @@ and the hive are always refused.
 The same queue holds two other requests, approved and rejected the same way:
 a **temp** (below) and an **archive request**: god asks to let an agent go,
 with a reason, and the agent leaves only when you approve it. Approve all and
-`sb hires auto` never approve an archive.
+`sb hires auto` never approve an archive. Enter (or `sb hires show <name>`)
+reads the whole request.
 
 ### Temps: agents for one job
 
