@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"scranton-branch-herdr/internal/sqlitedb"
 )
 
 // DB is the shared memory.
@@ -50,22 +50,14 @@ func Path(hiveRoot string) string { return filepath.Join(hiveRoot, "memory.db") 
 
 // Open opens (and creates) the database.
 func Open(path string) (*DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	stmts := []string{
+	db, err := sqlitedb.Open(path,
 		`CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', created TEXT NOT NULL)`,
 		`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, tags, agent, content='memories', content_rowid='id', tokenize='unicode61 remove_diacritics 2')`,
 		`CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN INSERT INTO memories_fts(rowid, text, tags, agent) VALUES (new.id, new.text, new.tags, new.agent); END`,
 		`CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN INSERT INTO memories_fts(memories_fts, rowid, text, tags, agent) VALUES ('delete', old.id, old.text, old.tags, old.agent); END`,
-	}
-	for _, s := range stmts {
-		if _, err := db.Exec(s); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("memory db: %w", err)
-		}
+	)
+	if err != nil {
+		return nil, fmt.Errorf("memory db: %w", err)
 	}
 	return &DB{db: db}, nil
 }

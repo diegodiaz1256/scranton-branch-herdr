@@ -14,7 +14,7 @@ import (
 	"sort"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"scranton-branch-herdr/internal/sqlitedb"
 )
 
 // DBPath is hive/cost.db.
@@ -28,23 +28,16 @@ type Store struct {
 
 // OpenStore opens (and creates) hive/cost.db.
 func OpenStore(hiveRoot string) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+DBPath(hiveRoot)+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	for _, s := range []string{
+	db, err := sqlitedb.Open(DBPath(hiveRoot),
 		`CREATE TABLE IF NOT EXISTS usage(agent TEXT NOT NULL, day TEXT NOT NULL, model TEXT NOT NULL,
 			input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
 			cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,
 			usd REAL NOT NULL DEFAULT 0, PRIMARY KEY(agent, day, model))`,
 		`CREATE TABLE IF NOT EXISTS cursors(path TEXT PRIMARY KEY, agent TEXT NOT NULL,
 			off INTEGER NOT NULL, ino INTEGER NOT NULL, ids TEXT NOT NULL DEFAULT '[]', updated TEXT NOT NULL)`,
-	} {
-		if _, err := db.Exec(s); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("cost db: %w", err)
-		}
+	)
+	if err != nil {
+		return nil, fmt.Errorf("cost db: %w", err)
 	}
 	return &Store{db: db, root: hiveRoot}, nil
 }
