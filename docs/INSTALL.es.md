@@ -161,6 +161,7 @@ Pasa el archivo al nuevo y allí:
 
 ```sh
 sb office import miempresa.sboffice --project ~/mi-proyecto
+sb office open miempresa
 ```
 
 Se mueven agentes, correo, tareas, memoria, límites y los nombres de los
