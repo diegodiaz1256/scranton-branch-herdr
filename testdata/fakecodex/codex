@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+# Fake Codex CLI for the bwrap end-to-end check (scripts/e2e-bwrap.sh). It
+# reads $CODEX_HOME/config.toml as sb writes it, runs its hooks (JSON on
+# stdin) and its MCP servers, and, unlike the fake claude, really runs
+# shell commands: whatever works here works from inside the sandbox sb put
+# around it. It logs to $SB_AGENT_DIR/fake.log, a folder the agent may write.
+#   SH <command>            run it after PreToolUse, log "SH <rc> <output>"
+#   MCP <server> <tool> {}  one tools/call, log "MCP <tool> -> <result>"
+#   KEEP <server> <tool> {} the same on a connection kept open between calls
+#   EXIT                    end the process
+import json, os, re, subprocess, sys, time
+
+if '--help' in sys.argv:
+    print('--dangerously-bypass-hook-trust'); sys.exit(0)
+log = open(os.path.join(os.environ['SB_AGENT_DIR'], 'fake.log'), 'a', buffering=1)
+log.write('ARGS %s\n' % json.dumps(sys.argv[1:]))
+
+hooks, servers = {}, {}
+conf = os.path.join(os.environ.get('CODEX_HOME', '/nonexistent'), 'config.toml')
+section, event = None, None
+for line in (open(conf) if os.path.exists(conf) else []):
+    line = line.strip()
+    m = re.match(r'^\[\[hooks\.(\w+)(\.hooks)?\]\]$', line)
+    if m:
+        section = None
+        if m.group(2):
+            section = {}; hooks.setdefault(m.group(1), []).append(section)
+        continue
+    m = re.match(r'^\[mcp_servers\.("[^"]+")(\.env)?\]$', line)
+    if m:
+        srv = servers.setdefault(json.loads(m.group(1)), {})
+        section = srv.setdefault('env', {}) if m.group(2) else srv
+        continue
+    if line.startswith('['):
+        section = None; continue
+    m = re.match(r'^("[^"]+"|[\w-]+) = (.*)$', line)
+    if m and section is not None:
+        k = json.loads(m.group(1)) if m.group(1)[0] == '"' else m.group(1)
+        section[k] = json.loads(m.group(2))
+
+def hook(ev, extra):
+    out = []
+    for h in hooks.get(ev, []):
+        p = dict(hook_event_name=ev, session_id='fake', cwd=os.getcwd(), **extra)
+        r = subprocess.run(h['command'], shell=True, input=json.dumps(p), capture_output=True, text=True)
+        log.write('HOOK %s -> %s %s\n' % (ev, r.stdout.strip(), r.stderr.strip()))
+        out.append(r.stdout)
+    return out
+
+def start(name):
+    s = servers[name]
+    p = subprocess.Popen([s['command']] + s.get('args', []), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=log, text=True, env=dict(os.environ, **s.get('env', {})))
+    rpc(p, 1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'fake', 'version': '0'}})
+    p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); p.stdin.flush()
+    return p
+
+def rpc(p, i, method, params):
+    p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method, 'params': params}) + '\n'); p.stdin.flush()
+    while True:
+        l = p.stdout.readline()
+        if not l:
+            raise EOFError('the server closed')
+        r = json.loads(l)
+        if r.get('id') == i:
+            return r.get('result') or r.get('error')
+
+kept, n = {}, [10]
+
+def draw(msg, busy=False):
+    sys.stdout.write('\033[2J\033[H>_ OpenAI Codex (v0.1)\n\n' + msg + '\n')
+    sys.stdout.write('\n• Working (2s • esc to interrupt)\n' if busy else '')
+    sys.stdout.write('\n› Ask Codex to do anything\n\n  gpt-5 default · 100% context left\n')
+    sys.stdout.flush()
+
+hook('SessionStart', {'source': 'startup'})
+draw('')
+for line in sys.stdin:
+    line = line.rstrip('\n')
+    log.write('PROMPT %s\n' % line)
+    if line.strip() == 'EXIT':
+        sys.exit(0)
+    draw(line[:60], True)
+    hook('UserPromptSubmit', {'prompt': line})
+    time.sleep(1)
+    try:
+        if line.startswith('SH '):
+            inp = {'command': line[3:]}
+            if any('"deny"' in o for o in hook('PreToolUse', {'tool_name': 'shell', 'tool_input': inp})):
+                log.write('SH denied\n')
+            else:
+                r = subprocess.run(line[3:], shell=True, capture_output=True, text=True)
+                log.write('SH %d %s\n' % (r.returncode, json.dumps(r.stdout + r.stderr)))
+            hook('PostToolUse', {'tool_name': 'shell', 'tool_input': inp})
+        elif line.startswith(('MCP ', 'KEEP ')):
+            verb, srv, tool, arg = line.split(' ', 3)
+            if verb == 'KEEP':
+                p = kept.get(srv) or kept.setdefault(srv, start(srv))
+            else:
+                p = start(srv)
+            n[0] += 1
+            log.write('%s %s -> %s\n' % (verb, tool, json.dumps(rpc(p, n[0], 'tools/call', {'name': tool, 'arguments': json.loads(arg)}))))
+            if verb == 'MCP':
+                p.stdin.close(); p.wait(10)
+    except Exception as e:
+        log.write('ERR %s %r\n' % (line.split()[0], e))
+    time.sleep(1)
+    hook('Stop', {})
+    draw('• done')

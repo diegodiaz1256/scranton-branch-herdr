@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"scranton-branch-herdr/internal/connect"
+	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
 )
@@ -23,7 +24,18 @@ func init() {
 			fmt.Fprintln(os.Stderr, "warning: MCP gateway:", err)
 		}
 	}
+	connect.WakeGateway = func(h *hive.Hive) {
+		if h.CanRoute() { // outside a sandbox: start it here
+			office.GatewayStarter(h, sbBin())
+			return
+		}
+		_ = herdr.New().Call(wakeGatewayCall, nil, nil) // the supervisor does it
+	}
 }
+
+// wakeGatewayCall: a sandboxed connector-exec asks its agent's supervisor
+// (herdr.ServeProxy) to start the gateway, which must run outside.
+const wakeGatewayCall = "sb.gateway"
 
 // cmdConnectorExec is what an agent's MCP config runs for a connector. A
 // keyless stdio server is exec'd from the agent's own copy (no secrets in

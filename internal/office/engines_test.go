@@ -92,3 +92,55 @@ func TestResumeTable(t *testing.T) {
 		}
 	}
 }
+
+// The supervisor of a non-Claude agent ran inside its own sandbox: it could
+// not write its pid file, take a start token or save the launch spec, so
+// restart opened a second pane, halt and r did nothing, the role prompt came
+// again on every resume and a crash loop never asked. Only the CLI goes in.
+func TestOnlyTheCLIGoesIntoTheSandbox(t *testing.T) {
+	s := &LaunchSpec{Name: "cody", Kind: "codex", Bin: "codex"}
+	if !s.MissingWrap() {
+		t.Fatal("a codex spec without a sandbox may start")
+	}
+	s.Wrap = []string{"bwrap", "--ro-bind", "/", "/", "--"}
+	if s.MissingWrap() {
+		t.Fatal("wrapped")
+	}
+	got := strings.Join(s.Command([]string{"codex", "resume", "--last"}, "/opt/sb"), " ")
+	if got != "bwrap --ro-bind / / -- /opt/sb foreground codex resume --last" {
+		t.Fatal(got)
+	}
+	for _, s := range []*LaunchSpec{{Kind: "claude"}, {Kind: "codex", Opts: HireOpts{Unsafe: true}}} {
+		if s.MissingWrap() || len(s.Command([]string{"x"}, "/opt/sb")) != 1 {
+			t.Fatalf("%+v is wrapped", s)
+		}
+	}
+}
+
+// herdr's socket runs commands outside every sandbox: no agent sees it.
+func TestSandboxHidesHerdr(t *testing.T) {
+	if _, err := SandboxFor("codex", false); err != nil {
+		t.Skip("no OS sandbox here: ", err)
+	}
+	h, proj := testHive(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SB_HOME", t.TempDir())
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	dir := filepath.Join(home, ".config", "herdr")
+	_ = os.MkdirAll(dir, 0o755)
+	pr, err := Prepare(h, HireOpts{Name: "cody", Kind: "opencode", Cwd: proj, SbBin: "/opt/sb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := strings.Join(pr.Wrap, " "); !strings.Contains(w, dir) {
+		t.Fatal("herdr's sockets are reachable inside the sandbox:", w)
+	}
+	if _, err := Prepare(h, HireOpts{Name: "jim", Kind: "claude", Cwd: proj, SbBin: "/opt/sb"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(h.AgentDir("jim"), "settings.json"))
+	if !strings.Contains(string(b), `"`+dir+`"`) {
+		t.Fatal("claude's shell may reach herdr's sockets")
+	}
+}

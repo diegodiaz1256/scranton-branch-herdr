@@ -266,7 +266,9 @@ func connectorsCmd(h *hive.Hive, args []string, out io.Writer) error {
 func changeGrant(cur, names []string, grant bool, members []string) []string {
 	set := map[string]bool{}
 	for _, a := range cur {
-		set[a] = true
+		if a != "-" { // the mark for nobody
+			set[a] = true
+		}
 	}
 	everyone := len(cur) == 0 || set["*"]
 	for _, n := range names {

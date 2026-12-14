@@ -9,6 +9,7 @@ package office
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,7 @@ type LaunchSpec struct {
 	Kind        string            `json:"kind"`
 	Bin         string            `json:"bin"`
 	Args        []string          `json:"args"`
+	Wrap        []string          `json:"wrap,omitempty"` // the OS sandbox around the CLI (bwrap … --); empty for claude, which brings its own
 	Env         map[string]string `json:"env"`
 	Cwd         string            `json:"cwd"`
 	Prompt      string            `json:"prompt,omitempty"` // first prompt for CLIs without a system-prompt flag
@@ -43,6 +45,43 @@ type LaunchSpec struct {
 	ResumeFirst bool              `json:"resume_first,omitempty"` // a restart: the supervisor's first start resumes too
 	Pane        string            `json:"pane,omitempty"`
 	Opts        HireOpts          `json:"opts"`
+}
+
+// Command is what the supervisor starts: argv itself, or argv inside its
+// sandbox. Only the CLI goes in: the supervisor stays outside, where it can
+// keep its pid file, take start tokens and write the launch spec. `sb
+// foreground` gives the CLI its own process group in there, so Ctrl-C
+// never hits the sandbox's own process.
+func (s *LaunchSpec) Command(argv []string, sbBin string) []string {
+	if len(s.Wrap) == 0 {
+		return argv
+	}
+	return append(append(append([]string{}, s.Wrap...), sbBin, "foreground"), argv...)
+}
+
+// MissingWrap: this agent must run in a sandbox sb wraps around it and the
+// spec has none (written by an older sb). It must not start as it is.
+func (s *LaunchSpec) MissingWrap() bool {
+	return s.Kind != "claude" && !s.Opts.Unsafe && len(s.Wrap) == 0
+}
+
+// Refresh prepares the agent again for its next start in the same pane
+// (its supervisor, between two starts): connectors granted, skills added
+// and guard changes since the last start reach it, and the gateway is up.
+func (s *LaunchSpec) Refresh(h *hive.Hive) error {
+	pr, err := Prepare(h, s.Opts)
+	if err != nil {
+		return err
+	}
+	s.Args, s.Wrap, s.Env = pr.Args, pr.Wrap, pr.Env
+	return SaveSpec(h, s)
+}
+
+// HerdrProxySocket is where name's supervisor serves the sandboxed agent
+// its narrow herdr socket (herdr.ServeProxy).
+func HerdrProxySocket(h *hive.Hive, name string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(h.Root) + "\x00" + name))
+	return filepath.Join(hive.StateBase(), "run", "a"+hex.EncodeToString(sum[:7])+".sock")
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -473,7 +512,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 			off.Orchestrator, off.AllowUnsandboxed, off.Model, off.Auto = o.Name, o.Unsafe, o.Model, o.Auto
 		})
 	}
-	spec := &LaunchSpec{Name: o.Name, Kind: o.Kind, Bin: binFor(o.Kind), Args: pr.Args, Env: pr.Env, Cwd: pr.Cwd, Opts: o}
+	spec := &LaunchSpec{Name: o.Name, Kind: o.Kind, Bin: binFor(o.Kind), Args: pr.Args, Wrap: pr.Wrap, Env: pr.Env, Cwd: pr.Cwd, Opts: o}
 	spec.Opts.Timeout = 0
 	spec.ResumeFirst = resume
 	if o.Kind != "claude" {
@@ -536,7 +575,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	if err := SaveSpec(h, spec); err != nil {
 		return nil, err
 	}
-	pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: append(append([]string{}, pr.PaneCmd...), run...), Cwd: pr.Cwd, Env: pr.Env, Label: o.Name})
+	pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: run, Cwd: pr.Cwd, Env: pr.Env, Label: o.Name})
 	if err != nil {
 		return nil, fmt.Errorf("opening a pane: %w", err)
 	}
@@ -558,7 +597,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 				reason = ": " + err.Error()
 			}
 		}
-		return nil, fmt.Errorf("%s did not start: %w (sandbox %s)%s; run `%s` in a shell to see why", o.Name, ErrPaneGone, pr.Mode, reason, strings.Join(append(append([]string{}, pr.PaneCmd...), run...), " "))
+		return nil, fmt.Errorf("%s did not start: %w (sandbox %s)%s; run `%s` in a shell to see why", o.Name, ErrPaneGone, pr.Mode, reason, strings.Join(run, " "))
 	}
 	if a != nil {
 		Claim(c, h)

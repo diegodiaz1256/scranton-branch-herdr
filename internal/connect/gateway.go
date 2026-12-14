@@ -154,9 +154,20 @@ func (g *Gateway) handle(conn net.Conn) {
 		refuse(fmt.Sprintf("connector %q cannot start: %v", hi.Connector, err))
 		return
 	}
+	// A CLI keeps its connection for its whole session: the grant is checked
+	// again on every message, so a revoke or a fire ends it at once.
+	granted := func() bool {
+		if a, ok := AgentForToken(g.H, hi.Token); !ok || a != agent {
+			return false
+		}
+		now, err := office.LoadConnectors(g.H)
+		c, ok := now[hi.Connector]
+		return err == nil && ok && c.Allowed(agent)
+	}
 	g.log(map[string]any{"agent": agent, "connector": hi.Connector, "event": "open"})
 	writeLine(conn, map[string]any{"ok": true})
 	gate := newToolGate(hi.Connector, agent, c, liveLevel(g.H, agent, hi.Connector))
+	gate.granted = granted
 	gate.refused = func(tool string) {
 		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "tool": hive.Clean(tool, 80), "allowed": false, "why": "read-only"})
 	}
@@ -249,6 +260,12 @@ func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env [
 		sc := bufio.NewScanner(in)
 		sc.Buffer(make([]byte, 64<<10), 32<<20)
 		for sc.Scan() {
+			if !gate.open() {
+				mu.Lock()
+				refuseRevoked(conn, id, sc.Bytes())
+				mu.Unlock()
+				break
+			}
 			forward, answer := gate.request(sc.Bytes())
 			if answer != nil {
 				mu.Lock()
@@ -262,7 +279,7 @@ func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env [
 				break
 			}
 		}
-		stdin.Close() // the agent hung up: EOF to the server
+		stdin.Close() // the agent hung up or lost the grant: EOF to the server
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
@@ -274,6 +291,14 @@ func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env [
 	_ = cmd.Wait()
 	if s := strings.TrimSpace(stderr.String()); s != "" {
 		g.log(map[string]any{"connector": id, "stderr": Mask(s, res.Secrets)})
+	}
+}
+
+// refuseRevoked answers a message that came after the grant was taken away.
+func refuseRevoked(w io.Writer, id string, line []byte) {
+	var m rpcHead
+	if json.Unmarshal(line, &m) == nil && m.Method != "" && m.hasID() {
+		writeLine(w, rpcErr(m.ID, -32000, fmt.Sprintf("connector %q is no longer granted to you", id)))
 	}
 }
 
@@ -332,6 +357,10 @@ func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, gate
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
+		}
+		if !gate.open() {
+			refuseRevoked(conn, id, line)
+			break
 		}
 		forward, answer := gate.request(line)
 		if answer != nil {
@@ -642,55 +671,4 @@ func Lock(h *hive.Hive) (*os.File, error) {
 		return nil, errors.New("a gateway already runs for this office")
 	}
 	return f, nil
-}
-
-// ---- bridge (connector-exec) ----
-
-// Bridge connects an agent's MCP client (in/out) to the gateway.
-func Bridge(h *hive.Hive, agent, id string, in io.Reader, out io.Writer) error {
-	tok, err := os.ReadFile(office.AgentTokenPath(h, agent))
-	if err != nil {
-		return fmt.Errorf("no gateway token for %s (restart the agent, or sb connectors sync): %v", agent, err)
-	}
-	conn, err := net.DialTimeout("unix", office.GatewaySocket(h), 3*time.Second)
-	if err != nil {
-		return fmt.Errorf("the office's MCP gateway is not running (sb connectors sync starts it): %v", err)
-	}
-	defer conn.Close()
-	cwd, _ := os.Getwd()
-	writeLine(conn, hello{Token: strings.TrimSpace(string(tok)), Connector: id, Cwd: cwd})
-	r := bufio.NewReader(conn)
-	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	line, err := r.ReadBytes('\n')
-	if err != nil {
-		return fmt.Errorf("gateway: %v", err)
-	}
-	_ = conn.SetReadDeadline(time.Time{})
-	var ack struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(line, &ack) != nil || !ack.OK {
-		return fmt.Errorf("gateway refused: %s", orStr(ack.Error, "no answer"))
-	}
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(out, r)
-		close(done)
-	}()
-	go func() {
-		_, _ = io.Copy(conn, in)
-		if uc, ok := conn.(*net.UnixConn); ok {
-			_ = uc.CloseWrite()
-		}
-	}()
-	<-done
-	return nil
-}
-
-func orStr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

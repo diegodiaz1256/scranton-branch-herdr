@@ -53,12 +53,16 @@ func IsReadTool(preset, name string, h hints) bool {
 
 // toolGate stands between one agent's MCP client and one server.
 type toolGate struct {
+	granted           func() bool // checked before every message; false ends the session
 	id, preset, agent string
 	level             func() string     // the grant's level, read on every call
 	refused           func(tool string) // told about refused calls (the log)
 	mu                sync.Mutex
 	hints             map[string]hints
 }
+
+// open: does the agent still hold the grant? (nil granted: always)
+func (t *toolGate) open() bool { return t.granted == nil || t.granted() }
 
 func newToolGate(id, agent string, c office.Connector, level func() string) *toolGate {
 	return &toolGate{id: id, preset: orStr(c.Preset, id), agent: agent, level: level, hints: map[string]hints{}}

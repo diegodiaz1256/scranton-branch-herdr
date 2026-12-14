@@ -47,8 +47,10 @@ func installCodex(h *hive.Hive, name, sbBin string, env map[string]string) (stri
 	}
 	user, _ := os.UserHomeDir()
 	userCodex := filepath.Join(user, ".codex")
-	if os.Getenv("CODEX_HOME") != "" {
-		userCodex = os.Getenv("CODEX_HOME")
+	// Its supervisor prepares it again from inside the pane, where CODEX_HOME
+	// is already the agent's own.
+	if v := os.Getenv("CODEX_HOME"); v != "" && !strings.HasPrefix(v, h.Root+string(filepath.Separator)) {
+		userCodex = v
 	}
 	if _, err := os.Stat(filepath.Join(userCodex, "auth.json")); err == nil {
 		_ = os.Remove(filepath.Join(home, "auth.json"))

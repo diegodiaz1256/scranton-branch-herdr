@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -24,6 +26,7 @@ import (
 
 func registerRunCmds() {
 	register("run", "internal: an agent pane's supervisor (sb run --hive DIR <name>); restarts the CLI, resuming it", cmdRun)
+	register("foreground", "internal: run a command as the terminal's foreground job (inside an agent's sandbox)", cmdForeground)
 	register("restart", "bring an offline agent back, resuming its session (sb restart <name>)", cmdRestart)
 }
 
@@ -74,22 +77,16 @@ func cmdRun(args []string) error {
 	signal.Notify(intr, syscall.SIGINT)
 	go func() {
 		for range intr {
-			if p := cur.Load(); p != nil && p.Process != nil {
-				if syscall.Kill(-p.Process.Pid, syscall.SIGINT) != nil {
-					_ = p.Process.Signal(syscall.SIGINT)
-				}
-			}
+			signalCLI(cur.Load(), syscall.SIGINT)
 		}
 	}()
 	usr2 := make(chan os.Signal, 1)
 	signal.Notify(usr2, syscall.SIGUSR2)
 	go func() {
 		for range usr2 {
-			if p := cur.Load(); p != nil && p.Process != nil {
+			if p := cur.Load(); p != nil {
 				recycle.Store(true)
-				if syscall.Kill(-p.Process.Pid, syscall.SIGTERM) != nil {
-					_ = p.Process.Signal(syscall.SIGTERM)
-				}
+				signalCLI(p, syscall.SIGTERM)
 			}
 		}
 	}()
@@ -110,7 +107,15 @@ func cmdRun(args []string) error {
 			return nil
 		}
 	}
+	// bwrap dies with the thread that started it (--die-with-parent).
+	runtime.LockOSThread()
 	var exits []time.Time
+	var stopProxy func()
+	defer func() {
+		if stopProxy != nil {
+			stopProxy()
+		}
+	}()
 	started := false
 	for {
 		if office.Stopped(h, name) {
@@ -122,6 +127,19 @@ func cmdRun(args []string) error {
 			waitKey(tty, 0)
 			return err
 		}
+		if started && syscall.Access(filepath.Dir(pidFile), 2) == nil {
+			if err := spec.Refresh(h); err != nil {
+				fmt.Printf("\r\n\x1b[33msb: kept %s's last settings: %v\x1b[0m\r\n", name, err)
+				h.Log(map[string]any{"kind": "refresh-failed", "agent": name, "error": err.Error()})
+			}
+		}
+		if spec.MissingWrap() && syscall.Access(filepath.Dir(pidFile), 2) == nil {
+			// (An older sb ran this supervisor inside the sandbox: there the
+			// launch folder is read-only, and it goes on as before.)
+			fmt.Printf("\r\nsb: %s was prepared by an older sb, without its sandbox in the launch spec: not started. Run: sb restart %s\r\nPress a key to close.\r\n", name, name)
+			waitKey(tty, 0)
+			return errors.New("launch spec without a sandbox")
+		}
 		argv, note := spec.ArgvNote(started || spec.ResumeFirst, office.ClaudeTranscriptExists)
 		if note != "" {
 			fmt.Printf("\r\n\x1b[33msb: %s\x1b[0m\r\n", note)
@@ -130,11 +148,25 @@ func cmdRun(args []string) error {
 			spec.Resumed = r
 			_ = office.SaveSpec(h, spec)
 		}
+		if _, err := exec.LookPath(argv[0]); err != nil {
+			fmt.Printf("\r\nsb: cannot start %s: %v\r\nPress a key to close.\r\n", argv[0], err)
+			waitKey(tty, 0)
+			return err
+		}
+		if argv = spec.Command(argv, sbBin()); len(spec.Wrap) > 0 && stopProxy == nil {
+			if stopProxy, err = herdr.ServeProxy(c, office.HerdrProxySocket(h, name), os.Getenv("HERDR_PANE_ID"),
+				map[string]func(){wakeGatewayCall: func() { office.GatewayStarter(h, sbBin()) }}); err != nil {
+				h.Log(map[string]any{"kind": "herdr-proxy-failed", "agent": name, "error": err.Error()})
+			}
+		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = spec.Cwd
 		cmd.Env = os.Environ()
 		for k, v := range spec.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		if len(spec.Wrap) > 0 {
+			cmd.Env = append(cmd.Env, "HERDR_SOCKET_PATH="+office.HerdrProxySocket(h, name))
 		}
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if tty {
@@ -200,6 +232,59 @@ func cmdRun(args []string) error {
 		// It starts again anyway: a start token a racing message wrote is spent.
 		_ = office.TakeGo(c, h, name)
 	}
+}
+
+// signalCLI signals the running CLI's process group. Inside a sandbox the
+// CLI is bwrap's child, in its own group (cmdForeground): bwrap itself
+// must not get the signal, or it would take the CLI down with it.
+func signalCLI(cmd *exec.Cmd, sig syscall.Signal) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	pid := cmd.Process.Pid
+	if filepath.Base(cmd.Path) == "bwrap" {
+		if kid := childLeader(pid); kid > 0 {
+			pid = kid
+		}
+	}
+	if syscall.Kill(-pid, sig) != nil {
+		_ = syscall.Kill(pid, sig)
+	}
+}
+
+// childLeader is the child of pid that leads its own process group, or 0.
+func childLeader(pid int) int {
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, p := range stats {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid pgrp …: comm may hold spaces and parentheses.
+		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+		kid, _ := strconv.Atoi(filepath.Base(filepath.Dir(p)))
+		if len(f) > 2 && f[1] == strconv.Itoa(pid) && f[2] == strconv.Itoa(kid) {
+			return kid
+		}
+	}
+	return 0
+}
+
+// cmdForeground makes this process the leader of its own group and the
+// terminal's foreground job, then becomes the command.
+func cmdForeground(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: sb foreground <command> [args]")
+	}
+	bin, err := exec.LookPath(args[0])
+	if err != nil {
+		return err
+	}
+	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
+	if syscall.Setpgid(0, 0) == nil && term.IsTerminal(0) {
+		_ = unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, os.Getpid())
+	}
+	return syscall.Exec(bin, args, os.Environ())
 }
 
 // waitForHuman is a restored pane's idle screen: one line, then wait for

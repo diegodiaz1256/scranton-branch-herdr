@@ -341,7 +341,7 @@ func shellQuote(s string) string {
 type Prepared struct {
 	Cwd, Mode, Prompt string
 	Args              []string
-	PaneCmd           []string // the sandbox wrapper around the pane's supervisor (empty for claude)
+	Wrap              []string // the sandbox around the CLI (empty for claude)
 	Env               map[string]string
 }
 
@@ -445,13 +445,18 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	skillArgs := placeSkills(h, o.Kind, o.Name, sk, env)
 	prompt = oneLine(prompt + skillsPrompt(o.Kind, sk))
 	args := append([]string{}, o.Args...)
-	paneCmd := []string{}
+	wrap := []string{}
 	hiddenDirs, hiddenFiles := hiddenHomePaths(home, o.Expose)
 	// Connector secrets and the other agents' MCP configs: never readable.
 	secrets := SecretsDir(h)
 	_ = os.MkdirAll(secrets, 0o700)
 	hiddenDirs = append(hiddenDirs, secrets)
 	hiddenFiles = append(hiddenFiles, legacyConnectorsPath(h))
+	// herdr's sockets: whoever reaches one can run anything outside the
+	// sandbox. A wrapped agent gets its supervisor's narrow one instead.
+	herdrDirs, herdrFiles := herdr.Hidden()
+	hiddenDirs = append(hiddenDirs, herdrDirs...)
+	hiddenFiles = append(hiddenFiles, herdrFiles...)
 	for _, other := range otherAgentDirs(h, o.Name) {
 		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
 	}
@@ -516,23 +521,23 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Controls:      append(append(controlsNow(h, cwd, o.Name), ts.Controls...), gitReadOnly...),
 			Home:          home,
 			Expose:        o.Expose,
-			Hide:          []string{secrets},
+			Hide:          append([]string{secrets}, herdrDirs...),
 			HideFiles:     existing(hiddenFiles),
 			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
 		}
 		switch mode {
 		case "bwrap":
-			paneCmd = append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)
-			paneCmd = append(paneCmd, "--")
+			wrap = append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)
+			wrap = append(wrap, "--")
 		case "seatbelt":
 			sbFile := filepath.Join(dir, "sandbox.sb")
 			if err := hive.WriteNoFollow(h.Root, sbFile, []byte(sandbox.SeatbeltProfile(prof)), 0o644); err != nil {
 				return nil, err
 			}
-			paneCmd = []string{"sandbox-exec", "-f", sbFile}
+			wrap = []string{"sandbox-exec", "-f", sbFile}
 		}
 	}
-	return &Prepared{Cwd: cwd, Mode: mode, Prompt: prompt, Args: args, PaneCmd: paneCmd, Env: env}, nil
+	return &Prepared{Cwd: cwd, Mode: mode, Prompt: prompt, Args: args, Wrap: wrap, Env: env}, nil
 }
 
 // CheckCwd refuses a working folder that would widen an agent's sandbox

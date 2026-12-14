@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -419,5 +421,97 @@ func TestBroker(t *testing.T) {
 	}
 	if st := Test(h, "api", 5*time.Second); !st.OK {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func saveFake(t *testing.T, h *hive.Hive) {
+	t.Helper()
+	exe, _ := os.Executable()
+	if err := office.SaveConnectors(h, map[string]office.Connector{
+		"fake": {Command: exe, Env: map[string]string{"SB_FAKE_MCP": "1", "FAKE_TOKEN": secret}, Secret: []string{"FAKE_TOKEN"}, Agents: []string{"jim"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := office.AgentToken(h, "jim"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A CLI keeps its bridge for the whole session. A gateway that crashed took
+// the connector's tools away until the agent was restarted, and nothing
+// started it again.
+func TestBridgeOutlivesTheGateway(t *testing.T) {
+	h := testHive(t)
+	saveFake(t, h)
+	ln, err := Listen(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	g := &Gateway{H: h}
+	go g.Serve(trackListener{ln, &mu, &conns})
+	s := dial(t, h, "jim", "fake")
+	s.call(t, 1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
+	fmt.Fprintln(s.in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if m := s.call(t, 2, "tools/list", nil); m["result"] == nil {
+		t.Fatal(m)
+	}
+	ln.Close() // the gateway dies
+	mu.Lock()
+	for _, c := range conns {
+		c.Close()
+	}
+	mu.Unlock()
+	WakeGateway = func(h *hive.Hive) { startGateway(t, h) }
+	defer func() { WakeGateway = nil }()
+	// A call that meets the dying connection says so; the next one works.
+	for id := 3; ; id++ {
+		m := s.call(t, id, "tools/list", nil)
+		if m["result"] != nil {
+			break
+		}
+		if id > 4 {
+			t.Fatalf("never came back: %v", m)
+		}
+	}
+}
+
+type trackListener struct {
+	net.Listener
+	mu    *sync.Mutex
+	conns *[]net.Conn
+}
+
+func (l trackListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.mu.Lock()
+		*l.conns = append(*l.conns, c)
+		l.mu.Unlock()
+	}
+	return c, err
+}
+
+// A revoked grant stopped new connections only: the one a running CLI held
+// kept working.
+func TestRevokeEndsAnOpenSession(t *testing.T) {
+	h := testHive(t)
+	saveFake(t, h)
+	startGateway(t, h)
+	s := dial(t, h, "jim", "fake")
+	s.call(t, 1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
+	m, _ := office.LoadConnectors(h)
+	c := m["fake"]
+	c.Agents = []string{"-"}
+	m["fake"] = c
+	if err := office.SaveConnectors(h, m); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.call(t, 2, "tools/list", nil); !strings.Contains(fmt.Sprint(r["error"]), "no longer granted") {
+		t.Fatalf("the call after the revoke: %v", r)
+	}
+	if r := s.call(t, 3, "tools/list", nil); r["error"] == nil {
+		t.Fatalf("a later call: %v", r)
 	}
 }
