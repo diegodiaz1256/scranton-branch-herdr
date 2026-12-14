@@ -749,9 +749,10 @@ workspace bindings plus the open office in `offices.json`. To put them
 elsewhere, set `SB_HOME`. `SB_OFFICE=<name>` picks an office for one
 command, and `SB_HIVE` points at a hive directly.
 
-Agent panes run `~/.local/bin/sb` when it exists. `scripts/build.sh`
-refreshes a copy there, because on WSL a repo under `/mnt/c` is slow to
-start from.
+Agent panes run `~/.local/bin/sb` when it exists. `scripts/build.sh --install`,
+which herdr runs when it installs the plugin, refreshes a copy there, because
+on WSL a repo under `/mnt/c` is slow to start from. A plain `build.sh` only
+builds `bin/sb`.
 
 Each agent writes only in its working folder, its own hive folder, the
 hive's `research/` and the temp dir. God can also write `board.md` and

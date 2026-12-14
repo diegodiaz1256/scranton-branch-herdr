@@ -66,7 +66,7 @@ description = "Orchestrator, hive, shared memory and connectors for herdr agents
 platforms = ["linux", "macos"]
 
 [[build]]
-command = ["./scripts/build.sh"]   # go build, or download a release binary
+command = ["./scripts/build.sh", "--install"]   # go build, or download a release binary
 
 [[startup]]
 command = ["./bin/sb", "init"]          # silent: restores the sidebar view
@@ -412,7 +412,7 @@ From the user's own herdr:
   bare-shell pane and typed `exec sb run …` into it. Now a pane always
   gets the supervisor as its command (`layout.apply` argv). A pane left
   behind is closed first. Agent panes run `~/.local/bin/sb` when it exists;
-  `scripts/build.sh` refreshes a real copy there (a repo under `/mnt/c`
+  `scripts/build.sh --install` refreshes a real copy there (a repo under `/mnt/c`
   is slow on WSL).
 - **Claude's trust dialog on every god start.** The orchestrator action
   used the focused pane's folder, here `$HOME`. Claude trusts `$HOME` only

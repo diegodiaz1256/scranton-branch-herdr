@@ -6,7 +6,7 @@ description = "Orchestrator, hive mail, tool guard, OS sandbox and shared memory
 platforms = ["linux", "macos"]
 
 [[build]]
-command = ["./scripts/build.sh"]
+command = ["./scripts/build.sh", "--install"]
 
 # One-shot, silent: restore the sidebar view. It starts no agent and opens
 # no pane: an office runs only after the human opens it (Office: open).

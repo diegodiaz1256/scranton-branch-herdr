@@ -80,7 +80,7 @@ func officeRoot(c *herdr.Client) (string, error) {
 }
 
 // sbBin is the sb binary agents are configured with: SB_BIN, else the
-// stable ~/.local/bin/sb when it exists (scripts/build.sh installs a copy
+// stable ~/.local/bin/sb when it exists (build.sh --install puts a copy
 // there: on WSL a repo under /mnt/c is slow to start from), else this one.
 func sbBin() string {
 	if p := os.Getenv("SB_BIN"); p != "" {

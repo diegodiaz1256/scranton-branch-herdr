@@ -562,7 +562,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		// The sandbox mounts an empty /tmp: sb under /tmp vanishes inside
 		// it and the pane dies at once.
 		p := o.SbBin
-		return nil, fmt.Errorf("%s is under /tmp, which the sandbox hides: install sb elsewhere (scripts/build.sh puts it in ~/.local/bin)", p)
+		return nil, fmt.Errorf("%s is under /tmp, which the sandbox hides: install sb elsewhere (sb runs agents from ~/.local/bin/sb when it exists)", p)
 	}
 	res := &Result{Name: o.Name, Sandbox: pr.Mode}
 	ws := officeWorkspace(c, h, o.Workspace)
