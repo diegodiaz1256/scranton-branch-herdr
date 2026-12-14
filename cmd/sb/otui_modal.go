@@ -134,7 +134,25 @@ func areaView(a *textarea.Model, w, lo, hi int) []string {
 		n += 1 + strWidth(l)/max(w, 4)
 	}
 	a.SetHeight(clampInt(n, lo, max(hi, lo)))
-	return strings.Split(a.View(), "\n")
+	bg := lipgloss.NewStyle().Background(colField)
+	if a.Focused() {
+		bg = lipgloss.NewStyle().Background(colFieldOn)
+	}
+	ls := strings.Split(a.View(), "\n")
+	for i := range ls {
+		ls[i] = fillBg(ls[i], w, bg)
+	}
+	return ls
+}
+
+// fillBg gives a text box's line its background to the end: the widgets
+// leave the cells after a placeholder or a short line plain.
+func fillBg(l string, w int, bg lipgloss.Style) string {
+	n := vw(strings.TrimRight(ansi.Strip(l), " "))
+	if i := strings.Index(l, "\x1b[7"); i >= 0 {
+		n = max(n, vw(l[:i])+1) // the cursor, on a blank
+	}
+	return ansi.Truncate(l, n, "") + bg.Render(strings.Repeat(" ", max(w-n, 0)))
 }
 
 func selectField(label string, opts []string, cur string) field {
@@ -562,7 +580,7 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 				lw = max(lw, vw(f.label))
 			}
 		}
-		lw = min(lw, cw/3)
+		lw = min(lw, max(cw/3, 14))
 		var rows []string
 		var rz []bz
 		f0, f1 := 0, 0 // the focused field's rows
@@ -602,7 +620,7 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 					}
 					f.in.TextStyle, f.in.PlaceholderStyle = bg.Foreground(colCream), bg.Foreground(colInk300)
 					f.in.Width = max(cw-lw-5, 4)
-					val = f.in.View()
+					val = fillBg(f.in.View(), cw-lw-4, bg)
 				case fSelect:
 					val = stGold.Render("◂ ") + stBold.Render(f.value()) + stGold.Render(" ▸") + stFaint.Render("  "+itoa(f.opt+1)+"/"+itoa(len(f.opts)))
 				case fToggle:

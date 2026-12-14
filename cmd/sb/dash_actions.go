@@ -412,21 +412,8 @@ func waitEnter() error {
 // own (it stays open; q closes it).
 func openDashboard(c *herdr.Client, p pluginCtx) error {
 	// One dashboard per workspace: a second Alt+D focuses the open one.
-	if panes, err := c.Panes(p.WorkspaceID); err == nil {
-		for _, pn := range panes {
-			if pn.Label == "Office dashboard" {
-				// plugin.pane.focus switches to the pane's tab and focuses it
-				// (checked against herdr 0.9.5 in the sbtest session).
-				// The server accepted it but an attached client did not follow
-				// in the field: switch the tab too, then focus the pane.
-				okTab := c.Call("tab.focus", map[string]any{"tab_id": pn.TabID}, nil) == nil
-				okPane := c.Call("pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
-				okPlug := c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
-				if okTab || okPane || okPlug {
-					return nil
-				}
-			}
-		}
+	if focusDashboard(c, p) {
+		return nil
 	}
 	env := map[string]string{"SB_DASHBOARD": "1", "SB_CWD": p.cwd()}
 	params := map[string]any{"plugin_id": pluginID(), "entrypoint": "dashboard", "placement": "tab", "focus": true, "env": env}
@@ -439,7 +426,33 @@ func openDashboard(c *herdr.Client, p pluginCtx) error {
 		delete(params, "workspace_id")
 		err = c.Call("plugin.pane.open", params, nil)
 	}
+	// "focus" opens the tab focused on the server, but an attached client
+	// stays where it was until it is told.
+	for i := 0; err == nil && i < 10 && !focusDashboard(c, p); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
 	return err
+}
+
+// focusDashboard goes to the workspace's open dashboard tab, if there is
+// one. A client follows tab.focus and pane.focus; plugin.pane.focus alone
+// does not move it.
+func focusDashboard(c *herdr.Client, p pluginCtx) bool {
+	panes, err := c.Panes(p.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	for _, pn := range panes {
+		if pn.Label == "Office dashboard" {
+			okTab := c.Call("tab.focus", map[string]any{"tab_id": pn.TabID}, nil) == nil
+			okPane := c.Call("pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
+			okPlug := c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
+			if okTab || okPane || okPlug {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // openHireReview opens the hire-review popup (Office: manage on the waiting

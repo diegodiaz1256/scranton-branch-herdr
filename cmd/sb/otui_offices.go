@@ -105,6 +105,9 @@ func clipLeft(s string, w int) string {
 	if strWidth(s) <= w {
 		return s
 	}
+	if w <= 0 {
+		return ""
+	}
 	rs := []rune(s)
 	for len(rs) > 0 && strWidth(string(rs)) > w-1 {
 		rs = rs[1:]
@@ -143,11 +146,15 @@ func (m *tuiModel) officesBody(cw, room int) ([]string, []bz) {
 			body = append(body, stDim.Render(l))
 		}
 	default:
-		pw := max(cw-2-18-10-8-9, 0)
+		nw, sw, aw := 18, 10, 8
+		if cw < 50 {
+			nw, sw, aw = 14, 8, 7
+		}
+		pw := max(cw-2-nw-sw-aw-9, 0)
 		if cw < 66 {
 			pw = 0
 		}
-		body = append(body, stFaint.Render("  "+fit("OFFICE", 18)+fit("STATE", 10)+fit("AGENTS", 8)+fit("USED", 9)+clip("PROJECT", pw)))
+		body = append(body, stFaint.Render("  "+fit("OFFICE", nw)+fit("STATE", sw)+fit("AGENTS", aw)+fit("USED", 9)+clip("PROJECT", pw)))
 		n := max(room-len(btns)-len(body)-3, 2)
 		if !m.solo {
 			n = min(n, 12)
@@ -155,12 +162,12 @@ func (m *tuiModel) officesBody(cw, room int) ([]string, []bz) {
 		top := listTop(m.off.sel, len(m.off.list), n)
 		for i := top; i < min(top+n, len(m.off.list)); i++ {
 			of := m.off.list[i]
-			state := stDim.Render(fit("closed", 10))
+			state := stDim.Render(fit("closed", sw))
 			if of.Name == m.off.live {
-				state = fg(colSuccess).Bold(true).Render(fit("● open", 10))
+				state = fg(colSuccess).Bold(true).Render(fit("● open", sw))
 			}
 			used := orDefaultStr(strings.TrimSuffix(since(of.LastUsed, m.clock), " ago"), "never")
-			line := "  " + stCream.Bold(true).Render(fit(clip(hive.Clean(of.Name, 32), 17), 18)) + state + fit(itoa(of.Agents), 8) +
+			line := "  " + stCream.Bold(true).Render(fit(clip(hive.Clean(of.Name, 32), nw-1), nw)) + state + fit(itoa(of.Agents), aw) +
 				stDim.Render(fit(used, 9)+clipLeft(hive.Clean(tilde(of.Project), 300), pw))
 			if i == m.off.sel {
 				line = selLine(line, cw)
@@ -248,16 +255,23 @@ func (m *tuiModel) openOfficeCmd(closing, name, project string, god bool) tea.Cm
 	if god {
 		m.status = "opening " + name + ": its orchestrator starts…"
 	}
-	c, ws := m.c, m.ctx.WorkspaceID
-	return func() tea.Msg {
-		if closing != "" {
-			if _, err := office.CloseOffice(c, &hive.Hive{Root: hive.OfficeRoot(office.Session(c), closing)}); err != nil {
-				return officeMsg{err: fmt.Errorf("close %s: %w", closing, err)}
-			}
+	s, j := office.Session(m.c), job{Do: "open", Closing: closing, Name: name, Project: project, WS: m.ctx.WorkspaceID, God: god, Focus: m.solo && (m.then == "" || m.then == "open")}
+	return m.jobs.track(func() tea.Msg {
+		text, err := j.detached()
+		msg := officeMsg{text: text, err: err}
+		if !strings.HasPrefix(fmt.Sprint(err), "office not opened") && hive.OfficeExists(s, name) {
+			msg.h, _ = hive.Open(hive.OfficeRoot(s, name))
 		}
-		h, msg, err := openOffice(c, name, project, ws, god)
-		return officeMsg{h: h, text: msg, err: err}
+		return msg
+	})
+}
+
+// outcome is what happened, in a line.
+func (o officeMsg) outcome() string {
+	if o.err != nil {
+		return o.err.Error()
 	}
+	return o.text
 }
 
 // opened: the view goes to the office (even when its orchestrator did not
@@ -265,7 +279,7 @@ func (m *tuiModel) openOfficeCmd(closing, name, project string, god bool) tea.Cm
 func (m *tuiModel) opened(msg officeMsg) tea.Cmd {
 	m.busy = false
 	if msg.h == nil {
-		m.status, m.bad = "office not opened: "+msg.err.Error(), true
+		m.status, m.bad = msg.outcome(), true
 		return m.openOffices(m.status)
 	}
 	m.h = msg.h
@@ -277,10 +291,7 @@ func (m *tuiModel) opened(msg officeMsg) tea.Cmd {
 	m.previews = map[string]preview{}
 	m.sk = skillsView{}
 	m.off.loaded = false
-	m.status, m.bad = "office "+msg.h.Name()+" is open: "+msg.text, false
-	if msg.err != nil {
-		m.status, m.bad = "office "+msg.h.Name()+" is open, but "+msg.err.Error(), true
-	}
+	m.status, m.bad = msg.outcome(), msg.err != nil
 	load := m.reload()
 	if !m.solo {
 		return tea.Batch(load, m.setNav(m.nav))
@@ -338,11 +349,7 @@ func (m *tuiModel) confirmCloseOffice(name string) {
 	m.modal = newConfirm("Close "+cn, "Close office "+cn+"? Its agents stop; folders, mail and memory stay. Nothing of it starts until you open it again.", func(m *tuiModel) tea.Cmd {
 		c := m.c
 		return m.run(func() statusMsg {
-			stopped, err := office.CloseOffice(c, &hive.Hive{Root: hive.OfficeRoot(office.Session(c), name)})
-			if err != nil {
-				return failed("close " + name + ": " + err.Error())
-			}
-			return statusMsg{text: fmt.Sprintf("office %s closed, %d agent(s) stopped", name, len(stopped)), reload: true}
+			return jobStatus(job{Do: "close", Root: hive.OfficeRoot(office.Session(c), name)})
 		})
 	})
 	m.modal.ok = "Close it"

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"scranton-branch-herdr/internal/hive"
 )
 
 func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
@@ -19,6 +21,12 @@ func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	if ev.Action == tea.MouseActionRelease && m.drag != "" && m.modal == nil {
 		return m.dropCard(ev.X, ev.Y)
+	}
+	if ev.Action == tea.MouseActionMotion && m.drag != "" && m.modal == nil {
+		if id, ok := strings.CutPrefix(m.z.at(ev.X, ev.Y, "scroll:col:"), "scroll:col:"); ok {
+			m.status = "let go to put " + hive.Clean(m.drag, 40) + " in " + kanbanNames[clampInt(atoiSafe(id), 0, 3)]
+		}
+		return nil
 	}
 	if ev.Action != tea.MouseActionPress {
 		return nil

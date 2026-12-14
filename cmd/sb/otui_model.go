@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -149,6 +150,8 @@ type tuiModel struct {
 	then, after  string
 	last         *modal // the form that was sent, for a retry
 	off          officesView
+
+	jobs jobs
 
 	// Skills (otui_skills.go).
 	sk skillsView
@@ -536,7 +539,69 @@ func (m *tuiModel) setData(d tuiData) {
 
 // run runs an action off the UI goroutine.
 func (m *tuiModel) run(fn func() statusMsg) tea.Cmd {
-	return func() tea.Msg { return fn() }
+	return m.jobs.track(func() tea.Msg { return fn() })
+}
+
+// jobStatus runs a job that closes panes (cmd_job.go).
+func jobStatus(j job) statusMsg {
+	text, err := j.detached()
+	if err != nil {
+		return failed(err.Error())
+	}
+	return statusMsg{text: text, reload: true}
+}
+
+// jobs are the actions under way: the program closes when the human says
+// so, and the process ends when they did.
+type jobs struct {
+	wg    sync.WaitGroup
+	mu    sync.Mutex
+	n     int
+	ended bool // nobody reads the messages any more
+	late  string
+}
+
+func (j *jobs) track(fn func() tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		j.mu.Lock()
+		j.n++
+		j.wg.Add(1)
+		j.mu.Unlock()
+		defer j.wg.Done()
+		msg := fn()
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		j.n--
+		if j.ended {
+			switch msg := msg.(type) {
+			case statusMsg:
+				j.late = msg.text
+			case fireMsg:
+				j.late = msg.text
+				if msg.branch != "" {
+					j.late += "; its worktree stays"
+				}
+			case officeMsg:
+				j.late = msg.outcome()
+			}
+		}
+		return msg
+	}
+}
+
+// finish waits for the actions under way once the program ended; it
+// returns the outcome nobody saw.
+func (j *jobs) finish(doing string) string {
+	j.mu.Lock()
+	j.ended = true
+	n := j.n
+	j.mu.Unlock()
+	if n == 0 {
+		return ""
+	}
+	fmt.Println("finishing: " + hive.Clean(doing, 300))
+	j.wg.Wait()
+	return j.late
 }
 
 // key handles one key press.
@@ -622,11 +687,7 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 	case "x":
 		m.modal = newConfirm("Stop all", "Stop every hive agent? Panes close; folders, mail and memory stay.", func(m *tuiModel) tea.Cmd {
 			return m.run(func() statusMsg {
-				stopped, err := office.StopAll(m.c, m.h)
-				if err != nil {
-					return failed("stop all: " + err.Error())
-				}
-				return statusMsg{text: fmt.Sprintf("stopped %d agent(s): %s", len(stopped), strings.Join(stopped, ", ")), reload: true}
+				return jobStatus(job{Do: "stop-all", Root: m.h.Root})
 			})
 		})
 		m.modal.ok = "Stop all"
@@ -910,17 +971,17 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 		m.modal.ok = "Restart"
 	case "f":
 		m.modal = newConfirm("Fire "+cn, "Fire "+cn+"? Closes its pane and archives its folder.", func(m *tuiModel) tea.Cmd {
-			return func() tea.Msg {
+			return m.jobs.track(func() tea.Msg {
 				branch := ""
 				if office.Worktree(m.h, name) != "" {
 					branch = office.WorktreeBranch(m.h, name)
 				}
-				dst, err := office.Fire(m.c, m.h, name)
+				text, err := job{Do: "fire", Root: m.h.Root, Agent: name}.detached()
 				if err != nil {
-					return failed("fire: " + err.Error())
+					return failed(err.Error())
 				}
-				return fireMsg{name: name, branch: branch, text: name + " fired, archived in " + dst}
-			}
+				return fireMsg{name: name, branch: branch, text: text}
+			})
 		})
 		m.modal.ok = "Fire"
 	}
@@ -1206,7 +1267,9 @@ func runOfficeTUI(c *herdr.Client, h *hive.Hive, ctx pluginCtx, o tuiOpts) error
 		m.hiresMode = true
 		m.nav = navHires
 	}
-	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	m.toast(m.jobs.finish(m.status))
+	if err != nil {
 		return err
 	}
 	if m.after != "" {

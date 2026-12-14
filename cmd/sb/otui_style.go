@@ -26,6 +26,7 @@ var (
 	colCream     = tc("#FFF8E7", "230", "15")
 	colInk300    = tc("#A899B5", "139", "7")
 	colInk500    = tc("#6B5878", "60", "8")
+	colFaint     = tc("#8F7F9E", "103", "8") // labels and hints: Ink500 is too dark to read
 	colInk700    = tc("#3D2E4A", "237", "8")
 	colInk900    = tc("#1A1320", "234", "0")
 	colIdle      = tc("#A199AB", "247", "7")
@@ -64,12 +65,12 @@ func fg(c lipgloss.TerminalColor) lipgloss.Style { return lipgloss.NewStyle().Fo
 var (
 	stBold    = lipgloss.NewStyle().Bold(true)
 	stDim     = fg(colInk300)
-	stFaint   = fg(colInk500)
+	stFaint   = fg(colFaint)
 	stGold    = fg(colGold).Bold(true)
 	stCream   = fg(colCream)
 	stHeader  = lipgloss.NewStyle().Background(colMaroon).Foreground(colCream)
 	stHeadKey = lipgloss.NewStyle().Background(colMaroon).Foreground(colGold).Bold(true)
-	stSel     = lipgloss.NewStyle().Background(colSelBg).Bold(true)
+	stSel     = lipgloss.NewStyle().Background(colSelBg).Foreground(colCream).Bold(true)
 	stNavOn   = lipgloss.NewStyle().Background(colMaroon).Foreground(colGold).Bold(true)
 	stNav     = fg(colCream)
 	stBadge   = lipgloss.NewStyle().Background(colGold).Foreground(colInk900).Bold(true)

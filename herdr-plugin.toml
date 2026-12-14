@@ -146,7 +146,7 @@ command = ["./bin/sb", "action", "stop-all"]
 id = "ask"
 title = "Scranton Branch"
 placement = "popup"
-width = "70%"
+width = 100
 height = 14
 command = ["./bin/sb", "popup"]
 
@@ -154,7 +154,7 @@ command = ["./bin/sb", "popup"]
 id = "office"
 title = "Offices"
 placement = "popup"
-width = "85%"
+width = 120
 height = "75%"
 command = ["./bin/sb", "popup"]
 
@@ -162,7 +162,7 @@ command = ["./bin/sb", "popup"]
 id = "hire"
 title = "Hire an agent"
 placement = "popup"
-width = "70%"
+width = 100
 height = 20
 command = ["./bin/sb", "hire", "--interactive"]
 
@@ -230,15 +230,15 @@ command = ["./bin/sb", "view"]
 id = "launcher"
 title = "Office actions"
 placement = "popup"
-width = "60%"
-height = "60%"
+width = 104
+height = "80%"
 command = ["./bin/sb", "popup", "launcher"]
 
 [[panes]]
 id = "keys"
 title = "Shortcuts"
 placement = "popup"
-width = "80%"
+width = 100
 height = 24
 command = ["./bin/sb", "popup", "keys"]
 

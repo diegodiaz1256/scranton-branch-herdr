@@ -23,7 +23,7 @@ func failed(text string) statusMsg { return statusMsg{text: text, fail: true} }
 func (m *tuiModel) openMessage(name, text string) {
 	cn := hive.Clean(name, 32)
 	f := areaField("Message", text, "what you want it to do")
-	f.hint = "Typed into " + cn + "'s session, which answers there. Offline: it starts first, resumed. Line breaks become spaces."
+	f.hint = "Typed into its session; it answers there. Line breaks become spaces."
 	m.modal = newForm("Message "+cn, []field{f}, func(m *tuiModel, v []string) tea.Cmd {
 		if v[0] == "" {
 			m.modal.err = "Write a message first."
@@ -389,7 +389,7 @@ func (m *tuiModel) viewConvs(x0, y0, w, h int) []string {
 		if n > 0 {
 			mark = stGold.Render("● ")
 		}
-		meta := threadWho(t) + fmt.Sprintf(" · %d msg · %s", len(t.Msgs), since(t.Last, m.clock))
+		meta := threadWho(t) + fmt.Sprintf(" · %s · %d msg", since(t.Last, m.clock), len(t.Msgs))
 		l1 := mark + st.Render(clip(subj, cw-2))
 		l2 := "  " + fit(threadPill(t.Status), 10) + stDim.Render(clip(meta, cw-12))
 		if i == sel {
