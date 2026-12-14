@@ -14,7 +14,7 @@ allowed-tools:
 Get the concrete date range for **today** by running the bundled resolver:
 
 ```bash
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" today
+"$SB_BIN" when today
 ```
 
 It prints a human-readable line plus a JSON record:

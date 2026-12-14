@@ -14,7 +14,7 @@ allowed-tools:
 Get the concrete date range for **the previous full quarter** by running the bundled resolver:
 
 ```bash
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" lastQuarter
+"$SB_BIN" when lastQuarter
 ```
 
 It prints a human-readable line plus a JSON record:

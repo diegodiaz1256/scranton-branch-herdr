@@ -14,7 +14,7 @@ allowed-tools:
 Get the concrete date range for **a rolling 30-day window ending today** by running the bundled resolver:
 
 ```bash
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" last30Days
+"$SB_BIN" when last30Days
 ```
 
 It prints a human-readable line plus a JSON record:

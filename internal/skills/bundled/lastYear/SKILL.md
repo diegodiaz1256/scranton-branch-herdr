@@ -14,7 +14,7 @@ allowed-tools:
 Get the concrete date range for **the previous full calendar year** by running the bundled resolver:
 
 ```bash
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" lastYear
+"$SB_BIN" when lastYear
 ```
 
 It prints a human-readable line plus a JSON record:

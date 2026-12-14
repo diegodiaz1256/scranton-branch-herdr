@@ -14,7 +14,7 @@ allowed-tools:
 Get the concrete date range for **this week so far (Monday → today)** by running the bundled resolver:
 
 ```bash
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" thisWeek
+"$SB_BIN" when thisWeek
 ```
 
 It prints a human-readable line plus a JSON record:

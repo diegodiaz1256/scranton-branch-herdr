@@ -258,8 +258,8 @@ func TestSyncIdempotentAndHashProtect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "$AGENT_DIR/.claude/skills/") || !strings.Contains(string(b), "$SB_SKILLS_DIR/temporal/when.mjs") {
-		t.Fatal("bundled helper path not rewritten")
+	if strings.Contains(string(b), "$AGENT_DIR/.claude/skills/") || !strings.Contains(string(b), `"$SB_BIN" when`) {
+		t.Fatal("the temporal skill does not call sb when")
 	}
 	if _, err := os.Stat(filepath.Join(s.Root, ".claude-plugin", "plugin.json")); err != nil {
 		t.Fatal("plugin manifest missing")

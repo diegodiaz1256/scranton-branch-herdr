@@ -70,13 +70,6 @@ type wantFile struct {
 
 func sum(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-// bundledRewrite: the bundled skills name their helper under the original
-// app's layout; here they live in $SB_SKILLS_DIR.
-func bundledRewrite(b []byte) []byte {
-	s := strings.ReplaceAll(string(b), "$AGENT_DIR/.claude/skills/", "$SB_SKILLS_DIR/")
-	return []byte(s)
-}
-
 // wanted: every file the agent should have, by "<dir>/<rel>".
 func wanted(h *hive.Hive, agent string) (map[string]wantFile, []Info, error) {
 	out := map[string]wantFile{}
@@ -102,7 +95,7 @@ func wanted(h *hive.Hive, agent string) (map[string]wantFile, []Info, error) {
 			if strings.HasPrefix(string(data), "#!") {
 				perm = 0o755
 			}
-			out[b.Dir+"/"+strings.TrimPrefix(p, base+"/")] = wantFile{bundledRewrite(data), perm}
+			out[b.Dir+"/"+strings.TrimPrefix(p, base+"/")] = wantFile{data, perm}
 			return nil
 		})
 		infos = append(infos, b)

@@ -15,25 +15,24 @@ allowed-tools:
 
 This is the single source of truth for "what dates does *<window>* mean right
 now?". It resolves named windows to **concrete ISO date ranges relative to your
-run time** (`new Date()` at the moment you invoke it), so you never re-derive
+run time** (the moment you invoke it), so you never re-derive
 dates manually. It only reads the clock and prints — no files written, no network.
 
 ### Run it
 
 ```bash
 # all windows at once (a quick temporal-context dump)
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs"
+"$SB_BIN" when
 
 # one or several specific windows
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" last30Days thisQuarter
+"$SB_BIN" when last30Days thisQuarter
 
 # JSON only (machine-readable), or list the supported keywords
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" --json last7Days
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" --list
+"$SB_BIN" when --json last7Days
+"$SB_BIN" when --list
 ```
 
-If `$AGENT_DIR` is somehow unset, the script also lives under
-`~/.claude/skills/temporal/when.mjs`.
+`SB_BIN` is the office's own `sb` program, set in your environment.
 
 ### Windows
 

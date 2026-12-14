@@ -1,31 +1,42 @@
 ---
 name: md-hive-sync
-version: 1.0.0
+version: 1.1.0
 description: |
-  Scranton Branch hive sync — runs the start-of-task hive protocol steps:
-  reads memory.md, checks inbox/ for new messages, and reminds you to record
-  durable facts in memory.md and write coordination files before ending.
+  Scranton Branch hive sync: runs the start-of-task hive steps. Reads
+  memory.md, searches the shared memory, handles unread hive mail, and reminds
+  you to record durable facts before ending.
   Use when asked to "sync with the hive", "check my inbox", "hive status",
-  or "hive sync".
-  Proactively suggest at the start of a new task if you haven't checked your
-  hive inbox in this conversation. (scranton-branch)
+  or "hive sync". (scranton-branch)
 allowed-tools:
   - Read
   - Bash
+  - mcp__sb__hive_inbox
+  - mcp__sb__hive_reply
+  - mcp__sb__hive_done
+  - mcp__sb__memory_search
+  - mcp__sb__memory_remember
 ---
 
 ## Hive Sync
 
-Run the mandatory hive start-of-task steps:
+Run the hive start-of-task steps:
 
-1. **Read memory** — `Read $AGENT_DIR/memory.md` for durable context from prior sessions.
+1. **Read memory.** Read `$AGENT_DIR/memory.md` for what you learned in prior
+   sessions, then call `memory_search` with the task's topic for what the rest
+   of the office knows.
 
-2. **Check inbox** — list and read all files in `$AGENT_DIR/inbox/` that are NOT in `inbox/.done/`. For each message:
-   - Act on the message.
-   - Move the handled file into `$AGENT_DIR/inbox/.done/` with `mv`.
+2. **Check mail.** Call `hive_inbox`. Take the messages oldest first; when two
+   are about the same thing, the later one wins. For each one:
+   - a request, query or proposal: do its step, then answer it with
+     `hive_reply` (that files it);
+   - anything else: read it and file it with `hive_done`.
 
-3. **Report** — summarize what you found in memory and any new inbox messages. Note any tasks assigned to you or information relevant to the current session.
+   Without the hive tools, read the files in `$AGENT_DIR/inbox/` and move each
+   handled one into `$AGENT_DIR/inbox/.done/`.
 
-4. **End-of-task reminder** — before closing this conversation, append durable facts, decisions, and outcomes to `$AGENT_DIR/memory.md` so future-you remembers.
+3. **Report.** Say in a few lines what you found in memory and in the mail,
+   and which work is yours now.
 
-Run `echo $AGENT_DIR` if the variable is not set to locate your agent directory under the hive root.
+4. **Before you finish**, append durable facts, decisions and outcomes to
+   `$AGENT_DIR/memory.md`, and save with `memory_remember` what other agents
+   should know.

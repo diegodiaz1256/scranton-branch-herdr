@@ -14,7 +14,7 @@ allowed-tools:
 Get the concrete date range for **this month so far (1st → today)** by running the bundled resolver:
 
 ```bash
-node "$AGENT_DIR/.claude/skills/temporal/when.mjs" thisMonth
+"$SB_BIN" when thisMonth
 ```
 
 It prints a human-readable line plus a JSON record:

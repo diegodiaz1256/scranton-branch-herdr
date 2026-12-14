@@ -9,8 +9,9 @@
 //	hive/.skills/<agent>/          what one agent gets (sync.go): a Claude
 //	                               Code plugin folder (skills/<dir>/SKILL.md)
 //
-// The bundled office skills ship inside the binary (bundled/, copied from
-// the original app's resources/skills) and reach every agent. None of these
+// The bundled office skills ship inside the binary (bundled/, adapted from
+// the original app's resources/skills to what sb's agents have) and reach
+// every agent. None of these
 // folders is writable by an agent: the hive root is outside every sandbox's
 // writable set, so a skill an agent loads is one sb (or the human) put there.
 //
