@@ -13,6 +13,7 @@ allowed-tools:
   - mcp__sb__hive_inbox
   - mcp__sb__hive_reply
   - mcp__sb__hive_done
+  - mcp__sb__memory_wakeup
   - mcp__sb__memory_search
   - mcp__sb__memory_remember
 ---
@@ -22,8 +23,8 @@ allowed-tools:
 Run the hive start-of-task steps:
 
 1. **Read memory.** Read `$AGENT_DIR/memory.md` for what you learned in prior
-   sessions, then call `memory_search` with the task's topic for what the rest
-   of the office knows.
+   sessions. Then call `memory_wakeup` for a digest of what the office knows,
+   and `memory_search` with the task's topic for the details.
 
 2. **Check mail.** Call `hive_inbox`. Take the messages oldest first; when two
    are about the same thing, the later one wins. For each one:

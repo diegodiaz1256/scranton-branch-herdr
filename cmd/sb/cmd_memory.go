@@ -13,7 +13,7 @@ import (
 	"scranton-branch-herdr/internal/memory"
 )
 
-const memoryUsage = "usage: sb memory [status [--json] | search <query> | add <text> | mine | download-model]"
+const memoryUsage = "usage: sb memory [status [--json] | search <query> | wake-up [agent] | add <text> | mine | download-model]"
 
 // runMemory is `sb memory`: the shared memory from a terminal (and the
 // background mine pass the router starts).
@@ -40,6 +40,12 @@ func runMemory(args []string) error {
 		return nil
 	case "search":
 		return showMemory(h, strings.Join(args[1:], " "))
+	case "wake-up":
+		text, err := memoryWakeupText(h.Root, strings.Join(args[1:], " "))
+		for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+			fmt.Println(hive.Clean(l, 2000)) // agents wrote it
+		}
+		return err
 	case "add":
 		m, err := memory.Open(memory.Path(h.Root))
 		if err != nil {

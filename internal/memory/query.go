@@ -216,3 +216,61 @@ func hitsToItems(root string, hits []Hit) []Item {
 	}
 	return out
 }
+
+// MaxDigest bounds a digest (mempalace's is about 600 to 900 tokens).
+const MaxDigest = 8 << 10
+
+// digestItems is how many remembered items stand in for a digest.
+const digestItems = 10
+
+// Digest is what matters in the office memory at the start of a task.
+type Digest struct {
+	Text  string // mempalace's own, "" when it cannot give one
+	Items []Item // instead: the newest remembered items
+	Label string
+	Note  string // why mempalace's failed, if it did
+}
+
+// WakeUp gives the digest of the whole office memory, or of one agent's (or
+// research, lists). Without a palace: the newest remembered items.
+func WakeUp(root, wing string) (Digest, error) {
+	p := OpenPalace(root)
+	fi, err := os.Stat(p.Path)
+	var m string
+	d := Digest{}
+	if m, d.Label = mode(p, err == nil && fi.IsDir()); m == ModeSemantic {
+		sp, err := searchPath(root, p.Path)
+		if err == nil {
+			w := wing
+			if w != "" && hive.NameRe.MatchString(w) {
+				if _, err := os.Stat((&hive.Hive{Root: root}).AgentDir(w)); err == nil {
+					w = wingOf(w)
+				}
+			}
+			d.Text, err = (&Palace{Bin: p.Bin, Path: sp, Model: p.Model}).WakeUp(w)
+		}
+		if err == nil && d.Text != "" {
+			if len(d.Text) > MaxDigest {
+				d.Text = strings.ToValidUTF8(d.Text[:MaxDigest], "") + "\n[cut]"
+			}
+			d.Text = strings.ReplaceAll(d.Text, privateWing, "")
+			return d, nil
+		}
+		d.Text, d.Label = "", "newest remembered items (mempalace wake-up gave nothing)"
+		if err != nil {
+			d.Note = err.Error()
+		}
+	}
+	db, err := OpenRead(Path(root))
+	if err != nil {
+		return d, err
+	}
+	defer db.Close()
+	items, err := db.Recent(50)
+	for _, it := range items {
+		if (wing == "" || it.Agent == wing) && len(d.Items) < digestItems {
+			d.Items = append(d.Items, it)
+		}
+	}
+	return d, err
+}

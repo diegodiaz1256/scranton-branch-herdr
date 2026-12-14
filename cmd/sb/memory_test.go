@@ -55,6 +55,9 @@ func TestMemoryRememberSandboxed(t *testing.T) {
 	if err != nil || !strings.Contains(out, "mode: "+memory.LabelNoCLI) || !strings.Contains(out, "#2 jim (") || !strings.Contains(out, "Use pnpm") {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	if out, err := memoryWakeupText(h.Root, ""); err != nil || !strings.HasPrefix(out, "mode: keyword search") || !strings.Contains(out, "pnpm") {
+		t.Fatalf("digest without mempalace: %v\n%s", err, out)
+	}
 	if out, _ := memorySearchText(h.Root, "zzz", 5); !strings.Contains(out, "No memories match.") {
 		t.Fatal(out)
 	}
@@ -68,7 +71,7 @@ func TestMemoryToolsInEveryEngine(t *testing.T) {
 	for _, tl := range s.Tools {
 		have[tl.Name] = true
 	}
-	if !have["memory_search"] || !have["memory_remember"] {
+	if !have["memory_search"] || !have["memory_remember"] || !have["memory_wakeup"] {
 		t.Fatal(have)
 	}
 }

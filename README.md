@@ -515,6 +515,9 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
   the palace first, then fills up with keyword hits from `memory.db`, so a
   memory saved a minute ago is found before it is mined. If MemPalace fails,
   the answer falls back to keywords and says why.
+- **Start of a task** (`memory_wakeup`, `sb memory wake-up [agent]`): MemPalace's
+  own digest (`mempalace wake-up`) of the whole office or of one agent.
+  Without MemPalace it lists the newest remembered items.
 - **Sandboxed agents** cannot write the hive. Under bubblewrap or
   sandbox-exec, `memory_remember` queues the note in the agent's own
   `memory-outbox/`, and the router files it into `memory.db` with the

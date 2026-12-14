@@ -142,6 +142,11 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				}
 				return memorySearchText(h.Root, str(a, "query"), lim)
 			}},
+		{Name: "memory_wakeup", Description: "A short digest of what matters in the office's shared memory. Good once, at the start of a task; then memory_search for the details.",
+			InputSchema: mcp.Obj(nil, map[string]any{"wing": mcp.Str("only one agent's memory (its name), or research, or lists (optional; default: the whole office)")}),
+			Handler: func(a map[string]any) (string, error) {
+				return memoryWakeupText(h.Root, str(a, "wing"))
+			}},
 	}
 	if isGod {
 		tools = append(tools, mcp.Tool{Name: "hire_request", Description: "Ask for a new sandboxed agent in its own herdr pane (orchestrator only). The human reviews the request unless the office auto-approves hires. One request is one agent.",
@@ -195,6 +200,32 @@ func rememberFor(h *hive.Hive, self, text, tags string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("Remembered as #%d.", id), nil
+}
+
+// memoryWakeupText is memory_wakeup's answer.
+func memoryWakeupText(root, wing string) (string, error) {
+	d, err := memory.WakeUp(root, strings.TrimSpace(wing))
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "mode: %s\n", d.Label)
+	if d.Note != "" {
+		fmt.Fprintf(&b, "(mempalace wake-up failed: %s)\n", hive.Clean(d.Note, 300))
+	}
+	if d.Text != "" {
+		b.WriteString(d.Text + "\n")
+		return b.String(), nil
+	}
+	if len(d.Items) == 0 {
+		b.WriteString("Nothing remembered yet.\n")
+		return b.String(), nil
+	}
+	b.WriteString("Newest remembered items:\n")
+	for _, it := range d.Items {
+		fmt.Fprintf(&b, "#%d %s (%s%s): %s\n", it.ID, it.Agent, day(it.Created), tagSuffix(it.Tags), it.Text)
+	}
+	return b.String(), nil
 }
 
 // memorySearchText is memory_search's answer: the mode first, then one

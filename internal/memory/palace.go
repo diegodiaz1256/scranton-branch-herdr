@@ -230,6 +230,19 @@ func (p *Palace) Search(query string, n int, wing string) ([]Hit, error) {
 	return ParseSearch(out), nil
 }
 
+// WakeUp is mempalace's digest for the start of a task (memory.ts wakeUp):
+// free text, of the whole palace or of one wing.
+func (p *Palace) WakeUp(wing string) (string, error) {
+	args := []string{"wake-up"}
+	if wing != "" {
+		args = append(args, "--wing", wing)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), SearchTimeout)
+	defer cancel()
+	out, err := p.run(ctx, true, args...)
+	return strings.TrimSpace(out), err
+}
+
 // MineTimeout bounds one mine.
 var MineTimeout = 10 * time.Minute
 

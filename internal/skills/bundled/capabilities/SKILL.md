@@ -36,8 +36,9 @@ the topic you need.
   answers one (and files it), `hive_send` starts a new one, `hive_done` files
   messages that need no answer, `hive_roster` shows who is on the floor.
   Finish every request with `hive_reply` (`act: done`, or `refuse` and why).
-- **Shared memory.** `memory_search` recalls what the office already knows:
-  search it before you read files or redo work. `memory_remember` saves a
+- **Shared memory.** `memory_wakeup` gives a short digest for the start of a
+  task. `memory_search` recalls what the office already knows: search it
+  before you read files or redo work. `memory_remember` saves a
   fact, decision or lesson for everyone.
 - **Hiring** (orchestrator only). `hire_request` asks for a new agent.
 

@@ -565,3 +565,42 @@ func TestAgentNamedLikeSharedFolder(t *testing.T) {
 		}
 	}
 }
+
+// The digest for the start of a task: mempalace's own when it can give one,
+// the newest remembered items when not.
+func TestWakeUp(t *testing.T) {
+	isolatedHome(t, true)
+	log := fakeMempalace(t)
+	h := newHive(t, "jim", "lists")
+	for _, n := range []string{"jim", "lists"} {
+		_ = os.WriteFile(filepath.Join(h.AgentDir(n), "memory.md"), []byte("Notes of "+n+"\n"), 0o644)
+	}
+	db, _ := Open(Path(h.Root))
+	_, _ = db.Remember("jim", "The build needs Go 1.26", "")
+	_, _ = db.Remember("pam", "The logo is maroon", "")
+	db.Close()
+	// No palace yet: the items, all or one agent's.
+	if d, err := WakeUp(h.Root, ""); err != nil || d.Text != "" || len(d.Items) != 2 || d.Label != LabelNoPalace {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if d, _ := WakeUp(h.Root, "pam"); len(d.Items) != 1 || d.Items[0].Agent != "pam" {
+		t.Fatalf("%+v", d)
+	}
+	if _, err := MinePass(h, OpenPalace(h.Root)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := WakeUp(h.Root, "")
+	if err != nil || d.Label != LabelSemantic || !strings.Contains(d.Text, "[jim] ") || !strings.Contains(d.Text, "[lists] Notes of lists") {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if d, _ := WakeUp(h.Root, "lists"); !strings.Contains(d.Text, "Notes of lists") || strings.Contains(d.Text, "jim") {
+		t.Fatalf("one wing: %+v", d)
+	}
+	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "args=wake-up --wing "+wingOf("lists")+"\n") || !strings.Contains(string(b), "wake-up offline=1") {
+		t.Fatalf("calls:\n%s", b)
+	}
+	t.Setenv("FAKE_MEMPALACE_FAIL", "wake-up")
+	if d, err := WakeUp(h.Root, ""); err != nil || d.Note == "" || len(d.Items) != 2 {
+		t.Fatalf("%+v %v", d, err)
+	}
+}

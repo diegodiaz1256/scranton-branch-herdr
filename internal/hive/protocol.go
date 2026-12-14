@@ -74,6 +74,7 @@ var protocolDocs = []protocolDoc{
 			"  If the job needs another place, tell god (god asks the human).\n\nBe token-frugal: prefer references over pasted content, and `/compact` when your context is heavy."},
 	{"memory.md", "Shared memory", "everyone", "recalling what the office already knows, or saving a lesson for others",
 		"The `sb` MCP server shares one searchable memory across the office:\n" +
+			"- `memory_wakeup` — a short digest of what matters, good once at the start of a task.\n" +
 			"- `memory_search` — recall what the office already knows FIRST, before reading files or redoing work.\n" +
 			"  By meaning when the office has MemPalace (semantic), else by words (`\"exact phrase\"`, `a OR b`,\n" +
 			"  `prefix*`); each answer says its mode. It covers what anyone remembered, every agent's `memory.md`\n" +
@@ -181,7 +182,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 	lines = append(lines,
 		"Hive mail: handle it oldest first, one step per message. If two messages are about the same thing, the later one wins; a cancel never reverts finished or approved work without asking.",
 		"Write in the language of whoever wrote to you. A summary in this terminal is one line.",
-		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_search, memory_remember"+map[bool]string{true: ", hire_request", false: ""}[r.Orchestrator]+".",
+		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request", false: ""}[r.Orchestrator]+".",
 		"YOUR HIVE FOLDER: "+dir+" (memory.md is yours). Never write into another agent's folder. Protocol details, only if needed: "+filepath.Join(h.Root, "PROTOCOL.md")+".")
 	if fence != "" {
 		lines = append(lines, fence)
