@@ -49,6 +49,9 @@ const limitTailLines = 12
 // notice left the screen. Run by the router only when it has something to
 // deliver, so the pane is not read on every pass.
 func HoldAuto(c *herdr.Client, h *hive.Hive, name string, a herdr.Agent, now time.Time) bool {
+	if h.AutoPaused(name) {
+		return true // the human paused it, or the whole office (pause.go)
+	}
 	s := cost.Refresh(h, name, now)
 	if s.Halted {
 		return true
@@ -87,7 +90,7 @@ func notifyResumed(c *herdr.Client, name string) {
 // Paused: the agent is halted or limited now (for the stall check, which
 // must not ping it).
 func Paused(h *hive.Hive, name string, now time.Time) bool {
-	return cost.LoadState(h, name).Paused(now)
+	return h.AutoPaused(name) || cost.LoadState(h, name).Paused(now)
 }
 
 // Halted: the breaker halted the agent (the human's chat waits too).
@@ -123,6 +126,8 @@ func SidebarTokens(h *hive.Hive, name string, now time.Time) map[string]any {
 	}
 	if l := limitLabel(s, now); l != "" {
 		tok["sb_limit"] = l
+	} else if h.AutoPaused(name) {
+		tok["sb_limit"] = "paused"
 	}
 	return tok
 }

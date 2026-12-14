@@ -48,6 +48,7 @@ func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
 	for _, kind := range []string{"nudged", "notified"} {
 		_ = os.Remove(h.SeenPath(name, kind))
 	}
+	ForgetTemp(h, name) // its temp record, pause and gates
 	h.Log(map[string]any{"kind": "fire", "agent": name, "archive": dst})
 	return dst, nil
 }

@@ -42,6 +42,10 @@ type PendingHire struct {
 	HireRequest
 	From        string `json:"from"`
 	RequestedAt string `json:"requested_at"`
+	// The same queue takes a temp for one job (temps.go) and the request to
+	// archive an agent (archreq.go).
+	Temp    *TempJob `json:"temp,omitempty"`
+	Archive bool     `json:"archive,omitempty"`
 }
 
 // KindRe: a herdr agent kind as sb accepts it from a request.
@@ -114,7 +118,7 @@ func loadPending(h *hive.Hive, name string) (*PendingHire, error) {
 // requester's inbox. Returns the agents started.
 func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 	off := h.Office()
-	auto := AutoApproveHires(h)
+	auto := AutoApproveHires(h) && !h.OfficePaused() // paused: nothing starts by itself
 	var started []string
 	for _, who := range h.Members() {
 		dir := filepath.Join(h.AgentDir(who), "hires")
@@ -155,8 +159,8 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 			if req.Name == "" {
 				req.Name = strings.TrimSuffix(f, ".json")
 			}
-			if !hive.NameRe.MatchString(req.Name) || req.Name == "human" || req.Name == "broadcast" {
-				refuse(hive.Clean(req.Name, 40), "The name must match [a-z][a-z0-9_-]{0,31} and not be human or broadcast.")
+			if !hive.NameRe.MatchString(req.Name) || hive.Reserved(req.Name) {
+				refuse(hive.Clean(req.Name, 40), "The name must match [a-z][a-z0-9_-]{0,31} and not be an address (human, broadcast, system, scheduler).")
 				continue
 			}
 			if req.Kind != "" && !KindRe.MatchString(req.Kind) {
@@ -250,6 +254,9 @@ func ApproveHire(c *herdr.Client, h *hive.Hive, name, sbBin string) (*Result, er
 	if err != nil {
 		return nil, err
 	}
+	if p.Temp != nil || p.Archive {
+		return approveOther(c, h, p, claim, sbBin)
+	}
 	res, err := startHire(c, h, p.HireRequest, sbBin)
 	if err != nil {
 		_ = os.Rename(claim, pendingPath(h, name))
@@ -271,14 +278,12 @@ func RejectHire(h *hive.Hive, name, reason string) error {
 	}
 	archivePending(h, claim, ".rejected", name)
 	h.Log(map[string]any{"kind": "hire-rejected", "agent": name, "from": p.From})
-	body := "The human declined the hire of " + name + "."
+	subject, body := refusal(p)
 	if r := strings.TrimSpace(reason); r != "" {
 		body += " Reason: " + hive.Clean(r, 500)
 	}
-	body += " Do not ask again for the same hire; use the agents on the floor or ask the human."
-	if p.From != "" {
-		h.Send(map[string]any{"to": p.From, "act": "refuse", "subject": "[hire refused] " + name, "body": body, "requires_reply": false}, "human", nil)
-	}
+	body += " Do not ask again for the same thing; use the agents on the floor or ask the human."
+	informHuman(h, p.From, "refuse", subject, body)
 	return nil
 }
 
@@ -289,6 +294,9 @@ func EditHire(h *hive.Hive, name, role, kind, cwd string) (*PendingHire, error) 
 	p, err := loadPending(h, name)
 	if err != nil {
 		return nil, err
+	}
+	if p.Archive {
+		return nil, fmt.Errorf("%s: an archive request has nothing to edit: approve or reject it", name)
 	}
 	if role = strings.TrimSpace(role); role != "" {
 		p.Role = hive.Clean(role, 200)

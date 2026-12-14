@@ -40,6 +40,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		PopHireReview(c, h)
 	}
 	if h.CanRoute() {
+		rep.Hired = append(rep.Hired, processRequests(c, h, HireBin)...) // automation.go
 		memory.Ingest(h)
 		memory.MaybeMine(h, HireBin)
 		memory.MaybeCondense(h, HireBin)
@@ -71,6 +72,9 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 	}
 	rep.Delivered = h.Route(liveSet)
+	if h.CanRoute() {
+		automate(c, h, HireBin, live, time.Now())
+	}
 	notifyHuman(c, h)
 	tasks := currentTasks(h)
 	for _, name := range h.Members() {

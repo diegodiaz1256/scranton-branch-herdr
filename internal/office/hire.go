@@ -152,7 +152,7 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 		return nil, fmt.Errorf("agent name %q must match [a-z][a-z0-9_-]{0,31}", o.Name)
 	}
 	defer h.Lock("start-" + o.Name)()
-	if o.Name == "human" || o.Name == "broadcast" {
+	if hive.Reserved(o.Name) {
 		return nil, fmt.Errorf("%q is a mail address, not an agent name", o.Name)
 	}
 	if live, err := c.AgentGet(o.Name); err == nil && live != nil && live.Name == o.Name {
