@@ -26,10 +26,19 @@ func TestConnectorsGrantReadOnly(t *testing.T) {
 		}
 		return m["db"].Level(agent)
 	}
-	run("add", "db", "--agent", "jim", "--", "my-server")
-	if level("jim") != "readwrite" || level("pam") != "none" {
-		t.Fatal("a plain grant is full")
+	run("add", "all", "--", "my-server")
+	if m, _ := office.LoadConnectors(h); m["all"].Level("jim") != "read" {
+		t.Fatal("a new connector for everyone must be read-only")
 	}
+	run("add", "rw", "--agent", "jim", "--read-write", "--", "my-server")
+	if m, _ := office.LoadConnectors(h); m["rw"].Level("jim") != "readwrite" {
+		t.Fatal("--read-write")
+	}
+	run("add", "db", "--agent", "jim", "--", "my-server")
+	if level("jim") != "read" || level("pam") != "none" {
+		t.Fatal("a new grant is read-only")
+	}
+	run("grant", "db", "jim", "--read-write")
 	if out := run("grant", "db", "pam", "--read-only"); !strings.Contains(out, "jim,pam(read-only)") || level("pam") != "read" || level("jim") != "readwrite" {
 		t.Fatal(out)
 	}
@@ -42,8 +51,12 @@ func TestConnectorsGrantReadOnly(t *testing.T) {
 	}
 	run("revoke", "db", "pam")
 	run("grant", "db", "pam")
-	if level("pam") != "readwrite" {
-		t.Fatal("a new grant kept the revoked one's level")
+	if level("pam") != "read" || level("jim") != "readwrite" {
+		t.Fatal("a new grant is read-only and the others keep theirs")
+	}
+	run("grant", "db", "*") // who could write still can
+	if level("new") != "read" || level("jim") != "readwrite" {
+		t.Fatal(level("new"), level("jim"))
 	}
 	if out := run("grant", "db", "--read-only", "*"); !strings.Contains(out, "everyone(read-only)") || level("jim") != "read" || level("new") != "read" {
 		t.Fatal(out)
@@ -57,6 +70,11 @@ func TestConnectorsGrantReadOnly(t *testing.T) {
 	}
 	if err := connectorsCmd(h, []string{"grant", "db", "--readonly"}, io.Discard); err == nil {
 		t.Fatal("a mistyped flag was taken as an agent")
+	}
+	old := office.Connector{Agents: []string{"jim"}} // saved before: no levels
+	old.SetAgents([]string{"jim", "pam"})
+	if old.Level("jim") != "readwrite" || old.Level("pam") != "read" {
+		t.Fatalf("%+v", old)
 	}
 	c := office.Connector{Access: map[string]string{"jim": "Read"}}
 	if c.Level("jim") != "read" {

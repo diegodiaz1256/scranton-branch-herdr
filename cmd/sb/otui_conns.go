@@ -188,6 +188,7 @@ func presetFields(p connect.PresetDef, id string) ([]field, []string) {
 		add(textField("Extra hosts", "", "uploads.example.com"), "hosts", "other https hosts a full URL may name (comma separated)")
 	}
 	add(textField("Agents", "", "comma separated; empty: everyone"), "agents", "who may use it (Grants changes it later)")
+	add(selectField("Access", []string{lvRead, lvFull}, lvRead), "access", "read-only: they may look, not change anything")
 	return fs, keys
 }
 
@@ -240,6 +241,7 @@ func (m *tuiModel) openPresetForm(p connect.PresetDef) {
 		set := map[string]string{}
 		var id string
 		var agents, methods, hosts []string
+		full := false
 		var env, secrets map[string]string
 		for i, k := range keys {
 			val := strings.TrimSpace(v[i])
@@ -249,6 +251,8 @@ func (m *tuiModel) openPresetForm(p connect.PresetDef) {
 				id = val
 			case k == "agents":
 				agents = splitList(val)
+			case k == "access":
+				full = val == lvFull
 			case k == "methods":
 				methods = upperAll(splitList(val))
 			case k == "hosts":
@@ -277,6 +281,9 @@ func (m *tuiModel) openPresetForm(p connect.PresetDef) {
 		if err != nil {
 			m.modal.err = err.Error()
 			return nil
+		}
+		if !full {
+			c.NewGrants()
 		}
 		for k, val := range env {
 			if c.Env == nil {
@@ -439,29 +446,62 @@ func (m *tuiModel) openConnEdit(id string, c office.Connector) {
 	})
 }
 
-// openConnGrants: everyone, or the agents ticked.
+// Grant levels in the forms.
+const (
+	lvNone = "-"
+	lvRead = "read-only"
+	lvFull = "read and write"
+)
+
+func levelLabel(l string) string {
+	return map[string]string{office.AccessRead: lvRead, office.AccessFull: lvFull, office.AccessNone: lvNone}[l]
+}
+
+// openConnGrants: what everyone and each agent may do with the connector.
 func (m *tuiModel) openConnGrants(id string, c office.Connector) {
 	members := m.h.Members()
 	sort.Strings(members)
-	everyone := len(c.Agents) == 0 || containsStr(c.Agents, "*")
-	fs := []field{toggleField("Everyone", everyone, "every agent, also the ones hired later")}
+	opts := []string{lvNone, lvRead, lvFull}
+	star := lvNone
+	if c.Everyone() {
+		star = levelLabel(office.AccessFull)
+		if c.Access["*"] != "" {
+			star = lvRead
+		}
+	}
+	f := selectField("Everyone", opts, star)
+	f.hint = "every agent, also the ones hired later"
+	fs := []field{f}
 	for _, a := range members {
-		fs = append(fs, toggleField(a, !everyone && containsStr(c.Agents, a), ""))
+		cur := levelLabel(c.Level(a))
+		if cur == star {
+			cur = lvNone
+		}
+		f := selectField(a, opts, cur)
+		f.hint = "- : what Everyone has"
+		fs = append(fs, f)
 	}
 	m.modal = newForm("Grants: who may use "+hive.Clean(id, 40), fs, func(m *tuiModel, v []string) tea.Cmd {
 		c := c
-		if v[0] == "y" {
-			c.Agents = nil
-		} else {
-			c.Agents = []string{}
-			for i, a := range members {
-				if v[i+1] == "y" {
-					c.Agents = append(c.Agents, a)
-				}
+		level := map[string]string{lvRead: office.AccessRead, lvFull: office.AccessFull}
+		c.Agents, c.Access = nil, nil
+		if v[0] != lvNone {
+			c.SetLevel("*", level[v[0]])
+		}
+		for i, a := range members {
+			l := level[v[i+1]]
+			if l == "" {
+				continue
 			}
-			if len(c.Agents) == 0 {
-				c.Agents = []string{"-"}
+			if v[0] == lvNone {
+				c.Agents = append(c.Agents, a)
 			}
+			if v[i+1] != v[0] {
+				c.SetLevel(a, l)
+			}
+		}
+		if v[0] == lvNone && len(c.Agents) == 0 {
+			c.Agents = []string{"-"}
 		}
 		return m.run(func() statusMsg {
 			if err := saveConnector(m.h, id, &c); err != nil {

@@ -521,8 +521,10 @@ sb connectors test gh · show gh · list · log · remove gh
   tool counts as read-only when its server says so (`readOnlyHint`) or its
   name does (`get_`, `list_`, `search_`…); anything else counts as a write.
   On a REST connector only reads go through, whatever methods it allows. The
-  gateway reads the level on every call, so a change holds at once. Grants
-  are full unless you say so (in the app they start read-only). A keyless
+  gateway reads the level on every call, so a change holds at once. A
+  new grant is read-only, as in the app, until you give `--read-write` (also
+  on `add`, or with Grants in the TUI). Grants made before this keep their
+  level. A keyless
   stdio server runs inside the agent's own sandbox, so there the filter
   steers the agent rather than fencing it.
 - **REST broker.** REST connectors reach the agents as one MCP server,
@@ -618,12 +620,12 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
   (`<uuid>.drift-<stamp>`) and never deletes it. Every pass removes the old
   copies and keeps the newest two and anything under 10 minutes old.
 
-**Condensing long notes** (off by default). An agent's `memory.md` grows for
-ever. With `sb memory condense --on`, the router looks every 30 minutes for
+**Condensing long notes** (on by default). An agent's `memory.md` grows for
+ever. The router looks every 30 minutes for
 one past 64 KB (or past 50 sections, from 16 KB up) and rewrites it: the
 pinned facts stay, the newest 12 sections stay word for word, and the older
 ones become one summary. A headless `claude -p` on Haiku writes it, so **it
-spends your tokens** and needs the `claude` CLI. The call has no tools, hooks
+spends your tokens** (`sb memory condense --off` stops that) and needs the `claude` CLI. The call has no tools, hooks
 or MCP servers. `sb cost` does not count it: `log.jsonl` has the cost of each
 one (`condense`, `condense-abort`).
 
@@ -633,10 +635,14 @@ section, is not smaller, or the agent wrote to the file meanwhile. After a
 failure that agent waits a day. A paused office or agent is left alone.
 
 ```sh
-sb memory condense            # on or off?
-sb memory condense --on       # for this office (office.json memory_condense)
+sb memory condense            # on or off, and the settings
+sb memory condense --off      # for this office (--on: back on)
+sb memory condense --set model=sonnet --set over-kb=128   # also sections, keep, every (minutes)
+sb memory condense --reset    # the default settings
 sb memory condense jim        # jim's now, also when it is off
 ```
+
+In the TUI: `z` in the Memory view.
 
 ## Cost, the breaker and usage limits
 

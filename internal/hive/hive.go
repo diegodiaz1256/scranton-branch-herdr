@@ -77,6 +77,16 @@ func Open(root string) (*Hive, error) {
 // AgentDir is agents/<name>.
 func (h *Hive) AgentDir(name string) string { return filepath.Join(h.Root, "agents", name) }
 
+// Condense is when and how long memory.md files are condensed; zero values
+// mean the default (internal/memory/settings.go).
+type Condense struct {
+	Model    string `json:"model,omitempty"`
+	OverKB   int    `json:"over_kb,omitempty"`
+	Sections int    `json:"sections,omitempty"`
+	Keep     int    `json:"keep,omitempty"`
+	Every    int    `json:"every_minutes,omitempty"`
+}
+
 // Office is hive/office.json.
 type Office struct {
 	Orchestrator string `json:"orchestrator"`
@@ -104,9 +114,10 @@ type Office struct {
 	// (internal/avatar; SB_ICONS overrides it).
 	Icons string `json:"icons,omitempty"`
 	// MemoryCondense: long memory.md files are summarized by a headless
-	// model call, which spends the user's tokens (default false;
-	// `sb memory condense --on`).
-	MemoryCondense bool `json:"memory_condense,omitempty"`
+	// model call, which spends the user's tokens (nil: on;
+	// `sb memory condense --off`). Condense has its settings.
+	MemoryCondense *bool     `json:"memory_condense,omitempty"`
+	Condense       *Condense `json:"condense,omitempty"`
 	// Spend caps and the runaway breaker (caps.go).
 	Caps
 	// Temps (automation.go).

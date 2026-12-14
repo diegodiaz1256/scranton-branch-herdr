@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -23,11 +22,11 @@ import (
 const connectorsUsage = `usage:
   sb connectors [list]                      installed connectors, status, grants
   sb connectors catalog                     presets (MCP servers and REST APIs)
-  sb connectors add <id> --preset P [--set KEY=VALUE]... [--agent a]...
+  sb connectors add <id> --preset P [--set KEY=VALUE]... [--agent a]... [--read-write]
   sb connectors add <id> [--agent a]... [--env K=V]... [--secret K=V]... [--header K=V]... [--url URL] [-- command args...]
   sb connectors add <id> --rest BASE_URL [--auth bearer|header|basic|github|none] [--auth-header H] [--token T] [--method M]... [--host H]...
   sb connectors edit <id> [--set KEY=VALUE]... [--method M]... [--host H]...
-  sb connectors grant <id> <agent|*>... [--read-only|--read-write]
+  sb connectors grant <id> <agent|*>... [--read-only|--read-write]   (a new grant is read-only)
   sb connectors revoke <id> <agent>...
   sb connectors test <id> · show <id> · remove <id> · sync · log [n]
 A secret value is the value itself, env:NAME (read where the gateway runs) or
@@ -195,12 +194,8 @@ func connectorsCmd(h *hive.Hive, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		c.Agents = changeGrant(c.Agents, args[1:], sub == "grant", h.Members())
+		c.SetAgents(changeGrant(c.Agents, args[1:], sub == "grant", h.Members()))
 		for _, a := range args[1:] {
-			if sub == "revoke" && c.Access[a] != "" { // a later grant starts clean
-				c.Access = maps.Clone(c.Access)
-				delete(c.Access, a)
-			}
 			if sub == "grant" && level != "" {
 				c.SetLevel(a, level)
 			}
@@ -423,6 +418,7 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 	auth := fs.String("auth", "", "REST auth: bearer | header | basic | github | none")
 	authHeader := fs.String("auth-header", "", "REST: header name for --auth header")
 	token := fs.String("token", "", "REST credential (value, env:NAME or op://…)")
+	readWrite := fs.Bool("read-write", false, "let its agents change things too (default: read-only)")
 	noPrompt := fs.Bool("no-prompt", false, "never ask; fail on a missing value")
 	rest, cmdline := splitDashDash(args)
 	if err := fs.Parse(rest); err != nil {
@@ -454,7 +450,7 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 			return err
 		}
 		if len(agents) > 0 {
-			c.Agents = agents
+			c.SetAgents(agents)
 		}
 	} else {
 		if _, ok := m[id]; ok {
@@ -503,6 +499,12 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 				return errors.New("a connector needs --preset, --url, --rest or a command after --\n" + connectorsUsage)
 			}
 		}
+	}
+	if !edit {
+		c.NewGrants()
+	}
+	if *readWrite {
+		c.Access = nil
 	}
 	for k, v := range envv {
 		if c.Env == nil {
@@ -561,6 +563,9 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 	fmt.Fprintf(out, "%s %s (%s, %s): %s", verb, id, c.Kind(), grantText(c), state)
 	if state != "ready" {
 		fmt.Fprintf(out, " · %s", detail)
+	}
+	if !edit && !*readWrite {
+		fmt.Fprintf(out, "\nread-only; to let an agent change things: sb connectors grant %s <agent|*> --read-write", id)
 	}
 	fmt.Fprintln(out, "\nagents get it on their next start; check it: sb connectors test", id)
 	return nil

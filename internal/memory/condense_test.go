@@ -134,18 +134,22 @@ func TestCondenseLeavesTheFileAlone(t *testing.T) {
 	}
 }
 
-// Off by default: long notes alone never call the model. On: only the long
+// On by default, and off when the human says so. On: only the long
 // ones, and after a failure not again for a day.
-func TestCondensePassIsOptIn(t *testing.T) {
+func TestCondensePass(t *testing.T) {
 	dir := fakeClaude(t)
 	h := newHive(t, "jim", "pam")
 	_ = os.WriteFile(filepath.Join(h.AgentDir("jim"), "memory.md"), []byte(longNotes(60)), 0o644)
 	_ = os.WriteFile(filepath.Join(h.AgentDir("pam"), "memory.md"), []byte(longNotes(9)), 0o644)
 	answer(t, dir, "no frame")
-	if h.Office().MemoryCondense || MaybeCondense(h, "/bin/true") || len(CondensePass(h)) != 0 {
-		t.Fatal("it ran in an office that did not ask")
+	if !Settings(h).On {
+		t.Fatal("on is the default")
 	}
-	_ = h.UpdateOffice(func(o *hive.Office) { o.MemoryCondense = true })
+	_ = TurnCondense(h, false)
+	if Settings(h).On || MaybeCondense(h, "/bin/true") || len(CondensePass(h)) != 0 {
+		t.Fatal("it ran in an office that turned it off")
+	}
+	_ = TurnCondense(h, true)
 	if !MaybeCondense(h, "/bin/true") || MaybeCondense(h, "/bin/true") {
 		t.Fatal("the router starts one pass per interval")
 	}
@@ -166,5 +170,37 @@ func TestCondensePassIsOptIn(t *testing.T) {
 	_ = hive.WriteJSONAtomic(condensePath(h.Root), s)
 	if out := CondensePass(h); len(out) != 1 || !out[0].Done || len(loadCondense(h.Root).Failed) != 0 {
 		t.Fatalf("%+v", out)
+	}
+}
+
+func TestCondenseSettings(t *testing.T) {
+	h := newHive(t, "jim")
+	notes := []byte(longNotes(60))
+	if !Settings(h).tooLong(notes) {
+		t.Fatal("60 sections are long by default")
+	}
+	if err := SetCondense(h, map[string]string{"model": "sonnet", "sections": "100", "over-kb": "2000", "keep": "5", "every": "60"}); err != nil {
+		t.Fatal(err)
+	}
+	s := Settings(h)
+	if s.String() != "model=sonnet over-kb=2000 sections=100 keep=5 every=60" || !s.On || s.tooLong(notes) {
+		t.Fatalf("%+v", s)
+	}
+	for k, v := range map[string]string{"model": "--dangerous", "over-kb": "1", "sections": "6", "keep": "0", "every": "x", "nope": "1"} {
+		if err := SetCondense(h, map[string]string{k: v}); err == nil {
+			t.Fatalf("%s=%s taken", k, v)
+		}
+	}
+	if Settings(h) != s {
+		t.Fatal("a refused change was saved")
+	}
+	_ = h.UpdateOffice(func(o *hive.Office) { o.Condense.Model = "--x" }) // a hand edit
+	if Settings(h).Model != condenseModel {
+		t.Fatal(Settings(h))
+	}
+	_ = TurnCondense(h, false)
+	_ = ResetCondense(h)
+	if s := Settings(h); s.On || s.Keep != condenseKeep {
+		t.Fatalf("%+v", s)
 	}
 }

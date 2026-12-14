@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 	"scranton-branch-herdr/internal/memory"
 )
 
-const memoryUsage = "usage: sb memory [status [--json] | search <query> | wake-up [agent] | add <text> | mine | condense [--on | --off | <agent>] | download-model]"
+const memoryUsage = "usage: sb memory [status [--json] | search <query> | wake-up [agent] | add <text> | mine | condense [--on | --off | --set key=value... | --reset | <agent>] | download-model]"
 
 // runMemory is `sb memory`: the shared memory from a terminal (and the
 // background mine pass the router starts).
@@ -89,8 +90,8 @@ func runMemory(args []string) error {
 	return errors.New(memoryUsage)
 }
 
-// condenseMemory is `sb memory condense`: the state, the office's switch, one
-// agent now, or (--quiet) the pass the router starts.
+// condenseMemory is `sb memory condense`: the state, the office's switch and
+// settings, one agent now, or (--quiet) the pass the router starts.
 func condenseMemory(h *hive.Hive, args []string) error {
 	arg := ""
 	if len(args) > 0 {
@@ -101,16 +102,32 @@ func condenseMemory(h *hive.Hive, args []string) error {
 		memory.CondensePass(h)
 		return nil
 	case "--on", "--off":
-		if err := h.UpdateOffice(func(o *hive.Office) { o.MemoryCondense = arg == "--on" }); err != nil {
+		if err := memory.TurnCondense(h, arg == "--on"); err != nil {
 			return err
 		}
-		fallthrough
-	case "":
-		if h.Office().MemoryCondense {
-			fmt.Println("condensing is on: when an agent's memory.md passes 64 KB (or 50 sections), a headless claude (Haiku) summarizes its older sections. That spends your tokens; each call is in log.jsonl with its cost.")
-		} else {
-			fmt.Println("condensing is off. Turn it on with: sb memory condense --on (it spends your tokens), or condense one agent now: sb memory condense <agent>")
+		printCondense(h)
+		return nil
+	case "--reset":
+		if err := memory.ResetCondense(h); err != nil {
+			return err
 		}
+		printCondense(h)
+		return nil
+	case "--set":
+		kv, err := parseKV(slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--set" }), "set")
+		if err != nil {
+			return err
+		}
+		if len(kv) == 0 {
+			return fmt.Errorf("usage: sb memory condense --set key=value...; settings: %s", strings.Join(memory.CondenseKeys, ", "))
+		}
+		if err := memory.SetCondense(h, kv); err != nil {
+			return err
+		}
+		printCondense(h)
+		return nil
+	case "":
+		printCondense(h)
 		return nil
 	}
 	if _, err := h.Role(arg); err != nil {
@@ -126,6 +143,16 @@ func condenseMemory(h *hive.Hive, args []string) error {
 	}
 	fmt.Printf("%s: memory.md went from %d to %d bytes%s\nthe old one: %s\n", arg, r.OldBytes, r.NewBytes, cost, r.Backup)
 	return nil
+}
+
+func printCondense(h *hive.Hive) {
+	s := memory.Settings(h)
+	if s.On {
+		fmt.Printf("condensing is on: when an agent's memory.md passes %d KB (or %d sections), a headless claude (%s) summarizes all but its newest %d sections. Checked every %d minutes. It spends your tokens; each call is in log.jsonl with its cost.\nturn it off: sb memory condense --off\n", s.OverKB, s.Sections, s.Model, s.Keep, s.Every)
+	} else {
+		fmt.Println("condensing is off. Turn it on: sb memory condense --on (it spends your tokens), or condense one agent now: sb memory condense <agent>")
+	}
+	fmt.Println("settings (--set key=value, --reset): " + s.String())
 }
 
 func orDash(s []string) string {

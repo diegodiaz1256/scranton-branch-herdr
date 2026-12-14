@@ -315,6 +315,14 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 		warn("office memory not imported: %v", err)
 	}
 	conns := importConnectors(m.Connectors, rename, warn)
+	if m.Source.App == "app" { // its file has no levels: new grants here
+		for id, c := range conns {
+			if c.Access == nil {
+				c.NewGrants()
+				conns[id] = c
+			}
+		}
+	}
 	if len(conns) > 0 {
 		if err := office.SaveConnectors(h, conns); err != nil {
 			return err

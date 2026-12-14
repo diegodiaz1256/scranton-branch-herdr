@@ -60,7 +60,7 @@ T 'MCP sb hive_roster {}'
 check "sees who is live" "last | grep -q 'god *\(idle\|done\|working\)'"
 
 KEY=sk-e2eSECRET12345
-$SB connectors add keyed --secret API_KEY=$KEY --agent cody -- python3 "$E/srv.py" >/dev/null
+$SB connectors add keyed --secret API_KEY=$KEY --agent cody --read-write -- python3 "$E/srv.py" >/dev/null
 n=$(grep -c '^ARGS' "$L"); pkill -USR2 -f "run --hive $H cody"; wait_for "[ \$(grep -c '^ARGS' '$L') -gt $n ]"; sleep 2
 T 'KEEP sb-keyed leak {}'
 check "a connector granted while it ran works after r, its key masked" "last | grep -q 'key=\*\*\*'"

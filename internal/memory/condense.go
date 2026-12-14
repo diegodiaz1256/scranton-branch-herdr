@@ -4,9 +4,8 @@ package memory
 // A file past a size is rewritten into pinned durable facts (only added to),
 // one rolling summary, and its newest sections word for word. A headless
 // `claude -p` on a small model writes the summary of the older ones, so it
-// spends the user's tokens: it runs only in an office where the human turned
-// it on (office.json memory_condense, `sb memory condense --on`), or on the
-// agent the human names.
+// spends the user's tokens: the human can turn it off or tune it per office
+// (office.json memory_condense and condense, `sb memory condense`).
 //
 // A bad answer cannot lose notes: the file is copied to hive/backups/ first,
 // the rewrite must pass verify, and it only replaces the file if the agent
@@ -33,7 +32,7 @@ import (
 )
 
 const (
-	condenseModel = "claude-haiku-4-5"
+	condenseModel = "haiku" // the CLI's alias for its current Haiku
 	// The original's defaults (index.ts reflectSettings): condense past 64 KB,
 	// or past 50 sections if not smaller than 16 KB; keep the newest 12.
 	condenseBytes    = 64 << 10
@@ -267,7 +266,7 @@ func findClaude() string {
 // askClaude runs one headless model call: no tools, hooks, MCP servers or
 // project files, nothing saved as a session. It returns the answer and the
 // cost the CLI reports.
-func askClaude(system, prompt string) (string, float64, error) {
+func askClaude(model, system, prompt string) (string, float64, error) {
 	bin := findClaude()
 	if bin == "" {
 		return "", 0, errors.New("the claude CLI is not installed")
@@ -279,7 +278,7 @@ func askClaude(system, prompt string) (string, float64, error) {
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(context.Background(), CondenseTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-p", "--model", condenseModel, "--system-prompt", system,
+	cmd := exec.CommandContext(ctx, bin, "-p", "--model", model, "--system-prompt", system,
 		"--tools", "", "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`,
 		"--no-session-persistence", "--output-format", "json")
 	cmd.Dir = dir
@@ -322,11 +321,6 @@ func orElse(s, d string) string {
 	return s
 }
 
-// tooLong: a memory.md the router condenses by itself.
-func tooLong(b []byte) bool {
-	return len(b) >= condenseMinBytes && (len(b) > condenseBytes || countSections(string(b)) > condenseSections)
-}
-
 func memoryFile(h *hive.Hive, name string) string {
 	return filepath.Join(h.AgentDir(name), "memory.md")
 }
@@ -356,12 +350,13 @@ func Condense(h *hive.Hive, name string) Condensed {
 		return fail("memory.md is too big to read whole", nil)
 	}
 	r.OldBytes = len(old)
+	set := Settings(h)
 	p := parseMemory(string(old))
-	if len(p.recent) <= condenseKeep {
-		r.Reason = fmt.Sprintf("nothing to condense: %d section(s), and the newest %d are kept as they are", len(p.recent), condenseKeep)
+	if len(p.recent) <= set.Keep {
+		r.Reason = fmt.Sprintf("nothing to condense: %d section(s), and the newest %d are kept as they are", len(p.recent), set.Keep)
 		return r
 	}
-	evict, keep := p.recent[:len(p.recent)-condenseKeep], p.recent[len(p.recent)-condenseKeep:]
+	evict, keep := p.recent[:len(p.recent)-set.Keep], p.recent[len(p.recent)-set.Keep:]
 
 	r.Backup = filepath.Join(h.Root, "backups", time.Now().UTC().Format("20060102T150405Z"), name, "memory.md")
 	if err := hive.WriteNoFollow(h.Root, r.Backup, old, 0o600); err != nil {
@@ -379,7 +374,7 @@ func Condense(h *hive.Hive, name string) Condensed {
 	if p.pinned != nil {
 		pinnedNow = orElse(*p.pinned, pinnedNow)
 	}
-	answer, usd, err := askClaude(condenseSystem, "--- INPUT ---\n(A) CURRENT CONDENSED SUMMARY:\n"+current+
+	answer, usd, err := askClaude(set.Model, condenseSystem, "--- INPUT ---\n(A) CURRENT CONDENSED SUMMARY:\n"+current+
 		"\n\n(B) OLDER SECTIONS BEING EVICTED:\n"+strings.Join(ev, "\n\n")+
 		"\n\n(C) PINNED DURABLE FACTS (context only — do not rewrite):\n"+pinnedNow+"\n")
 	r.USD = usd
@@ -434,27 +429,28 @@ func loadCondense(root string) condenseState {
 // due are the agents whose memory.md the office condenses now.
 func due(h *hive.Hive, s condenseState, now time.Time) []string {
 	var out []string
+	set := Settings(h)
 	for _, n := range h.Members() {
 		if h.AutoPaused(n) || now.Before(s.Failed[n]) { // paused: nothing automatic spends
 			continue
 		}
-		if st, err := os.Lstat(memoryFile(h, n)); err != nil || st.Size() < condenseMinBytes {
+		if st, err := os.Lstat(memoryFile(h, n)); err != nil || st.Size() < int64(set.minBytes()) {
 			continue
 		}
-		if b, err := hive.ReadNoFollow(h.Root, memoryFile(h, n)); err == nil && tooLong(b) && len(parseMemory(string(b)).recent) > condenseKeep {
+		if b, err := hive.ReadNoFollow(h.Root, memoryFile(h, n)); err == nil && set.tooLong(b) {
 			out = append(out, n)
 		}
 	}
 	return out
 }
 
-// CondensePass condenses every long memory.md of an office that asked for
-// it, one at a time.
+// CondensePass condenses every long memory.md of an office that has it on,
+// one at a time.
 func CondensePass(h *hive.Hive) []Condensed {
 	defer h.Lock("condense")()
 	var out []Condensed
 	for _, n := range due(h, loadCondense(h.Root), time.Now()) {
-		if !h.Office().MemoryCondense {
+		if !Settings(h).On {
 			break // off, or turned off while this ran
 		}
 		r := Condense(h, n)
@@ -470,17 +466,19 @@ func CondensePass(h *hive.Hive) []Condensed {
 }
 
 // MaybeCondense starts `sb memory condense --quiet` in the background when
-// the office asked for it and a file is long. Called by the router.
+// the office has it on and a file is long. Called by the router.
 func MaybeCondense(h *hive.Hive, sbBin string) bool {
-	if sbBin == "" || !h.Office().MemoryCondense {
+	set := Settings(h)
+	if sbBin == "" || !set.On {
 		return false
 	}
+	every := time.Duration(set.Every) * time.Minute
 	s, now := loadCondense(h.Root), time.Now()
-	if now.Before(s.NextAt) {
+	if now.Before(s.NextAt) && s.NextAt.Before(now.Add(every+time.Minute)) { // further off: the interval got shorter
 		return false
 	}
-	s.NextAt = now.Add(CondenseInterval).UTC()
-	if hive.WriteJSONAtomic(condensePath(h.Root), s) != nil || len(due(h, s, now)) == 0 {
+	s.NextAt = now.Add(every).UTC()
+	if hive.WriteJSONAtomic(condensePath(h.Root), s) != nil || len(due(h, s, now)) == 0 || findClaude() == "" {
 		return false
 	}
 	cmd := exec.Command(sbBin, "memory", "condense", "--quiet")

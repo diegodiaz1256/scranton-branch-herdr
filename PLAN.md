@@ -529,11 +529,10 @@ the inits.
   checks every command, variable and tool in them. `sb when` replaced the
   app's Node script for dates.
 - **Connector access** (`connectionAccess.ts`): read-only grants, per
-  connector and agent. Grants are full by default, unlike the app's.
+  connector and agent. A new grant is read-only, as in the app.
 - **Memory.** `memory_wakeup` (MemPalace's digest) and condensing long
-  `memory.md` files (`reflect.ts`, `internal/memory/condense.go`). The app
-  condenses by default; sb only where the human turned it on, since it
-  spends tokens. It uses `claude -p` instead of a hidden terminal, waits a
+  `memory.md` files (`reflect.ts`, `internal/memory/condense.go`). On by
+  default as in the app, with an off switch and settings per office. It uses `claude -p` instead of a hidden terminal, waits a
   day after a failure, and gives up if the agent wrote meanwhile.
 - **Worktree refs.** An agent in a worktree can still move another agent's
   `sb/` branch. `worktreeGitScope` says what was tried; only a folder per

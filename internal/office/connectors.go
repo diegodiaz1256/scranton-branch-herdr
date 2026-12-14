@@ -334,6 +334,64 @@ func (c *Connector) SetLevel(agent, level string) {
 	c.Access = m
 }
 
+// Everyone: the grant is for every agent, also the ones hired later.
+func (c Connector) Everyone() bool {
+	if len(c.Agents) == 0 {
+		return true
+	}
+	for _, a := range c.Agents {
+		if a == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// NewGrants makes every grant of a connector just added read-only, the
+// app's default (DEFAULT_CEILING).
+func (c *Connector) NewGrants() {
+	c.Access = nil
+	if c.Everyone() {
+		c.SetLevel("*", AccessRead)
+		return
+	}
+	for _, a := range c.Agents {
+		if a != "-" {
+			c.SetLevel(a, AccessRead)
+		}
+	}
+}
+
+// SetAgents changes who may use c. Who could before keeps their level; a
+// new grant starts read-only.
+func (c *Connector) SetAgents(agents []string) {
+	was := *c
+	c.Agents = agents
+	if !c.Everyone() {
+		c.NewGrants()
+		for _, a := range agents {
+			if was.Allowed(a) {
+				c.SetLevel(a, was.Level(a))
+			}
+		}
+		return
+	}
+	star := AccessRead
+	if was.Everyone() && was.Access["*"] == "" {
+		star = AccessFull
+	}
+	c.SetLevel("*", star)
+	old := append([]string{}, was.Agents...)
+	for a := range was.Access {
+		old = append(old, a)
+	}
+	for _, a := range old {
+		if a != "*" && a != "-" && was.Allowed(a) && was.Level(a) != star {
+			c.SetLevel(a, was.Level(a))
+		}
+	}
+}
+
 // GatewayStarter starts the office's MCP gateway when it is not running
 // (set by cmd/sb; nil in tests). Called whenever an agent's config names a
 // gateway-routed connector.

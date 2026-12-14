@@ -677,6 +677,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		m.moveSel(10)
 		return nil
 	case "home", "g":
+		if k == "g" && m.nav == navConns {
+			break // Grants
+		}
 		m.moveSel(-1 << 20)
 		return nil
 	case "end", "G":
@@ -812,6 +815,10 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			}
 		}
 	case navMemory:
+		if k == "z" {
+			m.openCondense()
+			return nil, true
+		}
 		if i := m.sel[navMemory]; k == "enter" && i < len(m.memItems) {
 			it := m.memItems[i]
 			title := fmt.Sprintf("Memory · %s · %s", hive.Clean(it.Agent, 32), hive.Clean(day(it.Created), 10))
@@ -1272,7 +1279,7 @@ func helpText() []string {
 		"Other views",
 		"  Hires             y approve · n reject · e edit · Y approve all",
 		"  Cost              Enter go to the agent · h halt",
-		"  Memory            / search · n remember something · Enter read",
+		"  Memory            / search · n remember something · Enter read · z condensing",
 		"  Connectors        n add · e edit · g grants · t test · d remove · v catalog",
 		"  Skills            n add · e agents · d remove · Enter read · R reload",
 		"  Schedules         n new · e edit · p pause or resume · r run now · d remove",

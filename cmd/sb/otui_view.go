@@ -1141,7 +1141,7 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 	cw := w - 4
 	m.memIn.Width = cw - 4
-	btns, zs := flowButtons([]btnSpec{{"/", "Search", "mem:input", !m.memFocus}, {"n", "Remember", "vk:n", false}}, cw)
+	btns, zs := flowButtons([]btnSpec{{"/", "Search", "mem:input", !m.memFocus}, {"n", "Remember", "vk:n", false}, {"z", m.condenseLabel(), "vk:z", false}}, cw)
 	h -= len(btns) // under the panel
 	m.addZones(x0+1, y0+h, zs)
 	for i := range btns {

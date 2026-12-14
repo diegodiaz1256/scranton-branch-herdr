@@ -106,10 +106,23 @@ func TestTUIConnectors(t *testing.T) {
 	if m.modal == nil || !strings.Contains(m.modal.title, "Grants") {
 		t.Fatal("grants button")
 	}
-	m.modal.fields[0].on = true
+	if c.Level("jim") != "read" {
+		t.Fatal("added read-only")
+	}
+	m.modal.fields[0].opt = 1 // everyone: read-only
+	for i, f := range m.modal.fields {
+		if f.label == "jim" {
+			m.modal.fields[i].opt = 2
+		}
+	}
 	runConnCmd(m, m.submitModal())
-	if len(m.d.Conns["github"].Agents) != 0 {
-		t.Fatal(m.d.Conns["github"].Agents)
+	if c := m.d.Conns["github"]; len(c.Agents) != 0 || c.Level("pam") != "read" || c.Level("jim") != "readwrite" {
+		t.Fatalf("%+v", c)
+	}
+	m.Update(tkey("g")) // unchanged: saves the same
+	runConnCmd(m, m.submitModal())
+	if c := m.d.Conns["github"]; len(c.Agents) != 0 || c.Level("pam") != "read" || c.Level("jim") != "readwrite" {
+		t.Fatalf("%+v", c)
 	}
 	// Edit: the secret box starts empty; leaving it keeps the token.
 	m.Update(tkey("e"))
