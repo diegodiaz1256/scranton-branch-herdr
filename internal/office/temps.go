@@ -435,7 +435,7 @@ func ProcessTempRequests(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 				return
 			}
 			name := tempName(h, owner, orDefault(job.ID, job.Name))
-			p := PendingHire{HireRequest: HireRequest{Name: name, Role: "TEMP, one job (Enter or sb hires show reads it all): " + hive.Clean(job.Objective, 120), Kind: job.Kind, Cwd: job.Cwd, Model: job.Model,
+			p := PendingHire{HireRequest: HireRequest{Name: name, Role: "TEMP, one job (Enter or sb hires show reads it all)", Goal: job.Objective, Kind: job.Kind, Cwd: job.Cwd, Model: job.Model,
 				Worktree: isolated(&job, off.Project)}, From: who, Temp: &job}
 			if err := queuePending(c, h, p, "Temp request: "+name); err != nil {
 				refuse("Could not queue the request: " + err.Error())
