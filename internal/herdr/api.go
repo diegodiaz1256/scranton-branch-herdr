@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -101,6 +102,31 @@ func (c *Client) Panes(ws string) ([]Pane, error) {
 	}
 	err := c.Call("pane.list", p, &r)
 	return r.Panes, err
+}
+
+// PaneRuns: does a process whose command line holds every word run in the
+// foreground of pane? (true when herdr cannot tell).
+func (c *Client) PaneRuns(pane string, words ...string) bool {
+	var r struct {
+		Info struct {
+			Procs []struct {
+				Argv []string `json:"argv"`
+			} `json:"foreground_processes"`
+		} `json:"process_info"`
+	}
+	if err := c.Call("pane.process_info", map[string]any{"pane_id": pane}, &r); err != nil || len(r.Info.Procs) == 0 {
+		return true
+	}
+	for _, p := range r.Info.Procs {
+		all := true
+		for _, w := range words {
+			all = all && slices.Contains(p.Argv, w)
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }
 
 // LayoutPane is one leaf of layout.apply.

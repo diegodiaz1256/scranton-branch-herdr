@@ -332,6 +332,11 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 		if !ok || a.Name != "" {
 			continue
 		}
+		// A new herdr server hands out the same pane ids again: without its
+		// supervisor, an agent in that pane is the human's own, not this one.
+		if !SupervisorAlive(h, n) {
+			continue
+		}
 		if err := c.Call("agent.rename", map[string]any{"target": s.Pane, "name": n}, nil); err != nil {
 			h.Log(map[string]any{"kind": "claim-failed", "agent": n, "pane": s.Pane, "error": err.Error()})
 			continue
@@ -401,15 +406,16 @@ func waitStart(c *herdr.Client, pane string, timeout time.Duration) (*herdr.Agen
 }
 
 // deadPane finds the pane an offline agent left behind: its recorded pane,
-// or (agents started before supervision) a pane labelled with its name,
-// as long as no agent runs there.
+// or (agents started before supervision) another one, as long as it still
+// has the agent's label and no agent runs there. The id alone is no proof:
+// after a herdr restart it may be the human's own shell.
 func deadPane(c *herdr.Client, name, recorded string) string {
 	panes, err := c.Panes("")
 	if err != nil {
 		return ""
 	}
 	for _, p := range panes {
-		if p.Agent == "" && recorded != "" && p.PaneID == recorded {
+		if p.Agent == "" && recorded != "" && p.PaneID == recorded && p.Label == name {
 			return p.PaneID
 		}
 	}

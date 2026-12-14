@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"go/format"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/office"
 )
 
@@ -189,5 +192,59 @@ func TestGofmt(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Alt+D opened the dashboard's tab but an attached client stayed on the
+// agent's pane (herdr focuses a new plugin tab on the server only): the next
+// keys went to the agent. The tab is focused by its own call.
+func TestDashboardTabTakesTheClientThere(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "h.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	calls := make(chan string, 20)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			sc := bufio.NewScanner(conn)
+			for sc.Scan() {
+				var req struct {
+					ID, Method string
+					Params     map[string]any
+				}
+				_ = json.Unmarshal(sc.Bytes(), &req)
+				var res any = map[string]any{}
+				switch req.Method {
+				case "pane.list":
+					res = map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p3", "label": "Office dashboard"}}}
+				case "pane.process_info": // the pane a restart left: a shell
+					res = map[string]any{"process_info": map[string]any{"foreground_processes": []any{map[string]any{"argv": []any{"/bin/bash"}}}}}
+				case "plugin.pane.open":
+					res = map[string]any{"plugin_pane": map[string]any{"pane": map[string]any{"pane_id": "w1:p9", "tab_id": "w1:t4"}}}
+				case "tab.focus":
+					calls <- fmt.Sprint(req.Params["tab_id"])
+				}
+				b, _ := json.Marshal(map[string]any{"id": req.ID, "result": res})
+				_, _ = conn.Write(append(b, '\n'))
+			}
+			conn.Close()
+		}
+	}()
+	if err := openDashboard(&herdr.Client{Socket: sock}, pluginCtx{WorkspaceID: "w1"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-calls:
+		if id != "w1:t4" {
+			t.Fatal(id)
+		}
+	default:
+		t.Fatal("the new tab was not focused")
 	}
 }

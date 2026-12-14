@@ -39,7 +39,9 @@ func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
 		return "", err
 	}
 	if sp, err := LoadSpec(h, name); err == nil && sp.Pane != "" {
-		_ = c.PaneClose(sp.Pane) // a supervisor between two starts
+		if p := deadPane(c, name, sp.Pane); p != "" {
+			_ = c.PaneClose(p) // a supervisor between two starts
+		}
 	}
 	_ = os.Remove(SpecPath(h, name))
 	// Its gateway capability and its connector copy die with it.

@@ -336,7 +336,7 @@ func openViewer(c *herdr.Client, p string) error {
 	env := map[string]string{"SB_VIEW": p}
 	err := c.Call("plugin.pane.open", map[string]any{"plugin_id": pluginID(), "entrypoint": "viewer", "placement": "split", "direction": "right", "focus": true, "env": env}, nil)
 	if err != nil {
-		err = c.Call("plugin.pane.open", map[string]any{"plugin_id": pluginID(), "entrypoint": "viewer", "placement": "tab", "focus": true, "env": env}, nil)
+		err = openPluginTab(c, map[string]any{"plugin_id": pluginID(), "entrypoint": "viewer", "placement": "tab", "focus": true, "env": env}, "file")
 	}
 	return err
 }
@@ -421,15 +421,10 @@ func openDashboard(c *herdr.Client, p pluginCtx) error {
 		env["SB_WORKSPACE"] = p.WorkspaceID
 		params["workspace_id"] = p.WorkspaceID
 	}
-	err := c.Call("plugin.pane.open", params, nil)
+	err := openPluginTab(c, params, "office")
 	if err != nil && p.WorkspaceID != "" {
 		delete(params, "workspace_id")
-		err = c.Call("plugin.pane.open", params, nil)
-	}
-	// "focus" opens the tab focused on the server, but an attached client
-	// stays where it was until it is told.
-	for i := 0; err == nil && i < 10 && !focusDashboard(c, p); i++ {
-		time.Sleep(100 * time.Millisecond)
+		err = openPluginTab(c, params, "office")
 	}
 	return err
 }
@@ -444,6 +439,11 @@ func focusDashboard(c *herdr.Client, p pluginCtx) bool {
 	}
 	for _, pn := range panes {
 		if pn.Label == "Office dashboard" {
+			if !c.PaneRuns(pn.PaneID, "manage", "--dashboard") {
+				// A herdr restart brought its pane back as a bare shell.
+				_ = c.PaneClose(pn.PaneID)
+				continue
+			}
 			okTab := c.Call("tab.focus", map[string]any{"tab_id": pn.TabID}, nil) == nil
 			okPane := c.Call("pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
 			okPlug := c.Call("plugin.pane.focus", map[string]any{"pane_id": pn.PaneID}, nil) == nil
@@ -453,6 +453,28 @@ func focusDashboard(c *herdr.Client, p pluginCtx) bool {
 		}
 	}
 	return false
+}
+
+// openPluginTab opens a plugin pane in a tab of its own and takes the
+// human there. herdr 0.9.5 focuses the new tab on the server only: an
+// attached client stayed where it was, so nothing seemed to open and the
+// dashboard's keys were typed into the agent's pane. tab.focus moves it.
+func openPluginTab(c *herdr.Client, params map[string]any, label string) error {
+	var r struct {
+		PluginPane struct {
+			Pane struct {
+				TabID string `json:"tab_id"`
+			} `json:"pane"`
+		} `json:"plugin_pane"`
+	}
+	if err := c.Call("plugin.pane.open", params, &r); err != nil {
+		return err
+	}
+	if id := r.PluginPane.Pane.TabID; id != "" {
+		_ = c.Call("tab.rename", map[string]any{"tab_id": id, "label": label}, nil)
+		_ = c.Call("tab.focus", map[string]any{"tab_id": id}, nil)
+	}
+	return nil
 }
 
 // openHireReview opens the hire-review popup (Office: manage on the waiting

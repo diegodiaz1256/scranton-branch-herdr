@@ -200,3 +200,41 @@ func TestRestartAfterSupervisorQuitsOpensOnePane(t *testing.T) {
 		t.Fatalf("opened %d panes, want 1", launched)
 	}
 }
+
+// A new herdr server starts its pane ids over: the pane an offline agent
+// was recorded in may now be the human's own shell, or their own claude.
+// Restart and fire closed it, and the router named that claude after the
+// agent and sent it the agent's mail.
+func TestAReusedPaneIDIsNotTheAgents(t *testing.T) {
+	h, proj := testHive(t)
+	for _, n := range []string{"jim", "pam"} {
+		_ = h.EnsureAgent(hive.Role{Name: n, Kind: "claude", Cwd: proj, Sandbox: "none"})
+		_ = SaveSpec(h, &LaunchSpec{Name: n, Kind: "claude", Bin: "claude", Cwd: proj, Pane: map[string]string{"jim": "w1:p1", "pam": "w1:p2"}[n], SessionID: newUUID(),
+			Opts: HireOpts{Name: n, Kind: "claude", Cwd: proj, Unsafe: true}})
+	}
+	c, calls := fakeSock(t, func(method string, p map[string]any) any {
+		switch method {
+		case "agent.list":
+			return map[string]any{"agents": []any{map[string]any{"pane_id": "w1:p2", "agent": "claude", "agent_status": "idle"}}}
+		case "pane.list":
+			return map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "label": ""}, map[string]any{"pane_id": "w1:p2", "agent": "claude"}}}
+		case "agent.get", "layout.apply":
+			return nil
+		case "workspace.list":
+			return map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1"}}}
+		}
+		return map[string]any{}
+	})
+	if got := Claim(c, h); len(got) != 0 {
+		t.Errorf("the human's own agent was claimed as %v", got)
+	}
+	_, _ = Restart(c, h, "jim", time.Second)
+	if _, err := Fire(c, h, "jim"); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range calls() {
+		if m == "pane.close" || m == "agent.rename" {
+			t.Fatalf("the human's pane got %s: %v", m, calls())
+		}
+	}
+}
