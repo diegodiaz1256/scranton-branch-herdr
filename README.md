@@ -82,6 +82,15 @@ folder, hires, spending caps, long notes) and what this machine has or lacks:
 sandbox, MemPalace, shortcuts, sidebar, engines. Enter on a missing one opens
 a tab that runs its install command, after showing it to you.
 
+**Phone.** `sb phone on` (or Setup) shows the office in Herdr Mobile, the
+official app. The app talks to herdr-core, not to the herdr TUI, so `sb` keeps
+one terminal per agent there. Each reports its agent's state (needs you, done,
+working, idle) and, while you look at it, shows the agent's pane at the phone's
+size; the pane at the desk gets its size back when you leave. An `office` entry
+lists what waits for you: hires, mail, an agent stopped by its cap. The phone
+gets in over your own SSH, and whoever can do that controls the computer as you
+do. Steps in Spanish: [docs/MOVIL.es.md](docs/MOVIL.es.md).
+
 **Worktree per agent.** `--worktree` (also `worktree: true` in the
 orchestrator's `hire_request`, a y/N question in the interactive hire and
 in the hire review's `e` edit, `sb hires edit <name> --worktree on|off`)

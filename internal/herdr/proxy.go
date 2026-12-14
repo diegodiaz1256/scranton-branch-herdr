@@ -14,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
+	"strings"
 	"time"
 )
 
@@ -131,6 +131,8 @@ func Hidden() (dirs, files []string) {
 	return
 }
 
+const runUser = "/run/user"
+
 // coreDirs are herdr-core's folders (hc, the runtime of herdr's phone and
 // desktop apps): its sockets run any command without asking, and its state
 // keeps saved screens. They are made when missing, private as hc makes
@@ -142,11 +144,16 @@ func coreDirs() []string {
 	if state == "" {
 		state = filepath.Join(home, ".local", "state")
 	}
-	parents := []string{state, filepath.Join("/run/user", strconv.Itoa(os.Getuid()))}
-	if r := os.Getenv("XDG_RUNTIME_DIR"); r != "" {
+	parents := []string{state}
+	var out []string
+	// /run/user is hidden whole: with systemd the session bus is there too,
+	// and `systemd-run --user` runs anything outside the sandbox.
+	if st, err := os.Stat(runUser); err == nil && st.IsDir() {
+		out = append(out, runUser)
+	}
+	if r := os.Getenv("XDG_RUNTIME_DIR"); r != "" && !strings.HasPrefix(filepath.Clean(r)+"/", runUser+"/") {
 		parents = append(parents, r)
 	}
-	var out []string
 	for _, p := range parents {
 		if st, err := os.Stat(p); err != nil || !st.IsDir() || !filepath.IsAbs(p) {
 			continue

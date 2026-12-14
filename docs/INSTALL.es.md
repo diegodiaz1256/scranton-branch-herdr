@@ -184,6 +184,10 @@ sb memory download-model
 sb memory status       # "semantic (mempalace)"
 ```
 
+## Opcional: verla en el móvil
+
+Con la app oficial Herdr Mobile: [MOVIL.es.md](MOVIL.es.md).
+
 ## Actualizar
 
 En un panel de herdr:

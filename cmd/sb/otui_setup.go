@@ -14,8 +14,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/memory"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/phone"
 	"scranton-branch-herdr/internal/sandbox"
 )
 
@@ -111,6 +113,12 @@ func checkMachine(hiveRoot string) []setupItem {
 	}
 	add(side)
 
+	core := setupItem{name: "Phone: herdr-core", value: "installed", state: "ok", help: "The part of herdr its phone app talks to. Turn Phone app on, above, once it is here."}
+	if phone.Bin() == "" {
+		core.value, core.state, core.cmd = "not installed", "optional", coreInstall
+	}
+	add(core)
+
 	for _, kind := range engineKinds {
 		it := setupItem{name: "Engine " + kind, value: "installed", state: "ok", help: "Sign in once: run it in a shell of yours, outside an agent."}
 		if !office.EngineInstalled(kind) {
@@ -132,6 +140,33 @@ func checkMachine(hiveRoot string) []setupItem {
 
 // shellSB is this sb, quoted for a shell line.
 func shellSB() string { return "'" + strings.ReplaceAll(sbBin(), "'", `'\''`) + "'" }
+
+// togglePhone turns the phone app's entries on or off.
+func (m *tuiModel) togglePhone() {
+	c, h := m.c, m.h
+	if h.Office().Phone {
+		if err := h.UpdateOffice(func(o *hive.Office) { o.Phone = false }); err != nil {
+			m.status, m.bad = "phone: "+err.Error(), true
+			return
+		}
+		m.status = "phone off: its entries close; the agents go on"
+		return
+	}
+	if phone.Bin() == "" {
+		m.status, m.bad = "herdr-core is missing: \"Phone: herdr-core\" below gets it", true
+		return
+	}
+	m.modal = newConfirm("Phone app", "Show this office in herdr's phone app? It keeps a terminal per agent in herdr-core. Nothing new listens on the network: the phone gets in over your own SSH.", func(m *tuiModel) tea.Cmd {
+		return m.run(func() statusMsg {
+			msg, err := phoneOn(c, h)
+			if err != nil {
+				return failed("phone: " + err.Error())
+			}
+			return statusMsg{text: msg, reload: true}
+		})
+	})
+	m.modal.ok = "Turn on"
+}
 
 func (m *tuiModel) checkSetup() tea.Cmd {
 	root := ""
@@ -162,7 +197,9 @@ func (m *tuiModel) setupItems() []setupItem {
 			setupItem{name: "Cap per agent", value: usd(o.CostCapUSD), edit: settings, help: "An agent that reaches it stops until tomorrow, or until you reset it in Cost."},
 			setupItem{name: "Cap for the office", value: usd(o.OfficeCapUSD), edit: settings, help: "All agents together."},
 			setupItem{name: "Long notes", value: map[bool]string{true: "summarized when they grow", false: "left as they are"}[memory.Settings(m.h).On], edit: func(m *tuiModel) { m.openCondense() },
-				help: "A long memory.md is summarized by a small model. It spends your tokens and can be turned off."})
+				help: "A long memory.md is summarized by a small model. It spends your tokens and can be turned off."},
+			setupItem{name: "Phone app", value: map[bool]string{true: "on: the agents are in Herdr Mobile", false: "off"}[o.Phone], edit: func(m *tuiModel) { m.togglePhone() },
+				help: "Shows this office in herdr's phone app. The phone gets in over SSH: whoever can do that controls this computer as you do. Use a key and a private network such as Tailscale, never an open port."})
 	}
 	return append(out, m.machine...)
 }

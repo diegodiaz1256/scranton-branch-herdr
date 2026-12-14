@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -58,11 +57,11 @@ func TestHiddenCoversEverySession(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	t.Setenv("HC_SOCKET", "")
 	_ = os.MkdirAll(filepath.Join(home, "state"), 0o755)
-	core := []string{filepath.Join(home, "state", "herdr-core")}
-	if u := filepath.Join("/run/user", strconv.Itoa(os.Getuid())); isDirectory(u) {
-		core = append(core, filepath.Join(u, "herdr-core"))
+	var core []string
+	if isDirectory(runUser) {
+		core = append(core, runUser)
 	}
-	core = append(core, filepath.Join(run, "herdr-core"))
+	core = append(core, filepath.Join(home, "state", "herdr-core"), filepath.Join(run, "herdr-core"))
 	if d, f := Hidden(); !slices.Equal(d, append([]string{dir}, core...)) || len(f) != 0 {
 		t.Fatal(d, f)
 	}

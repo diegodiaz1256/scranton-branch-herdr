@@ -112,6 +112,8 @@ type Office struct {
 	// instead of waiting for the human's review (default false).
 	// SB_AUTO_APPROVE_HIRES overrides it.
 	AutoApproveHires bool `json:"auto_approve_hires,omitempty"`
+	// Phone: the agents are shown in herdr's phone app (internal/phone).
+	Phone bool `json:"phone,omitempty"`
 	// Icons: the avatar icon set, nerd (default), ascii or none
 	// (internal/avatar; SB_ICONS overrides it).
 	Icons string `json:"icons,omitempty"`

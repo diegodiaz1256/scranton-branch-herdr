@@ -13,6 +13,7 @@ import (
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/hook"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/phone"
 )
 
 func registerHiveCmds() {
@@ -43,6 +44,7 @@ func cmdRoute(args []string) error {
 		return err
 	}
 	rep, err := office.RouteAndWake(c, h)
+	_, _ = phone.Sync(c, h, sbBin())
 	if len(args) > 0 && args[0] == "--json" {
 		_ = json.NewEncoder(os.Stdout).Encode(rep)
 	}
