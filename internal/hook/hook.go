@@ -134,7 +134,12 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		if s := spend(h, env, event, p); s.Deny != "" {
 			return reply(deny(s.Deny))
 		}
-		if reason := decideInTime(func() string { return PreToolUse(h, env, tool, input, cwd) }); reason != "" {
+		if reason := decideInTime(func() string {
+			if r := h.ToolBlock(env.Agent, tool); r != "" {
+				return r // the human paused the agent or gated the tool
+			}
+			return PreToolUse(h, env, tool, input, cwd)
+		}); reason != "" {
 			h.Log(map[string]any{"kind": "guard-refused", "agent": env.Agent, "tool": tool, "reason": reason})
 			_ = h.AppendActivity(env.Agent, hive.Activity{Kind: "denied", Tool: tool, Text: reason})
 			return reply(deny(reason))
@@ -319,8 +324,8 @@ func Steer(h *hive.Hive, name, event string) string {
 		return ""
 	}
 	fresh := h.Unseen(name, "steered", pending)
-	if len(fresh) == 0 {
-		return ""
+	if len(fresh) == 0 || h.AutoPaused(name) {
+		return "" // paused: the mail waits for the resume
 	}
 	if event == "SessionStart" {
 		// No turn runs at session start: the context only waits for the

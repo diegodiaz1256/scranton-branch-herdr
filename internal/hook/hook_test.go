@@ -328,3 +328,37 @@ func TestHaltStampNotTakenByAPrompt(t *testing.T) {
 		t.Fatalf("the stamp was lost: %v", v)
 	}
 }
+
+// The human paused jim: every tool is refused, before the guard. A gated
+// tool is refused alone. A paused office refuses nothing: the running turn
+// ends on its own, but no mail is steered into it.
+func TestPauseAndGate(t *testing.T) {
+	f := setup(t, true)
+	call := func(tool string) string {
+		return denied(run(t, f.env, map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": map[string]any{"file_path": filepath.Join(f.proj, "a")}, "cwd": f.proj}))
+	}
+	_, _ = f.h.SetAgentPaused("jim", true)
+	if r := call("Read"); !strings.Contains(r, "Paused by the human") {
+		t.Fatal(r)
+	}
+	_, _ = f.h.SetAgentPaused("jim", false)
+	_ = f.h.GateTool("jim", "Write", true)
+	if r := call("Write"); !strings.Contains(r, "gated") {
+		t.Fatal(r)
+	}
+	if r := call("Read"); r != "" {
+		t.Fatal(r)
+	}
+	_, _ = f.h.SetOfficePaused(true)
+	f.h.Send(map[string]any{"to": "jim", "act": "request", "subject": "more"}, "god", nil)
+	if r := call("Read"); r != "" {
+		t.Fatal("an office pause must not stop tools: ", r)
+	}
+	if s := Steer(f.h, "jim", "PostToolUse"); s != "" {
+		t.Fatal("mail steered while paused")
+	}
+	_, _ = f.h.SetOfficePaused(false)
+	if s := Steer(f.h, "jim", "PostToolUse"); !strings.Contains(s, "more") {
+		t.Fatal("the mail is lost after the resume")
+	}
+}

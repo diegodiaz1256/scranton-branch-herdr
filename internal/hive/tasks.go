@@ -245,6 +245,9 @@ func (h *Hive) PatchTask(id string, patch map[string]any) (before, after map[str
 		out[at] = raw
 		return out, nil
 	})
+	if err == nil {
+		h.humanEdited(after) // supersede.go: the router keeps a cancelled card cancelled
+	}
 	return before, after, err
 }
 

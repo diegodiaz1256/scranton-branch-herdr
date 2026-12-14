@@ -264,6 +264,9 @@ func (h *Hive) enforceReply(m *Message, god string) bool {
 		return true
 	}
 	want := orig.From
+	if want == Scheduler {
+		want = "god" // a scheduled run is answered to the orchestrator
+	}
 	if m.To != want {
 		wrote := m.To
 		h.Log(map[string]any{"kind": "reply-rerouted", "id": m.ID, "from": m.From, "wrote": wrote, "to": want, "in_reply_to": *m.InReplyTo})

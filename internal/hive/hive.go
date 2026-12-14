@@ -109,6 +109,8 @@ type Office struct {
 	MemoryCondense bool `json:"memory_condense,omitempty"`
 	// Spend caps and the runaway breaker (caps.go).
 	Caps
+	// Temps (automation.go).
+	Automation
 }
 
 func (h *Hive) Office() Office {

@@ -104,6 +104,28 @@ var protocolDocs = []protocolDoc{
 			"`[hired] <name>` or `[hire refused] <reason>`. Do not wait idle for it: end your turn; the answer wakes you. One request is one agent: a slow start is adopted,\n" +
 			"never retried as a second agent. Reuse an agent already on the floor first: each hire is a fresh spend.\n" +
 			"Then dispatch work to its inbox with `hive_send`."},
+	{"temps.md", "Temps and letting agents go", "everyone", "a job for an extra agent that leaves when it is done",
+		"A temp is hired for one job: it gets the job by mail, works in its own git worktree when the folder is\n" +
+			"a repository, and is archived when its `done` arrives. Its mail, deliverables and branch stay. Ask with\n" +
+			"`temp_request` (or `agents/<your-id>/spawn-requests/<name>.json`: `objective`, `name`, `cwd`, `kind`,\n" +
+			"`model`, `isolate`, `tokenCap`). The human reviews it like a hire; the answer is `[temp started]` or\n" +
+			"`[temp refused]`. God may always ask; another agent only when the human gave it a quota; a temp never.\n" +
+			"You hear `[temp archived]` when one was stopped without a `done` (idle too long, over its token cap).\n\n" +
+			"`archive_request` lets a temp you started go at once. God may name anyone else with a `reason`: that\n" +
+			"waits for the human. If you are a temp: your `done` ends your job and closes your pane, so send it last."},
+	{"schedule.md", "Schedules", "orchestrator", "something has to happen on a clock",
+		"Use the `schedule` tool (or files in `agents/<your-id>/schedule/`), never a loop or a sleep:\n\n" +
+			"```json\n{\n  \"op\": \"create | update | delete\",\n  \"id\": \"update/delete: which one\",\n  \"label\": \"short title\",\n" +
+			"  \"to\": \"agent | temp | temp:<agent>\",\n  \"body\": \"the whole task\",\n  \"every\": \"2h\",\n" +
+			"  \"weekly\": \"mon,fri 09:00\",\n  \"cron\": \"0 9 * * 1-5\",\n  \"at\": \"2026-12-24 09:00\",\n  \"enabled\": true\n}\n```\n\n" +
+			"One of every, weekly, cron or at, in local time, 5 minutes apart or more. Runs arrive from `scheduler`;\n" +
+			"their answers come to you. They run only while the office is open and not paused; a missed run happens\n" +
+			"once, late. `ops-standup` and `heartbeat` are built in: switch or re-time them, nothing else."},
+	{"cancel.md", "Cancelling or replacing work", "everyone", "a later instruction changes an earlier one",
+		"`task_cancel(id, replace?, reason?)`: take back a request you sent (its message id), or, for god, a card\n" +
+			"of tasks.json. With `replace` the new instructions go to the same agent as one message and the old one\n" +
+			"is closed: never send a second request that contradicts an open one. Finished work is never taken back:\n" +
+			"ask for the change as new work. A cancelled card stays cancelled; only the human reopens it."},
 }
 
 func renderProtocolIndex() string {
@@ -184,7 +206,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 	lines = append(lines,
 		"Hive mail: handle it oldest first, one step per message. If two messages are about the same thing, the later one wins; a cancel never reverts finished or approved work without asking.",
 		"Write in the language of whoever wrote to you. A summary in this terminal is one line.",
-		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request", false: ""}[r.Orchestrator]+".",
+		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request, temp_request (a temp for one job), archive_request, schedule, task_cancel (also replaces)", false: ", task_cancel"}[r.Orchestrator]+".",
 		"YOUR HIVE FOLDER: "+dir+" (memory.md is yours). Never write into another agent's folder. Protocol details, only if needed: "+filepath.Join(h.Root, "PROTOCOL.md")+".")
 	if fence != "" {
 		lines = append(lines, fence)

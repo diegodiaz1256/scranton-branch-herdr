@@ -64,6 +64,9 @@ func (h *Hive) ReadFloor() Floor {
 		at, _ := time.Parse(time.RFC3339Nano, e.Ts)
 		switch e.Kind {
 		case "msg":
+		case "cancelled": // a request taken back (tasks.go)
+			delete(open, key{e.ID, e.To})
+			continue
 		case "wake", "hire", "stall":
 			if at.After(f.LastActivity) {
 				f.LastActivity = at
