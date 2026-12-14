@@ -246,6 +246,22 @@ func SetHireWorktree(h *hive.Hive, name string, on bool) (*PendingHire, error) {
 // what in its worktree's git folder stays read-only. Everything else in
 // the repository's common git folder (hooks, config, info, other refs,
 // packed-refs) stays read-only, as the sandbox's read-only root leaves it.
+//
+// refs/heads/sb/ is open as a whole, so an agent in a worktree could move
+// another sb/ branch (never one outside sb/). It cannot be narrowed to the
+// agent's own ref while the branch is called sb/<name>; each way was tried
+// under bwrap (git 2.34):
+//   - only the file refs/heads/sb/<name>: git creates <name>.lock beside it
+//     and renames it over the ref, so it needs the folder ("Unable to create
+//     …lock: Read-only file system"); opening the lock file too needs it to
+//     exist, and then git takes the ref for locked;
+//   - the folder open and the other agents' refs bound read-only on top: the
+//     kernel drops such a bind when the other agent's next commit renames its
+//     own ref, and from then on the ref is open again.
+//
+// A folder per agent (branch sb/<name>/work) does hold, but renames every
+// agent's branch. A moved branch can be put back from the other worktree's
+// own reflog (its HEAD), which only that agent writes.
 func worktreeGitScope(cwd string) (writable, readOnly []string) {
 	out, err := exec.Command("git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--git-common-dir", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
