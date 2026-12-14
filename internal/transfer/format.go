@@ -149,6 +149,8 @@ type Connector struct {
 	Secret       []string          `json:"secret,omitempty"`
 	UVOverrides  []string          `json:"uvOverrides,omitempty"`
 	Rest         *Rest             `json:"rest,omitempty"`
+	// Access: the level of each grant, agent id (or "*") to read | readwrite.
+	Access map[string]string `json:"access,omitempty"`
 }
 
 // Skill is an office skill by reference (reinstall it by name).

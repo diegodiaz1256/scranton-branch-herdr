@@ -391,6 +391,7 @@ sb connectors add db --preset postgres --set DATABASE_URI=env:STAGING_DB_URL
 sb connectors add api --rest https://api.example.com/v1 --token op://Dev/api/key --method POST --host uploads.example.com
 sb connectors add my --secret API_KEY=... --env REGION=eu -- npx -y some-mcp-server
 sb connectors grant gh pam · revoke gh jim · edit gh --set KEY=VALUE
+sb connectors grant gh pam --read-only         # pam may look, not change (--read-write undoes it)
 sb connectors test gh · show gh · list · log · remove gh
 ```
 
@@ -412,6 +413,16 @@ sb connectors test gh · show gh · list · log · remove gh
   headers added (JSON or SSE answers, session kept). A keyless stdio
   server still runs as the agent's child; a keyless remote one is named by
   URL. Firing an agent deletes its token.
+- **Read-only grants.** `sb connectors grant <id> <agent|*> --read-only`
+  (`connectionAccess.ts`): the agent's tool list shows only the tools that
+  look, and a call to any other is refused before it reaches the server. A
+  tool counts as read-only when its server says so (`readOnlyHint`) or its
+  name does (`get_`, `list_`, `search_`…); anything else counts as a write.
+  On a REST connector only reads go through, whatever methods it allows. The
+  gateway reads the level on every call, so a change holds at once. Grants
+  are full unless you say so (in the app they start read-only). A keyless
+  stdio server runs inside the agent's own sandbox, so there the filter
+  steers the agent rather than fencing it.
 - **REST broker.** REST connectors reach the agents as one MCP server,
   `sb-integrations`: `integration_list` and
   `integration_request(integration, method, path, body, headers)`. sb adds

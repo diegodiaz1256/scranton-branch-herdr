@@ -106,7 +106,7 @@ func makePluginOffice(t *testing.T, session string) (*hive.Hive, string) {
 	// A link in research must never be followed or carried.
 	_ = os.Symlink("/etc/passwd", filepath.Join(h.Root, "research", "passwd"))
 	if err := office.SaveConnectors(h, map[string]office.Connector{
-		"github": {Command: "npx", Args: []string{"-y", "gh-mcp", "--token", secretEnv}, Env: map[string]string{"GITHUB_TOKEN": secretEnv, "VAULT": "op://dev/gh/token", "LOG_LEVEL": "debug"}, Agents: []string{"dev"}},
+		"github": {Command: "npx", Args: []string{"-y", "gh-mcp", "--token", secretEnv}, Env: map[string]string{"GITHUB_TOKEN": secretEnv, "VAULT": "op://dev/gh/token", "LOG_LEVEL": "debug"}, Agents: []string{"dev"}, Access: map[string]string{"dev": "read"}},
 		"api":    {Type: "rest", BaseURL: "https://api.example.com", Auth: "bearer", Token: restToken, Methods: []string{"GET"}},
 		"remote": {Type: "http", URL: "https://user:pw@mcp.example.com/x?api_key=" + secretEnv + "&v=1", Headers: map[string]string{"Authorization": secretHeader}},
 	}); err != nil {
@@ -189,7 +189,7 @@ func TestPluginRoundTrip(t *testing.T) {
 		t.Errorf("office %+v", o)
 	}
 	conns, _ := office.LoadConnectors(nh)
-	if c := conns["github"]; c.Env["VAULT"] != "op://dev/gh/token" || c.Env["LOG_LEVEL"] != "debug" || c.Env["GITHUB_TOKEN"] != "" || !reflect.DeepEqual(c.Agents, []string{"dev"}) {
+	if c := conns["github"]; c.Env["VAULT"] != "op://dev/gh/token" || c.Env["LOG_LEVEL"] != "debug" || c.Env["GITHUB_TOKEN"] != "" || !reflect.DeepEqual(c.Agents, []string{"dev"}) || c.Level("dev") != "read" {
 		t.Errorf("github connector %+v", c)
 	}
 	if c := conns["api"]; c.BaseURL != "https://api.example.com" || c.Token != "" || c.Auth != "bearer" {

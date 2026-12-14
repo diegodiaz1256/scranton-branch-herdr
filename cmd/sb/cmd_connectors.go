@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +27,8 @@ const connectorsUsage = `usage:
   sb connectors add <id> [--agent a]... [--env K=V]... [--secret K=V]... [--header K=V]... [--url URL] [-- command args...]
   sb connectors add <id> --rest BASE_URL [--auth bearer|header|basic|github|none] [--auth-header H] [--token T] [--method M]... [--host H]...
   sb connectors edit <id> [--set KEY=VALUE]... [--method M]... [--host H]...
-  sb connectors grant <id> <agent|*>...     revoke <id> <agent>...
+  sb connectors grant <id> <agent|*>... [--read-only|--read-write]
+  sb connectors revoke <id> <agent>...
   sb connectors test <id> · show <id> · remove <id> · sync · log [n]
 A secret value is the value itself, env:NAME (read where the gateway runs) or
 a 1Password reference op://vault/item/field (op read when used). Missing
@@ -168,14 +171,40 @@ func connectorsCmd(h *hive.Hive, args []string, out io.Writer) error {
 		}
 		return connectorsAdd(h, m, sub == "edit", args[0], args[1:], out)
 	case "grant", "revoke":
+		level := ""
+		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool {
+			switch a {
+			case "--read-only":
+				level = office.AccessRead
+			case "--read-write":
+				level = office.AccessFull
+			default:
+				return false
+			}
+			return true
+		})
 		if err := need(2); err != nil {
 			return err
+		}
+		for _, a := range args[1:] {
+			if a != "*" && !hive.NameRe.MatchString(a) {
+				return fmt.Errorf("%q is not an agent name\n%s", a, connectorsUsage)
+			}
 		}
 		c, err := get()
 		if err != nil {
 			return err
 		}
 		c.Agents = changeGrant(c.Agents, args[1:], sub == "grant", h.Members())
+		for _, a := range args[1:] {
+			if sub == "revoke" && c.Access[a] != "" { // a later grant starts clean
+				c.Access = maps.Clone(c.Access)
+				delete(c.Access, a)
+			}
+			if sub == "grant" && level != "" {
+				c.SetLevel(a, level)
+			}
+		}
 		if err := saveConnector(h, args[0], &c); err != nil {
 			return err
 		}
@@ -280,13 +309,36 @@ func changeGrant(cur, names []string, grant bool, members []string) []string {
 }
 
 func grantText(c office.Connector) string {
+	mark := func(a string) string {
+		if c.Level(a) == office.AccessRead {
+			return a + "(read-only)"
+		}
+		return a
+	}
 	switch {
 	case len(c.Agents) == 0:
-		return "everyone"
+		out := []string{"everyone"}
+		if c.Access["*"] != "" {
+			out[0] = "everyone(read-only)"
+		}
+		for _, a := range sortedMapKeys(c.Access) { // the exceptions
+			if a == "*" {
+				continue
+			} else if c.Level(a) == office.AccessRead {
+				out = append(out, mark(a))
+			} else {
+				out = append(out, a+"(read-write)")
+			}
+		}
+		return strings.Join(out, ",")
 	case len(c.Agents) == 1 && c.Agents[0] == "-":
 		return "nobody"
 	}
-	return strings.Join(c.Agents, ",")
+	out := make([]string, len(c.Agents))
+	for i, a := range c.Agents {
+		out[i] = mark(a)
+	}
+	return strings.Join(out, ",")
 }
 
 func connectorTarget(c office.Connector) string {

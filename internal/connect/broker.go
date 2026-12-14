@@ -295,6 +295,10 @@ func (b *Broker) Request(agent, id, method, path, body string, hdr map[string]st
 		note(false, 0, "url")
 		return "", err
 	}
+	if c.Level(agent) != office.AccessFull && !IsReadRequest(method, u.Path, body) {
+		note(false, 0, "read-only")
+		return "", fmt.Errorf("%s %s changes things, and you have read-only access to %s. Ask the human to allow it (sb connectors grant %s %s --read-write)", method, pathOnly, id, id, agent)
+	}
 	if !MethodAllowed(c, method, u.Path, body) {
 		note(false, 0, "method")
 		allowed := "reads only (GET, and POST searches/GraphQL queries)"

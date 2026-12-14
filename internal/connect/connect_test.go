@@ -45,7 +45,10 @@ func fakeMCP() {
 		case "initialize":
 			res = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": "fake"}}
 		case "tools/list":
-			res = map[string]any{"tools": []any{map[string]any{"name": "whoami", "inputSchema": map[string]any{"type": "object"}}}}
+			res = map[string]any{"tools": []any{map[string]any{"name": "whoami", "inputSchema": map[string]any{"type": "object"}},
+				map[string]any{"name": "delete_thing"},
+				map[string]any{"name": "run_report", "annotations": map[string]any{"readOnlyHint": true}},
+				map[string]any{"name": "get_and_drop", "annotations": map[string]any{"destructiveHint": true}}}}
 		case "tools/call":
 			tok := os.Getenv("FAKE_TOKEN")
 			cwd, _ := os.Getwd()

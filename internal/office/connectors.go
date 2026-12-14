@@ -38,7 +38,10 @@ type Connector struct {
 	Type    string            `json:"type,omitempty"` // stdio | http | sse | rest
 	Headers map[string]string `json:"headers,omitempty"`
 	Agents  []string          `json:"agents,omitempty"` // who gets it; empty or "*" = everyone
-	Note    string            `json:"note,omitempty"`
+	// Access is the level of each grant: agent name (or "*") to "read" or
+	// "readwrite". A grant with no entry is "readwrite".
+	Access map[string]string `json:"access,omitempty"`
+	Note   string            `json:"note,omitempty"`
 	// Secret names the env vars and headers whose values are secrets (also
 	// any that look like one, LooksSecret, and every reference).
 	Secret []string `json:"secret,omitempty"`
@@ -286,6 +289,51 @@ func (c Connector) Allowed(agent string) bool {
 	return false
 }
 
+// Access levels of a grant (connectionAccess.ts).
+const (
+	AccessNone = "none"
+	AccessRead = "read"
+	AccessFull = "readwrite"
+)
+
+// Level is what agent may do with connector c: none, read or readwrite. An
+// unknown level in the file counts as read.
+func (c Connector) Level(agent string) string {
+	if !c.Allowed(agent) {
+		return AccessNone
+	}
+	l, ok := c.Access[agent]
+	if !ok {
+		l, ok = c.Access["*"]
+	}
+	if !ok || l == AccessFull {
+		return AccessFull
+	}
+	return AccessRead
+}
+
+// SetLevel changes the level of agent's grant ("*": everyone's, and it
+// replaces the levels set per agent).
+func (c *Connector) SetLevel(agent, level string) {
+	m := map[string]string{}
+	if agent != "*" {
+		for k, v := range c.Access {
+			m[k] = v
+		}
+	}
+	m[agent] = level
+	if m["*"] == AccessFull {
+		delete(m, "*")
+	}
+	if level == AccessFull && m["*"] == "" {
+		delete(m, agent)
+	}
+	if len(m) == 0 {
+		m = nil
+	}
+	c.Access = m
+}
+
 // GatewayStarter starts the office's MCP gateway when it is not running
 // (set by cmd/sb; nil in tests). Called whenever an agent's config names a
 // gateway-routed connector.
@@ -353,7 +401,8 @@ func RevokeAgentToken(h *hive.Hive, agent string) {
 // a keyless stdio server is exec'd from the agent's copy; a keyed one
 // (and a remote one with auth headers) is reached through the gateway with
 // the agent's token, so its key never enters the agent's process, files
-// or config. A keyless remote server is named by URL. The REST APIs the
+// or config. A keyless remote server is named by URL (through the gateway
+// when the grant is read-only). The REST APIs the
 // agent may use come as one server, sb-integrations (integration_request).
 func ConnectorServers(h *hive.Hive, agent, sbBin string) map[string]any {
 	m, err := LoadConnectors(h)
@@ -375,7 +424,9 @@ func ConnectorServers(h *hive.Hive, agent, sbBin string) map[string]any {
 		case c.Kind() == "rest":
 			rest, gateway = true, true
 			continue
-		case c.ViaGateway():
+		case c.ViaGateway(), c.Kind() == "http" && c.Level(agent) != AccessFull:
+			// A read-only grant on a keyless remote server goes through the
+			// gateway too: that is where the tools are filtered.
 			gateway = true
 			p := c.Public()
 			p.Via = "gateway"

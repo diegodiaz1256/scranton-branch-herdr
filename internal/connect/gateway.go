@@ -17,7 +17,8 @@ package connect
 // What the server sends back has every secret value masked. The grant is
 // checked live on every connection: a token reaches only the connectors
 // granted to its agent, and a revoked grant or a fired agent's deleted
-// token stops working at once.
+// token stops working at once. A read-only grant is checked on every tool
+// call (access.go).
 
 import (
 	"bufio"
@@ -155,10 +156,14 @@ func (g *Gateway) handle(conn net.Conn) {
 	}
 	g.log(map[string]any{"agent": agent, "connector": hi.Connector, "event": "open"})
 	writeLine(conn, map[string]any{"ok": true})
+	gate := newToolGate(hi.Connector, agent, c, liveLevel(g.H, agent, hi.Connector))
+	gate.refused = func(tool string) {
+		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "tool": hive.Clean(tool, 80), "allowed": false, "why": "read-only"})
+	}
 	if c.Kind() == "http" {
-		g.serveRemote(hi.Connector, c, res, r, conn)
+		g.serveRemote(hi.Connector, c, res, gate, r, conn)
 	} else {
-		g.serveStdio(hi.Connector, c, res, hi.Cwd, r, conn)
+		g.serveStdio(hi.Connector, c, res, ServerEnv(g.H, c, res), hi.Cwd, gate, r, conn)
 	}
 	g.log(map[string]any{"agent": agent, "connector": hi.Connector, "event": "close"})
 }
@@ -203,12 +208,13 @@ func ServerEnv(h *hive.Hive, c office.Connector, res *Resolved) []string {
 	return append(env, uvOverrideEnv(h, c.UVOverrides)...)
 }
 
-// maskWriter masks secrets line by line on the way to the agent.
-func pumpMasked(dst io.Writer, src io.Reader, secrets []string, mu *sync.Mutex) {
+// pumpMasked sends the server's lines to the agent: through the gate, with
+// the secrets masked.
+func pumpMasked(dst io.Writer, src io.Reader, gate *toolGate, secrets []string, mu *sync.Mutex) {
 	sc := bufio.NewScanner(src)
 	sc.Buffer(make([]byte, 64<<10), 32<<20)
 	for sc.Scan() {
-		line := Mask(sc.Text(), secrets)
+		line := Mask(string(gate.response(sc.Bytes())), secrets)
 		mu.Lock()
 		_, err := io.WriteString(dst, line+"\n")
 		mu.Unlock()
@@ -218,9 +224,9 @@ func pumpMasked(dst io.Writer, src io.Reader, secrets []string, mu *sync.Mutex) 
 	}
 }
 
-func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, cwd string, in io.Reader, conn net.Conn) {
+func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env []string, cwd string, gate *toolGate, in io.Reader, conn io.Writer) {
 	cmd := exec.Command(c.Command, SubstCwd(c.Args, cwd)...)
-	cmd.Env = ServerEnv(g.H, c, res)
+	cmd.Env = env
 	if st, err := os.Stat(cwd); err == nil && st.IsDir() {
 		cmd.Dir = cwd
 	}
@@ -236,12 +242,27 @@ func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, cwd s
 	}
 	done := make(chan struct{})
 	go func() {
-		pumpMasked(conn, stdout, res.Secrets, &mu)
+		pumpMasked(conn, stdout, gate, res.Secrets, &mu)
 		close(done)
 	}()
 	go func() {
-		_, _ = io.Copy(stdin, in) // the agent hung up: EOF to the server
-		stdin.Close()
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 64<<10), 32<<20)
+		for sc.Scan() {
+			forward, answer := gate.request(sc.Bytes())
+			if answer != nil {
+				mu.Lock()
+				_, _ = conn.Write(append(answer, '\n'))
+				mu.Unlock()
+			}
+			if forward == nil {
+				continue
+			}
+			if _, err := stdin.Write(append(forward[:len(forward):len(forward)], '\n')); err != nil {
+				break
+			}
+		}
+		stdin.Close() // the agent hung up: EOF to the server
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
@@ -298,7 +319,7 @@ type remote struct {
 	client    *http.Client
 }
 
-func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, in *bufio.Reader, conn net.Conn) {
+func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, gate *toolGate, in io.Reader, conn io.Writer) {
 	t := g.Timeout
 	if t == 0 {
 		t = 120 * time.Second
@@ -312,6 +333,14 @@ func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, in *
 		if len(line) == 0 {
 			continue
 		}
+		forward, answer := gate.request(line)
+		if answer != nil {
+			_, _ = conn.Write(append(answer, '\n'))
+		}
+		if forward == nil {
+			continue
+		}
+		line = forward
 		var msg struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -326,7 +355,7 @@ func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, in *
 		}
 		reply := s.forward(id, append([]byte{}, line...), msg.ID, isReq)
 		if reply != nil {
-			_, _ = io.WriteString(conn, Mask(string(reply), res.Secrets)+"\n")
+			_, _ = io.WriteString(conn, Mask(string(gate.response(reply)), res.Secrets)+"\n")
 		}
 	}
 	if s.sessionID != "" {
@@ -487,10 +516,7 @@ func IntegrationsServer(b *Broker, agent string) *mcp.Server {
 					var sb strings.Builder
 					for _, id := range ids {
 						c := all[id]
-						methods := "GET (+ POST searches/GraphQL queries)"
-						if len(c.Methods) > 0 {
-							methods = "GET, " + strings.Join(c.Methods, ", ")
-						}
+						methods := integrationMethods(c, agent)
 						name := id
 						if p, ok := Preset(c.Preset); ok {
 							name += " (" + p.Name + ")"

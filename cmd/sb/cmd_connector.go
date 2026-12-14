@@ -65,6 +65,10 @@ func cmdConnectorExec(args []string) error {
 		return err
 	}
 	cwd, _ := os.Getwd()
+	if c.Level(agent) != office.AccessFull {
+		connect.ExecReadOnly(h, agent, id, c, cwd, os.Stdin, os.Stdout)
+		return nil
+	}
 	env := os.Environ()
 	for k, v := range c.Env {
 		env = append(env, k+"="+v)

@@ -62,7 +62,7 @@ func seedRedactor(conns map[string]office.Connector, red *Redactor) {
 // set again. prev is what an earlier import asked for (nil: none).
 func exportConnector(id string, c office.Connector, prev *Connector, red *Redactor, need map[string]bool) Connector {
 	e := Connector{ID: id, Preset: c.Preset, Type: c.Type, Command: c.Command, Args: SafeArgs(c.Args, red), URL: SafeURL(c.URL),
-		Agents: c.Agents, Note: red.Text(c.Note), UVOverrides: c.UVOverrides}
+		Agents: c.Agents, Access: c.Access, Note: red.Text(c.Note), UVOverrides: c.UVOverrides}
 	sec := c.SecretKeys()
 	for k, v := range c.Env {
 		e.EnvNames = append(e.EnvNames, k)
@@ -158,6 +158,12 @@ func importConnectors(cs []Connector, rename func(string) string, warn func(stri
 			Secret: c.Secret, UVOverrides: c.UVOverrides}
 		for _, a := range c.Agents {
 			oc.Agents = append(oc.Agents, rename(a))
+		}
+		for a, l := range c.Access {
+			if a != "*" {
+				a = rename(a)
+			}
+			oc.Access = setKV(oc.Access, a, l)
 		}
 		for k, v := range c.Values {
 			oc.Env = setKV(oc.Env, k, v)
