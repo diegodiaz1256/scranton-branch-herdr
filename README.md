@@ -627,7 +627,7 @@ one (`condense`, `condense-abort`).
 The old file is kept in `hive/backups/<time>/<agent>/memory.md`. The rewrite
 is refused, and the file left alone, if it lost a pinned fact or a recent
 section, is not smaller, or the agent wrote to the file meanwhile. After a
-failure that agent waits a day.
+failure that agent waits a day. A paused office or agent is left alone.
 
 ```sh
 sb memory condense            # on or off?

@@ -149,6 +149,11 @@ func TestCondensePassIsOptIn(t *testing.T) {
 	if !MaybeCondense(h, "/bin/true") || MaybeCondense(h, "/bin/true") {
 		t.Fatal("the router starts one pass per interval")
 	}
+	_, _ = h.SetOfficePaused(true)
+	if out := CondensePass(h); len(out) != 0 {
+		t.Fatalf("it ran in a paused office: %+v", out)
+	}
+	_, _ = h.SetOfficePaused(false)
 	if out := CondensePass(h); len(out) != 1 || out[0].Agent != "jim" || out[0].Done {
 		t.Fatalf("%+v", out)
 	}

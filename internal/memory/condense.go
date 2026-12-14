@@ -435,7 +435,7 @@ func loadCondense(root string) condenseState {
 func due(h *hive.Hive, s condenseState, now time.Time) []string {
 	var out []string
 	for _, n := range h.Members() {
-		if now.Before(s.Failed[n]) {
+		if h.AutoPaused(n) || now.Before(s.Failed[n]) { // paused: nothing automatic spends
 			continue
 		}
 		if st, err := os.Lstat(memoryFile(h, n)); err != nil || st.Size() < condenseMinBytes {
