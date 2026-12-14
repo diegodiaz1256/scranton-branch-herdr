@@ -40,12 +40,14 @@ const (
 	navMemory
 	navConns
 	navSkills
+	navSchedules
 	nNav
 )
 
 var navItems = [nNav]struct{ icon, name string }{
 	{"◉", "Agents"}, {"≋", "Activity"}, {"✉", "Conversations"}, {"≡", "Tasks"}, {"▤", "Deliverables"},
 	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"}, {"✦", "Skills"},
+	{"◷", "Schedules"},
 }
 
 // zone is a clickable rectangle of the last frame.
@@ -257,6 +259,8 @@ func (m *tuiModel) listLen(nav int) int {
 		return m.connLen()
 	case navSkills:
 		return len(m.sk.list)
+	case navSchedules:
+		return len(m.d.Schedules)
 	}
 	return 0
 }
@@ -656,6 +660,10 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return m.setNav(int(k[0] - '1'))
 	case "0":
 		return m.setNav(navSkills)
+	case "S":
+		return m.setNav(navSchedules)
+	case "P":
+		return m.globalKey(k)
 	case "up", "k":
 		m.moveSel(-1)
 		return nil
@@ -713,6 +721,8 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 		return m.openOffices("")
 	case "Y":
 		return m.approveAll()
+	case "P":
+		return m.toggleOfficePause()
 	}
 	return nil
 }
@@ -773,6 +783,9 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 	case navTasks:
 		if cmd, ok := m.tasksKey(k); ok {
 			return cmd, true
+		}
+		if c := m.selCard(); c != nil && k == "R" {
+			return m.replaceCard(*c), true
 		}
 	case navDelivs:
 		switch k {
@@ -837,6 +850,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		}
 	case navSkills:
 		return m.skillsKey(k)
+	case navSchedules:
+		return m.schedKey(k)
 	}
 	return nil, false
 }
@@ -1046,6 +1061,10 @@ func (m *tuiModel) approve(names ...string) tea.Cmd {
 				out = append(out, "approve "+n+": "+err.Error()+" (still waiting: e edits it, n rejects it)")
 				continue
 			}
+			if res.Status == "archived" { // an archive request (archreq.go)
+				out = append(out, n+" "+res.Note)
+				continue
+			}
 			out = append(out, fmt.Sprintf("%s hired: pane %s, %s, sandbox %s", n, res.Pane, displayState(res.Status), res.Sandbox))
 		}
 		_, _ = office.RouteAndWake(m.c, m.h)
@@ -1060,7 +1079,13 @@ func (m *tuiModel) approveAll() tea.Cmd {
 	}
 	var names []string
 	for _, p := range m.d.Hires {
-		names = append(names, p.Name)
+		if !p.Archive { // letting someone go is approved one by one
+			names = append(names, p.Name)
+		}
+	}
+	if len(names) == 0 {
+		m.status = "only archive requests wait: y approves the selected one"
+		return nil
 	}
 	m.modal = newConfirm("Approve all", fmt.Sprintf("Approve all %d hire request(s)?", len(names)), func(m *tuiModel) tea.Cmd { return m.approve(names...) })
 	return nil
@@ -1172,6 +1197,8 @@ func (m *tuiModel) paletteItems() []menuItem {
 		menuItem{"Offices: open, create, export, import", "O", func(m *tuiModel) tea.Cmd { return m.globalKey("O") }},
 		menuItem{"Search shared memory", "s", func(m *tuiModel) tea.Cmd { return m.globalKey("s") }},
 		menuItem{"Add a connector", "", func(m *tuiModel) tea.Cmd { m.nav = navConns; m.openConnector(); return nil }},
+		menuItem{map[bool]string{true: "Resume the office", false: "Pause the office"}[m.d.Paused], "P", func(m *tuiModel) tea.Cmd { return m.toggleOfficePause() }},
+		menuItem{"New schedule", "S n", func(m *tuiModel) tea.Cmd { m.nav = navSchedules; m.schedForm(nil); return nil }},
 		menuItem{"Stop every agent", "x", func(m *tuiModel) tea.Cmd { return m.globalKey("x") }},
 		menuItem{"Keys and help", "?", func(m *tuiModel) tea.Cmd { m.modal = newText("Keys", helpText()); return nil }},
 		menuItem{"Quit", "q", func(m *tuiModel) tea.Cmd { return tea.Quit }},
@@ -1194,7 +1221,8 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 		{"Message " + cn, "m", act("m")},
 		{"Steer " + cn + " mid-turn", "t", act("t")},
 		{halt + cn, "h", act("h")},
-		{"Restart " + cn + " (resume)", "r", act("r")},
+		{map[bool]string{true: "Resume ", false: "Pause "}[r.Paused] + cn + " (its tools and mail)", "", func(m *tuiModel) tea.Cmd { return m.toggleAgentPause(r) }},
+		{"Restart " + cn + " (session)", "r", act("r")},
 		{"Inbox of " + cn, "i", act("i")},
 		{"Fire " + cn, "f", act("f")},
 	}
@@ -1204,7 +1232,7 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 func helpText() []string {
 	return []string{
 		"In the office view",
-		"  1-9 0, Tab        views (or click the sidebar)",
+		"  1-9 0, Tab        views; S for Schedules (or click the sidebar)",
 		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
 		"  :                 every action, type to filter",
 		"  a                 hire an agent",
@@ -1212,6 +1240,7 @@ func helpText() []string {
 		"  N                 new conversation",
 		"  O                 offices: open, create, close, export, import",
 		"  o                 start the orchestrator",
+		"  P                 pause or resume the office (your messages go through)",
 		"  x                 stop every agent",
 		"  q                 close (Esc too, in the popup)",
 		"",
@@ -1230,7 +1259,7 @@ func helpText() []string {
 		"  ←→ ↑↓             column · card",
 		"  n e w             new · edit · assign",
 		"  < > t             move left or right · move to a status",
-		"  d r               cancel · answer its question",
+		"  d R r             cancel · replace with new instructions · answer its question",
 		"",
 		"Deliverables",
 		"  Enter o d         open · open with the system's app · its folder",
@@ -1242,6 +1271,7 @@ func helpText() []string {
 		"  Memory            / search · n remember something · Enter read",
 		"  Connectors        n add · e edit · g grants · t test · d remove · v catalog",
 		"  Skills            n add · e agents · d remove · Enter read · R reload",
+		"  Schedules         n new · e edit · p pause or resume · r run now · d remove",
 		"",
 		"Writing",
 		"  Enter sends or goes on · Ctrl+J breaks the line · Tab next field",
@@ -1251,8 +1281,8 @@ func helpText() []string {
 
 // navKey is the key of a view in the sidebar.
 func navKey(i int) string {
-	if i > 9 {
-		return ""
+	if i == navSchedules {
+		return "S"
 	}
 	return itoa((i + 1) % 10)
 }

@@ -38,6 +38,10 @@ type tuiData struct {
 	ConnStates  map[string]connState
 	Icons       avatar.Mode
 	At          time.Time
+	Schedules   []office.Schedule
+	Temps       []office.Temp
+	TempMax     int
+	Paused      bool // the whole office
 }
 
 // todayUSD is the office's spend today.
@@ -55,7 +59,7 @@ func (d tuiData) counts() (working, idle, halted, offline int) {
 		switch s := rowState(r); s {
 		case "working", "starting", "thinking":
 			working++
-		case "HALTED", "breaker", "limited":
+		case "HALTED", "breaker", "limited", "paused":
 			halted++
 		case "offline":
 			offline++
@@ -114,6 +118,7 @@ func (l *loader) load(sel string) tuiData {
 		l.last.Tasks, l.last.Delivs, l.tasksAt = loadTasks(h), loadDeliverables(h, 300), time.Now()
 	}
 	d.Tasks, d.Delivs = l.last.Tasks, l.last.Delivs
+	d.Schedules, d.Temps, d.TempMax, d.Paused = office.Schedules(h), office.Temps(h), h.Office().TempsAtOnce(), h.OfficePaused()
 	d.Costs = office.ManageCost(h, time.Now())
 	d.Goals, d.Branches = map[string]string{}, map[string]string{}
 	for _, n := range members {

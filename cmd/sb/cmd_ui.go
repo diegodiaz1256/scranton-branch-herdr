@@ -104,7 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "keys", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all"}
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "keys", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
 // errors go to a herdr toast.
@@ -202,6 +202,16 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return openPopup(c, "keys", p, nil)
 	case "dashboard":
 		return openDashboard(c, p)
+	case "schedules":
+		return openPopup(c, "manage", p, map[string]string{"SB_VIEW": "schedules"})
+	case "pause":
+		msg, err := setOfficePause(h, !h.OfficePaused())
+		if err != nil {
+			return err
+		}
+		_, _ = office.RouteAndWake(c, h)
+		toast(c, "Office: pause", msg)
+		return nil
 	case "manage", "review-hires":
 		return openPopup(c, "manage", p, nil)
 	case "status", "memory", "connectors":

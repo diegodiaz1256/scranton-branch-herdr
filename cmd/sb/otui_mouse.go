@@ -258,6 +258,8 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		m.sel[navMemory] = i
 	case "conn", "ccat", "cbtn", "ctab":
 		return m.connClick(kind, rest, double)
+	case "sched", "schbtn":
+		return m.schedClick(kind, rest, i, double)
 	case "skill", "skbtn":
 		return m.skillsClick(kind, rest, i, double)
 	}

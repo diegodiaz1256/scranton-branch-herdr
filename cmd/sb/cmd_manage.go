@@ -46,6 +46,7 @@ type manageRow struct {
 	// Cost is the COST cell; CostState is the breaker's "halted",
 	// "limited" or "" (office.ManageCost). The two halts are separate.
 	HumanHalted     bool
+	Paused          bool // the human paused this agent (sb pause <name>)
 	Cost, CostState string
 	// Icon: the agent's avatar prefix ("<glyph> ", internal/avatar).
 	Icon string
@@ -77,7 +78,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 		}
 		row := manageRow{Name: n, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
 			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god,
-			HumanHalted: office.HumanHalted(h, n), Cost: costs[n].Cell, CostState: costs[n].State,
+			HumanHalted: office.HumanHalted(h, n), Paused: h.AgentPaused(n), Cost: costs[n].Cell, CostState: costs[n].State,
 			Icon: avatar.For(n, r.Role, r.Kind, n == god, office.IconMode(h)).Prefix()}
 		if b := office.WorktreeBranch(h, n); b != "" {
 			row.Task = strings.TrimSpace("[" + b + "] " + row.Task)
@@ -564,7 +565,7 @@ func cmdManage(args []string) error {
 	}
 	if tui {
 		// The Office TUI (otui_*.go).
-		return runOfficeTUI(c, h, envCtx(), tuiOpts{dash: dash, hires: hiresMode})
+		return runOfficeTUI(c, h, envCtx(), tuiOpts{dash: dash, hires: hiresMode, mode: os.Getenv("SB_VIEW")}) // SB_VIEW: the schedules action
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.
@@ -1022,6 +1023,8 @@ func rowState(r manageRow) string {
 		return st
 	case r.HumanHalted && st != "working" && st != "starting":
 		return "HALTED"
+	case r.Paused:
+		return "paused"
 	case r.CostState == "halted":
 		return "breaker"
 	case r.CostState == "limited":

@@ -196,6 +196,9 @@ func (m *tuiModel) header(W int) string {
 	if m.dash {
 		off += " · live"
 	}
+	if m.d.Paused {
+		off = "‖ PAUSED · " + off
+	}
 	working, idle, halted, offline := m.d.counts()
 	stats := []string{on(colWorking).Render(fmt.Sprintf("● %d working", working)), on(colSuccess).Render(fmt.Sprintf("○ %d idle", idle))}
 	if halted > 0 {
@@ -270,6 +273,16 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 	case navTasks:
 		if len(m.d.Tasks) > 0 {
 			return itoa(len(m.d.Tasks)), false
+		}
+	case navSchedules:
+		on := 0
+		for _, s := range m.d.Schedules {
+			if s.Enabled {
+				on++
+			}
+		}
+		if on > 0 {
+			return itoa(on), false
 		}
 	}
 	return "", false
@@ -422,6 +435,8 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		b = []key.Binding{kb("n", "add"), kb("e", "edit"), kb("g", "grants"), kb("t", "test"), kb("d", "remove"), kb("v", "catalog")}
 	case navSkills:
 		b = []key.Binding{kb("n", "add"), kb("e", "agents"), kb("d", "remove"), kb("⏎", "read")}
+	case navSchedules:
+		b = []key.Binding{kb("n", "new"), kb("e", "edit"), kb("p", "pause"), kb("r", "run now"), kb("d", "remove"), kb("⏎", "details")}
 	}
 	return b, []key.Binding{kb(":", "actions"), kb("?", "help"), kb("q", "close")}
 }
@@ -439,6 +454,8 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 		out = m.viewActivity(x0, y0, w, h)
 	case navConvs:
 		out = m.viewConvs(x0, y0, w, h)
+	case navSchedules:
+		out = m.viewSchedules(x0, y0, w, h)
 	case navTasks:
 		out = m.viewTasks(x0, y0, w, h)
 	case navDelivs:

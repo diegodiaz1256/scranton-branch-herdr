@@ -175,8 +175,10 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				return "Hire request processed; the answer ([hired] or [hire refused]) is in your inbox now.", nil
 			}})
 	}
+	more := automationTools(c, h, self, isGod) // temps, schedules, task changes
+	tools = append(tools, more...)
 	return &mcp.Server{Name: "sb", Version: version, Tools: tools,
-		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*)" + map[bool]string{true: " and hiring (hire_request)", false: ""}[isGod] + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
+		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*)" + map[bool]string{true: ", hiring (hire_request)", false: ""}[isGod] + toolNames(more) + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
 }
 
 // rememberFor saves one memory for an agent. Outside the OS sandbox (a

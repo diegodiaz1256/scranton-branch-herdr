@@ -43,6 +43,10 @@ func cmdHires(args []string) error {
 			return err
 		}
 		_, _ = office.RouteAndWake(c, h)
+		if res.Status == "archived" {
+			fmt.Println(res.Name, res.Note)
+			return nil
+		}
 		fmt.Printf("%s hired: pane %s, %s, sandbox %s\n", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
 		return nil
 	case "reject":

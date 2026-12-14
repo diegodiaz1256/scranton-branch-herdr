@@ -102,6 +102,8 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		return m.setNav(navConns)
 	case "review-hires":
 		return m.setNav(navHires)
+	case "schedules":
+		return m.setNav(navSchedules)
 	case "office":
 		return m.openOffices("")
 	case "keys":

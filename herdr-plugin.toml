@@ -140,6 +140,18 @@ title = "Office: stop every agent"
 contexts = ["workspace"]
 command = ["./bin/sb", "action", "stop-all"]
 
+[[actions]]
+id = "schedules"
+title = "Office: schedules (tasks and messages to agents on a clock)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "schedules"]
+
+[[actions]]
+id = "pause"
+title = "Office: pause (again: resume) — no nudges or schedules, sessions stay"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "pause"]
+
 # Popups opened by the actions above (plugin.pane.open). Each exits after
 # its one question; herdr closes it.
 [[panes]]
