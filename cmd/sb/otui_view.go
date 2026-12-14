@@ -1031,7 +1031,7 @@ func (m *tuiModel) viewHires(x0, y0, w, h int) []string {
 	var body []string
 	foot, fzs := flowButtons([]btnSpec{{"Y", "Approve all", "hdr:approveall", true}, {"a", "Hire someone", "g:a", false}}, cw)
 	sel := m.sel[navHires]
-	per := 5
+	per := 6
 	room := max((h-2-len(foot)-1)/per, 1)
 	top := listTop(sel, len(m.d.Hires), room)
 	for i := top; i < min(top+room, len(m.d.Hires)); i++ {
@@ -1049,10 +1049,15 @@ func (m *tuiModel) viewHires(x0, y0, w, h int) []string {
 			wt = "yes"
 		}
 		y := y0 + 1 + len(body)
-		m.z.add(x0+1, y, w-2, 3, "hire:"+itoa(i))
+		m.z.add(x0+1, y, w-2, 4, "hire:"+itoa(i))
+		asked := hive.Clean(p.RequestedAt, 20)
+		if at, err := time.Parse(time.RFC3339Nano, p.RequestedAt); err == nil {
+			asked = since(at, m.clock)
+		}
 		body = append(body,
-			mark+m.glyph(p.Name, p.Role, engine)+stBold.Render(hive.Clean(p.Name, 32))+stDim.Render("  requested by "+hive.Clean(p.From, 32)+" "+hive.Clean(p.RequestedAt, 20)),
-			"    "+kv("Role", hive.Clean(orDefaultStr(p.Role, "agent"), 200), 8)+stFaint.Render("  ·  ")+kv("Engine ", fg(colThinking).Render(hive.Clean(engine, 40)), 0),
+			mark+m.glyph(p.Name, p.Role, engine)+stBold.Render(hive.Clean(p.Name, 32))+stDim.Render("  asked by "+hive.Clean(p.From, 32)+" · "+asked),
+			"    "+kv("Role", hive.Clean(orDefaultStr(p.Role, "agent"), 200), 8)+stFaint.Render("  ·  ")+kv("Engine", fg(colThinking).Render(hive.Clean(engine, 40)), 8),
+			"    "+kv("Goal", hive.Clean(orDefaultStr(p.Goal, "(none given)"), 400), 8),
 			"    "+kv("Folder", hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 300), 8)+stFaint.Render("  ·  worktree "+wt))
 		bl, zs := flowButtons([]btnSpec{{"y", "Approve", "hbtn:y:" + itoa(i), true}, {"e", "Edit", "hbtn:e:" + itoa(i), false}, {"n", "Reject", "hbtn:n:" + itoa(i), false}}, cw-4)
 		m.addZones(x0+2+4, y0+1+len(body), zs)
