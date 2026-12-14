@@ -507,11 +507,14 @@ sb connectors test gh · show gh · list · log · remove gh
   under the state folder). The agent's MCP config (Claude, Codex, Gemini)
   names `sb connector-exec <id>`, a stdio bridge that presents the agent's
   own token (0600, readable only by that agent). The gateway checks the
-  grant on every connection, starts the stdio server with its keys in the
+  grant on every connection and every message (a revoke ends an open
+  session), starts the stdio server with its keys in the
   server's environment only, or calls the remote MCP server with the auth
   headers added (JSON or SSE answers, session kept). A keyless stdio
   server still runs as the agent's child; a keyless remote one is named by
-  URL. Firing an agent deletes its token.
+  URL. Firing an agent deletes its token. If the gateway dies, the bridge
+  starts it again and the agent's session goes on; a call that was under way
+  gets an error.
 - **Read-only grants.** `sb connectors grant <id> <agent|*> --read-only`
   (`connectionAccess.ts`): the agent's tool list shows only the tools that
   look, and a call to any other is refused before it reaches the server. A
@@ -689,7 +692,8 @@ The second step is a halt:
 `sb limits reset <agent>` (or `--all`) lifts the halt. It also gives the
 agent a fresh allowance for the rest of the day: the caps count again from
 the reset. Caps are off unless you set them in `office.json`, with `sb
-limits set <key> <value>` or by hand:
+limits set <key> <value>` or by hand (while a hand edit is not valid JSON,
+the last good settings stay in force and `sb limits` says so):
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -731,7 +735,7 @@ agent seen working again, or a prompt it accepts, is no longer limited.
 | Piece | What it does |
 |---|---|
 | `sb hire` / `sb orchestrator` | Writes the agent's folder and config, opens a pane with `layout.apply`, starts the CLI with `agent.start`. A name that is already live is adopted, never started twice. A slow start is adopted, not retried. |
-| OS sandbox | Claude Code uses its own sandbox, configured in `settings.json` (`failIfUnavailable`, no unsandboxed commands, `denyWrite` on control files, keys hidden). Other CLIs run in a bubblewrap pane on Linux or a sandbox-exec pane on macOS. Without a sandbox, sb fails closed. |
+| OS sandbox | Claude Code uses its own sandbox, configured in `settings.json` (`failIfUnavailable`, no unsandboxed commands, `denyWrite` on control files, keys hidden). Other CLIs run inside bubblewrap on Linux or sandbox-exec on macOS; their supervisor (`sb run`) stays outside. Without a sandbox, sb fails closed. herdr's own socket and folder are hidden from every agent: whoever can talk to herdr can type into any pane. A wrapped CLI gets a socket that only lists agents, shows toasts and reports on its own pane. |
 | `sb hook claude`, `codex`, `gemini` | PreToolUse runs the tool guard: path containment, control files, other agents' folders, and git. It fails closed when the policy is unreadable, and refuses the shell when there is no OS sandbox. PostToolUse, UserPromptSubmit and SessionStart steer new mail into the running turn. Stop never blocks. It also feeds the activity and the cost ledger. |
 | Hive mail | Uses Scranton Branch's on-disk layout and message format. Ids come from a monotonic sequence, and outboxes are routed oldest first. |
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
@@ -763,6 +767,7 @@ that someone else staged.
 go test ./...                     # unit tests (guard tests ported from Scranton Branch)
 scripts/sbtest.sh up              # isolated herdr server: HOME=/tmp/sbhome, session sbtest
 scripts/e2e.sh                    # end to end against it, with a fake claude herdr recognises
+scripts/e2e-bwrap.sh              # a fake Codex inside the real bubblewrap: tools, connectors, escapes, own server
 scripts/e2e-cost.sh               # cost, breaker and usage limits, own server (HOME=/tmp/sbhome-cost)
 scripts/e2e-automation.sh         # temps, schedules, pause, task changes: a session and a HOME of its own
 scripts/sbtest.sh down
