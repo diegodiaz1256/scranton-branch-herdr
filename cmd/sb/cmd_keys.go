@@ -43,6 +43,7 @@ var keyTable = []keyBind{
 	{"alt+h", "halt", "halt / unhalt the focused agent"},
 	{"alt+i", "inbox", "inbox (focused agent, or yours)"},
 	{"alt+a", "hire", "hire an agent"},
+	{"alt+e", "edit", "edit the focused agent (or pick one)"},
 	{"alt+u", "open", "open / switch office"},
 	{"alt+q", "manage", "manage popup (same views as the dashboard)"},
 }

@@ -151,7 +151,7 @@ func TestTUIKeys(t *testing.T) {
 	}
 	// The hire form: Tab moves, the engine select cycles, the toggle flips.
 	m.Update(tkey("a"))
-	if m.modal == nil || len(m.modal.fields) != 6 {
+	if m.modal == nil || len(m.modal.fields) != 8 {
 		t.Fatal("a: no hire form")
 	}
 	for _, r := range "jim" {
@@ -167,10 +167,11 @@ func TestTUIKeys(t *testing.T) {
 	if m.modal.fields[3].value() != "codex" {
 		t.Fatalf("engine %q", m.modal.fields[3].value())
 	}
-	m.Update(tkey("tab"))
-	m.Update(tkey("tab"))
+	for i := 0; i < 4; i++ {
+		m.Update(tkey("tab"))
+	}
 	m.Update(tkey("space"))
-	if m.modal.fields[5].value() != "y" {
+	if m.modal.fields[7].value() != "y" {
 		t.Fatal("worktree toggle")
 	}
 	// The palette filters fuzzily.

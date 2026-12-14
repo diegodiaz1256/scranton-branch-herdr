@@ -81,6 +81,12 @@ contexts = ["workspace"]
 command = ["./bin/sb", "action", "hire"]
 
 [[actions]]
+id = "edit"
+title = "Office: edit the focused agent (role, model, permissions, instructions)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "edit"]
+
+[[actions]]
 id = "message-god"
 title = "Office: message the orchestrator (selection is sent as is)"
 contexts = ["workspace", "selection"]
@@ -231,6 +237,14 @@ placement = "popup"
 width = 100
 height = 20
 command = ["./bin/sb", "hire", "--interactive"]
+
+[[panes]]
+id = "edit"
+title = "Edit an agent"
+placement = "popup"
+width = 110
+height = "80%"
+command = ["./bin/sb", "popup"]
 
 [[panes]]
 id = "inbox"

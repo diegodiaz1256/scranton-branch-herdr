@@ -246,6 +246,22 @@ func SetHireWorktree(h *hive.Hive, name string, on bool) (*PendingHire, error) {
 	return p, nil
 }
 
+// SetHireModel chooses the model of a waiting hire request.
+func SetHireModel(h *hive.Hive, name, model string) (*PendingHire, error) {
+	p, err := loadPending(h, name)
+	if err != nil {
+		return nil, err
+	}
+	if model != "" && !modelRe.MatchString(model) {
+		return nil, fmt.Errorf("model %q: a model name or alias, without spaces", model)
+	}
+	p.Model = model
+	if err := hive.WriteJSONAtomic(pendingPath(h, name), p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 // refsKeep holds an agent's ref folder open: when `git gc` packs the refs it
 // deletes folders left empty, and the running agent's sandbox would lose its
 // bind. git ignores a dot file and a *.lock among the refs.

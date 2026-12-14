@@ -46,6 +46,108 @@ type field struct {
 	opt   int
 	on    bool
 	hint  string
+	// A select: what the list shows for each opt (nil: the opt itself),
+	// whether another value may be typed, and who hears of a change.
+	labels   []string
+	free     bool
+	onChange func(md *modal)
+	na       string // why the field does not apply now ("": it does)
+}
+
+// shows is the text of a select's option i.
+func (f field) shows(i int) string {
+	if i < len(f.labels) {
+		return f.labels[i]
+	}
+	if i < len(f.opts) {
+		return f.opts[i]
+	}
+	return ""
+}
+
+// pick selects v, adding it to the list when it is not there.
+func (f *field) pick(v string) {
+	for i, o := range f.opts {
+		if o == v {
+			f.opt = i
+			return
+		}
+	}
+	if f.labels != nil {
+		f.labels = append([]string{v}, f.labels...)
+	}
+	f.opts, f.opt = append([]string{v}, f.opts...), 0
+}
+
+// named is the form's field with that label (nil: none).
+func (md *modal) named(label string) *field {
+	for i := range md.fields {
+		if md.fields[i].label == label {
+			return &md.fields[i]
+		}
+	}
+	return nil
+}
+
+// val is the value of the field with that label.
+func (md *modal) val(label string) string {
+	if f := md.named(label); f != nil {
+		return strings.TrimSpace(f.value())
+	}
+	return ""
+}
+
+// fail shows err on the form, at the field with that label.
+func (md *modal) fail(label, err string) tea.Cmd {
+	md.err = err
+	for i := range md.fields {
+		if md.fields[i].label == label {
+			md.focusField(i)
+		}
+	}
+	return nil
+}
+
+// openList opens a select's options as a list to filter and pick from.
+// The form comes back with the choice.
+func (m *tuiModel) openList(i int) {
+	md := m.modal
+	md.focusField(i)
+	f := &md.fields[i]
+	if f.na != "" {
+		return
+	}
+	set := func(m *tuiModel, v string) {
+		m.modal = md
+		f.pick(v)
+		if f.onChange != nil {
+			f.onChange(md)
+		}
+	}
+	var items []menuItem
+	for j, o := range f.opts {
+		mark := ""
+		if j == f.opt {
+			mark = "now"
+		}
+		items = append(items, menuItem{f.shows(j), mark, func(m *tuiModel) tea.Cmd { set(m, o); return nil }})
+	}
+	if f.free {
+		items = append(items, menuItem{"Another: type its name…", "", func(m *tuiModel) tea.Cmd {
+			m.modal = newForm(f.label, []field{textField("Name", "", "exactly as the engine takes it")}, func(m *tuiModel, v []string) tea.Cmd {
+				if v[0] == "" {
+					m.modal.err = "type a name"
+					return nil
+				}
+				set(m, v[0])
+				return nil
+			})
+			m.modal.back = func(m *tuiModel) { m.modal = md }
+			return nil
+		}})
+	}
+	m.modal = newMenu(f.label, items)
+	m.modal.msel, m.modal.back = f.opt, func(m *tuiModel) { m.modal = md }
 }
 
 func (f field) value() string {
@@ -417,22 +519,38 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+s":
 		return m.submitModal()
 	case "enter":
+		if f.kind == fSelect && f.na == "" {
+			m.openList(md.focus)
+			return nil
+		}
 		if md.focus == len(md.fields)-1 {
 			return m.submitModal()
 		}
 		md.focusField(md.focus + 1)
 		return nil
 	}
+	if f.na != "" {
+		return nil
+	}
+	if f.kind == fSelect && f.onChange != nil {
+		defer func(was int) {
+			if f.opt != was {
+				f.onChange(md)
+			}
+		}(f.opt)
+	}
 	switch f.kind {
 	case fSelect:
 		switch k {
+		case " ":
+			m.openList(md.focus)
 		case "left", "h":
 			f.opt = (f.opt + len(f.opts) - 1) % len(f.opts)
-		case "right", "l", " ":
+		case "right", "l":
 			f.opt = (f.opt + 1) % len(f.opts)
 		default: // a letter jumps to the next option that starts with it
 			for i := 1; len(k) == 1 && i <= len(f.opts); i++ {
-				if j := (f.opt + i) % len(f.opts); strings.HasPrefix(strings.ToLower(f.opts[j]), k) {
+				if j := (f.opt + i) % len(f.opts); strings.HasPrefix(strings.ToLower(f.shows(j)), k) {
 					f.opt = j
 					break
 				}
@@ -472,24 +590,17 @@ func (m *tuiModel) modalClick(id string, double bool) tea.Cmd {
 			m.modal = nil
 			return m.soloBusy(md.btns[i].run(m))
 		}
-	case strings.HasPrefix(id, "m:prev:"):
-		if i := atoiSafe(strings.TrimPrefix(id, "m:prev:")); i < len(md.fields) {
-			f := &md.fields[i]
-			f.opt = (f.opt + len(f.opts) - 1) % len(f.opts)
-			md.focusField(i)
-		}
 	case strings.HasPrefix(id, "m:field:"):
 		i := atoiSafe(strings.TrimPrefix(id, "m:field:"))
 		if i < len(md.fields) {
-			if md.focus == i {
-				switch f := &md.fields[i]; f.kind {
-				case fSelect:
-					f.opt = (f.opt + 1) % len(f.opts)
-				case fToggle:
-					f.on = !f.on
-				}
-			}
 			md.focusField(i)
+			switch f := &md.fields[i]; {
+			case f.na != "":
+			case f.kind == fSelect:
+				m.openList(i)
+			case f.kind == fToggle:
+				f.on = !f.on
+			}
 		}
 	case strings.HasPrefix(id, "m:item:"):
 		md.msel = atoiSafe(strings.TrimPrefix(id, "m:item:"))
@@ -573,7 +684,7 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 		} else if f.kind == fArea {
 			hint = "Enter " + strings.ToLower(orDefaultStr(md.ok, "OK")) + " · Ctrl+J new line · Esc cancels"
 		} else if f.kind == fSelect || f.kind == fToggle {
-			hint = "←→ or Space changes it · Tab next field · Ctrl+S " + strings.ToLower(orDefaultStr(md.ok, "OK"))
+			hint = map[bool]string{true: "Enter opens the list · ←→ changes it", false: "Space changes it"}[f.kind == fSelect] + " · Tab next · Ctrl+S " + strings.ToLower(orDefaultStr(md.ok, "OK"))
 		}
 		foot += 3 // blank, buttons, hint
 		lw := 0
@@ -624,7 +735,7 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 					f.in.Width = max(cw-lw-5, 4)
 					val = fillBg(f.in.View(), cw-lw-4, bg)
 				case fSelect:
-					val = stGold.Render("◂ ") + stBold.Render(f.value()) + stGold.Render(" ▸") + stFaint.Render("  "+itoa(f.opt+1)+"/"+itoa(len(f.opts)))
+					val = stBold.Render(clip(f.shows(f.opt), max(cw-lw-7, 4))) + stGold.Render(" ▾")
 				case fToggle:
 					if f.on {
 						val = stGold.Render("[x] yes")
@@ -632,10 +743,10 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 						val = stDim.Render("[ ] no")
 					}
 				}
-				rz = append(rz, bz{len(rows), 0, cw, id})
-				if f.kind == fSelect {
-					rz = append(rz, bz{len(rows), lw + 4, lw + 6, "m:prev:" + itoa(i)})
+				if f.na != "" {
+					val = stFaint.Render(clip(f.na, cw-lw-4))
 				}
+				rz = append(rz, bz{len(rows), 0, cw, id})
 				rows = append(rows, mark+fit(lab, lw)+"  "+val)
 			}
 			if f.hint != "" && on {

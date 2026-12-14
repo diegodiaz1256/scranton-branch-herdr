@@ -35,6 +35,11 @@ type HireOpts struct {
 	SbBin        string
 	Timeout      time.Duration
 	Expose       []string // cloud credential sets this agent may read
+	Effort       string   // claude, codex: how hard it thinks
+	Perm         string   // claude: PermEdits edits without asking (Auto: asks nothing)
+	Blocked      []string // claude: tools it may not use
+	Folders      []string // folders it may write in besides Cwd
+	Instructions string   // the human's own words, added to the role prompt
 	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>/work)
 }
 
@@ -394,7 +399,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	if err := WipeControls(h.AgentDir(o.Name)); err != nil {
 		return nil, err
 	}
-	role := hive.Role{Name: o.Name, Kind: o.Kind, Role: o.Role, Goal: o.Goal, Cwd: cwd, Orchestrator: o.Orchestrator, Sandbox: mode, Auto: o.Auto, Args: o.Args}
+	role := hive.Role{Name: o.Name, Kind: o.Kind, Role: o.Role, Goal: o.Goal, Cwd: cwd, Orchestrator: o.Orchestrator, Sandbox: mode, Auto: o.Auto, Args: o.Args, Instructions: o.Instructions}
 	if err := h.EnsureAgent(role); err != nil {
 		return nil, err
 	}
@@ -406,11 +411,17 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	// NOT writable: only the agent's own folder, research/, and for the
 	// orchestrator the board and the task cards. Other agents' folders are
 	// never writable.
-	writable := uniq([]string{cwd, dir, filepath.Join(h.Root, "research")})
+	extra := extraFolders(h, o)
+	writable := uniq(append([]string{cwd, dir, filepath.Join(h.Root, "research")}, extra...))
 	// In its own worktree (branch sb/<name>/work): the parts of the repository's
 	// git folder a commit there writes; the rest of it stays read-only.
 	gitWritable, gitReadOnly := worktreeGitScope(h, o.Name, cwd)
 	writable = uniq(append(writable, gitWritable...))
+	// What no agent may change: in its folder and in the ones added to it.
+	patterns, controls := ControlPatterns(h.Root, cwd), controlsNow(h, cwd, o.Name)
+	for _, d := range extra {
+		patterns, controls = uniq(append(patterns, ControlPatterns(h.Root, d)...)), uniq(append(controls, controlsNow(h, d, o.Name)...))
+	}
 	var writableFiles []string
 	if o.Orchestrator {
 		writableFiles = []string{filepath.Join(h.Root, "board.md"), filepath.Join(h.Root, "tasks.json")}
@@ -422,7 +433,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"git":       true,
 			"contained": true,
 			"home":      home,
-			"controls":  append(ControlPatterns(h.Root, cwd), gitReadOnly...),
+			"controls":  append(append([]string{}, patterns...), gitReadOnly...),
 			"deny":      []string{SecretsDir(h)},
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
@@ -436,7 +447,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	if err := hive.WriteJSONAtomic(filepath.Join(dir, "guard.json"), gf); err != nil {
 		return nil, err
 	}
-	fence := fmt.Sprintf("FOLDERS: you may write only in %s, your hive folder and %s (god also board.md and tasks.json). Reading elsewhere is fine. A tool guard and an OS sandbox (%s) enforce this.", cwd, filepath.Join(h.Root, "research"), mode)
+	fence := fmt.Sprintf("FOLDERS: you may write only in %s, your hive folder and %s (god also board.md and tasks.json). Reading elsewhere is fine. A tool guard and an OS sandbox (%s) enforce this.", strings.Join(append([]string{cwd}, extra...), ", "), filepath.Join(h.Root, "research"), mode)
 	prompt := oneLine(h.SystemPrompt(role, fence))
 
 	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
@@ -467,14 +478,17 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		settings := sandbox.ClaudeSettings(sandbox.ClaudeOpts{
 			HookCommand:     shellQuote(o.SbBin) + " hook claude",
 			Writable:        append(append([]string{}, writable...), writableFiles...),
-			ControlsNow:     append(append(controlsNow(h, cwd, o.Name), others...), gitReadOnly...),
-			ControlPatterns: ControlPatterns(h.Root, cwd),
+			ControlsNow:     append(append(append([]string{}, controls...), others...), gitReadOnly...),
+			ControlPatterns: patterns,
 			DenyRead:        existing(hiddenDirs),
 			DenyReadFiles:   existing(hiddenFiles),
 			RequireSandbox:  mode != "none",
 		})
 		if mode == "none" {
 			settings["sandbox"] = map[string]any{"enabled": false}
+		}
+		if len(o.Blocked) > 0 {
+			blockTools(settings, o.Blocked)
 		}
 		if err := hive.WriteJSONAtomic(filepath.Join(dir, "settings.json"), settings); err != nil {
 			return nil, err
@@ -494,10 +508,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		args = append(args, skillArgs...)
 		if o.Auto {
 			args = append(args, "--permission-mode", "bypassPermissions")
+		} else if o.Perm == PermEdits {
+			args = append(args, "--permission-mode", PermEdits)
 		}
-		if o.Model != "" {
-			args = append(args, "--model", o.Model)
-		}
+		args = append(args, engineArgs(o)...)
 	default:
 		// Other CLIs: sb has no hook in them yet; the OS sandbox around the
 		// whole pane is the fence. The role prompt goes in as their first prompt.
@@ -509,7 +523,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		for k, v := range extraEnv {
 			env[k] = v
 		}
-		args = append(lead, args...)
+		args = append(append(lead, args...), engineArgs(o)...)
 		ts := toolStateFor(o.Kind, home)
 		for _, d := range ts.Dirs {
 			_ = os.MkdirAll(d, 0o700) // a bind needs it there; the parent stays read-only
@@ -518,7 +532,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Writable:      append(append([]string{}, writable...), ts.Dirs...),
 			WritableFiles: append(append([]string{}, writableFiles...), ts.Files...),
 			ReadOnly:      []string{filepath.Join(h.Root, "agents")},
-			Controls:      append(append(controlsNow(h, cwd, o.Name), ts.Controls...), gitReadOnly...),
+			Controls:      append(append(append([]string{}, controls...), ts.Controls...), gitReadOnly...),
 			Home:          home,
 			Expose:        o.Expose,
 			Hide:          append([]string{secrets}, herdrDirs...),

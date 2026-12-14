@@ -22,7 +22,7 @@ import (
 )
 
 // soloModes: one dialog alone; anything else start knows is a view.
-var soloModes = map[string]bool{"send": true, "steer": true, "fire": true, "stop-all": true, "office-close": true, "hire": true, "office": true, "keys": true, "launcher": true}
+var soloModes = map[string]bool{"send": true, "steer": true, "fire": true, "stop-all": true, "office-close": true, "hire": true, "edit": true, "office": true, "keys": true, "launcher": true}
 
 // noOfficeModes work without an open office.
 var noOfficeModes = map[string]bool{"office": true, "keys": true, "launcher": true}
@@ -86,6 +86,11 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		m.modal.back = nil
 	case "hire":
 		m.openHire()
+	case "edit":
+		if target == "" {
+			return m.globalKey("E")
+		}
+		m.openEdit(target)
 	case "inbox":
 		if target != "" && target != "human" {
 			m.solo = true

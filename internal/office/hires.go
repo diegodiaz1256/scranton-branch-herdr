@@ -178,7 +178,7 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 				continue
 			}
 			if req.Model == "" && (req.Kind == "" || req.Kind == "claude") {
-				req.Model = off.Model
+				req.Model = officeModel(h, "claude")
 			}
 			if who == off.Orchestrator && auto {
 				res, err := startHire(c, h, req, sbBin)

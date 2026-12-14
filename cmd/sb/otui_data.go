@@ -41,7 +41,8 @@ type tuiData struct {
 	Schedules   []office.Schedule
 	Temps       []office.Temp
 	TempMax     int
-	Paused      bool // the whole office
+	Paused      bool                // the whole office
+	Live        map[string][]string // what panes show now (the selected agent's; all on the wall)
 }
 
 // todayUSD is the office's spend today.
@@ -80,6 +81,8 @@ type loader struct {
 	tasksAt   time.Time
 	screenAt  time.Time
 	last      tuiData
+	wall      atomic.Bool // read every agent's screen
+	screen    atomic.Bool // read the selected one's
 	stale     atomic.Bool // tasks.json was just changed: read it now
 }
 
@@ -129,6 +132,12 @@ func (l *loader) load(sel string) tuiData {
 	}
 	d.Conns, _ = office.LoadConnectors(h)
 	d.ConnStates = loadConnStates(h, d.Conns)
+	d.Live = map[string][]string{}
+	for _, r := range d.Rows {
+		if r.Live && (l.wall.Load() || l.screen.Load() && r.Name == sel) {
+			d.Live[r.Name] = paneScreen(c, r.Pane)
+		}
+	}
 	// Engines without hooks report nothing: the tail of the selected
 	// agent's screen instead (one pane read every 2s).
 	for _, r := range d.Rows {

@@ -284,18 +284,41 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 		if on > 0 {
 			return itoa(on), false
 		}
+	case navSetup:
+		if n := m.setupMissing(); n > 0 {
+			return itoa(n), true
+		}
 	}
 	return "", false
 }
 
 func (m *tuiModel) sidebar(x0, y0, w, h int) []string {
 	inner := w - 2
-	step := 1
-	if h-2 >= 2*nNav+2 {
+	step, heads := 1, false
+	switch { // with room: the groups' names, else a blank between entries
+	case h-2 >= nNav+2*len(navGroups)+2 && inner >= 14:
+		heads = true
+	case h-2 >= 2*nNav+2:
 		step = 2
 	}
 	var body []string
-	for i := 0; i < nNav; i++ {
+	var order []int
+	for gi, g := range navGroups {
+		for j, n := range g.navs {
+			if j == 0 && heads {
+				n += (gi + 1) * 100 // a heading comes first
+			}
+			order = append(order, n)
+		}
+	}
+	for _, i := range order {
+		if i >= 100 {
+			if len(body) > 0 {
+				body = append(body, "")
+			}
+			body = append(body, stFaint.Render(" "+navGroups[i/100-1].name))
+			i %= 100
+		}
 		it := navItems[i]
 		badge, hot := m.navBadge(i)
 		var s string
@@ -407,7 +430,12 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 			b = []key.Binding{kb("o", "start the orchestrator"), kb("a", "hire")}
 			break
 		}
-		b = []key.Binding{kb("⏎", "focus"), kb("m", "message"), kb("t", "steer"), kb("h", "halt"), kb("i", "inbox"), kb("r", "restart"), kb("f", "fire"), kb("a", "hire")}
+		b = []key.Binding{kb("⏎", "go there"), kb("e", "edit"), kb("w", "all screens"), kb("←→", "screen/info/prompt"), kb("z", "full size"), kb("m", "message"), kb("a", "hire"), kb("r", "restart"), kb("h", "halt"), kb("i", "inbox"), kb("f", "fire")}
+		if m.wall {
+			b = []key.Binding{kb("←→↑↓", "agent"), kb("⏎", "go there"), kb("w", "list"), kb("z", "full size"), kb("m", "message"), kb("e", "edit")}
+		} else if m.zoom {
+			b = []key.Binding{kb("←→", "screen/info/prompt"), kb("↑↓", "agent"), kb("z", "back"), kb("⏎", "go there"), kb("m", "message"), kb("e", "edit")}
+		}
 	case navActivity:
 		b = []key.Binding{kb("⏎", "focus agent"), kb("m", "message it")}
 	case navConvs:
@@ -435,6 +463,8 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		b = []key.Binding{kb("n", "add"), kb("e", "edit"), kb("g", "grants"), kb("t", "test"), kb("d", "remove"), kb("v", "catalog")}
 	case navSkills:
 		b = []key.Binding{kb("n", "add"), kb("e", "agents"), kb("d", "remove"), kb("⏎", "read")}
+	case navSetup:
+		b = []key.Binding{kb("⏎", "edit or install"), kb("R", "look again")}
 	case navSchedules:
 		b = []key.Binding{kb("n", "new"), kb("e", "edit"), kb("p", "pause"), kb("r", "run now"), kb("d", "remove"), kb("⏎", "details")}
 	}
@@ -470,6 +500,8 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 		out = m.viewConns(x0, y0, w, h)
 	case navSkills:
 		out = m.viewSkills(x0, y0, w, h)
+	case navSetup:
+		out = m.viewSetup(x0, y0, w, h)
 	default:
 		out = m.viewAgents(x0, y0, w, h)
 	}
@@ -600,10 +632,16 @@ func (m *tuiModel) viewAgents(x0, y0, w, h int) []string {
 		h--
 	}
 	rows := m.d.Rows
+	if m.wall && len(rows) > 0 {
+		return append(out, m.viewWall(x0, y0, w, h)...)
+	}
+	if m.zoom && m.selRow() != nil {
+		return append(out, m.agentDetailPanel(x0, y0, w, h)...)
+	}
 	rw, dw, rh, dh := w, 0, h, 0
 	side := w >= 104
 	if side {
-		dw = clampInt(w*40/100, 42, 64)
+		dw = clampInt(w*50/100, 42, 100)
 		rw = w - dw
 	} else {
 		rh = min(len(rows)+4, max(h*45/100, 7))
@@ -795,7 +833,13 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 		halt = "Unhalt"
 	}
 	btns, zs := flowButtons([]btnSpec{{"⏎", "Focus", "btn:enter", true}, {"m", "Message", "btn:m", false}, {"t", "Steer", "btn:t", false},
-		{"h", halt, "btn:h", false}, {"e", "Edit", "btn:e", false}, {"r", "Restart", "btn:r", false}, {"i", "Inbox", "btn:i", false}, {"f", "Fire", "btn:f", false}}, cw)
+		{"h", halt, "btn:h", false}, {"e", "Edit", "btn:e", false}, {"A", "May use", "btn:A", false}, {"r", "Restart", "btn:r", false}, {"i", "Inbox", "btn:i", false}, {"f", "Fire", "btn:f", false}}, cw)
+	if h < 16 && len(btns) > 1 { // a short panel is for the screen: : has the rest
+		btns = btns[:1]
+		for len(zs) > 0 && zs[len(zs)-1].line > 0 {
+			zs = zs[:len(zs)-1]
+		}
+	}
 	room := h - 2 - len(btns) - 1
 	// Recent activity fills what is left.
 	var recent []string
@@ -817,6 +861,23 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 			body = append(body, l)
 		}
 	}
+	// Its tabs; the screen when it runs, unless another was asked for.
+	scr := m.d.Live[r.Name]
+	head := m.tabLine(x0+2, y0+1)
+	if cw-vw(head) > 14 {
+		head += fit(pill(state)+" "+doing, cw-vw(head))
+	}
+	switch {
+	case m.tab == tabPrompt:
+		body = m.promptLines(r.Name, cw)
+		m.promptTop = clampInt(m.promptTop, 0, max(len(body)-max(room-1, 1), 0))
+		body = body[m.promptTop:]
+	case m.tab == tabScreen && len(scr) > 0:
+		body = screenTail(scr, cw, max(room-1, 1))
+	case m.tab == tabScreen && !r.Live:
+		body = append([]string{stDim.Render("Stopped: r starts it, session resumed.")}, body...)
+	}
+	body = append([]string{head}, body...)
 	if len(body) > room {
 		body = body[:max(room, 0)]
 	}

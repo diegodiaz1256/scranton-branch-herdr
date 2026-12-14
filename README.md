@@ -63,12 +63,24 @@ sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
 ```
 
-**Editing an agent.** `e` in the Agents view, or `sb edit <name> [--role]
-[--goal] [--model] [--kind] [--cwd] [--auto=true|false]`. An idle agent
-restarts with the change and keeps its session; another engine or folder
-starts a new one. A busy agent keeps the change for its next start. The name
-cannot change (it is its folder, address and branch). `,` edits the office:
-project folder, hires without asking, daily spending caps.
+**Editing an agent.** `Alt+e` in its pane, `e` in the Agents view, `E` from
+any view, or `sb edit <name>` (`-h` lists the flags). Engine, model (a list per
+engine, `sb models`; any other name works), effort, permissions (asks, edits
+without asking, never asks: the sandbox and the guard stay on in all three),
+blocked tools, goal, your own instructions, other folders it may write in, and
+its folder. `A` gives or takes connectors and skills. An idle agent restarts
+with the change and keeps its session; another engine or folder starts a new
+one. A busy agent keeps the change for its next start. The name cannot change
+(it is its folder, address and branch).
+
+**Seeing them work.** In Agents the panel shows the selected agent's screen,
+live. `←→` switch to its info and to its role prompt as sent, `z` shows the
+panel alone, and `w` shows every agent's screen at once.
+
+**Setup (`,`).** The office's settings (house rules for every agent, project
+folder, hires, spending caps, long notes) and what this machine has or lacks:
+sandbox, MemPalace, shortcuts, sidebar, engines. Enter on a missing one opens
+a tab that runs its install command, after showing it to you.
 
 **Worktree per agent.** `--worktree` (also `worktree: true` in the
 orchestrator's `hire_request`, a y/N question in the interactive hire and
@@ -402,6 +414,7 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+h | halt / unhalt the focused agent |
 | Alt+i | inbox (focused agent, or yours) |
 | Alt+a | hire an agent |
+| Alt+e | edit the focused agent (or pick one) |
 | Alt+u | open / switch office |
 | Alt+q | manage popup (same views as the dashboard) |
 

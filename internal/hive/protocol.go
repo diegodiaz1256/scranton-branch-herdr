@@ -203,6 +203,12 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 	if r.Goal != "" {
 		lines = append(lines, "Standing goal: "+r.Goal)
 	}
+	if s := h.Office().Instructions; s != "" {
+		lines = append(lines, "HOUSE RULES from the human, for everyone: "+s)
+	}
+	if r.Instructions != "" {
+		lines = append(lines, "INSTRUCTIONS from the human, for you: "+r.Instructions)
+	}
 	lines = append(lines,
 		"Hive mail: handle it oldest first, one step per message. If two messages are about the same thing, the later one wins; a cancel never reverts finished or approved work without asking.",
 		"Write in the language of whoever wrote to you. A summary in this terminal is one line.",

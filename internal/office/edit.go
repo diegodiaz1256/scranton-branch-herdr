@@ -1,7 +1,7 @@
 package office
 
-// Editing an agent after it was hired: role, goal, model, engine, folder and
-// permission mode. The change is kept in its launch spec and role.json, and
+// Editing an agent after it was hired: role, goal, instructions, engine, model,
+// effort, permissions and folders. The change is kept in its launch spec and role.json, and
 // reaches the CLI on its next start (a running one is started again).
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,13 +19,39 @@ import (
 )
 
 // AgentEdit is what the human can change. The name is not here: it is the
-// agent's folder, mail address and branch.
+// agent's folder, mail address and branch. Blocked and Folders are comma
+// separated lists, as typed.
 type AgentEdit struct {
-	Role, Goal, Model, Kind, Cwd string
-	Auto                         bool
+	Role, Goal, Instructions string
+	Kind, Model, Effort      string
+	Perm                     string // PermAsk, PermEdits, PermNever
+	Blocked, Folders, Cwd    string
 }
 
 var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$`)
+
+func isFolder(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// CleanText is hive.Clean for a text of several lines.
+func CleanText(s string, n int) string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
+		out = append(out, strings.TrimRight(hive.Clean(l, n), " "))
+	}
+	r := []rune(strings.TrimSpace(strings.Join(out, "\n")))
+	return string(r[:min(len(r), n)])
+}
+
+// blockTools adds the human's blocked tools to Claude's settings.
+func blockTools(settings map[string]any, tools []string) {
+	if p, ok := settings["permissions"].(map[string]any); ok {
+		d, _ := p["deny"].([]string)
+		p["deny"] = append(append([]string{}, d...), tools...)
+	}
+}
 
 // agentSpec is name's launch spec, or one rebuilt from its role (an agent
 // hired before specs existed).
@@ -38,7 +65,7 @@ func agentSpec(h *hive.Hive, name string) (*LaunchSpec, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	o := HireOpts{Name: name, Kind: r.Kind, Role: r.Role, Goal: r.Goal, Cwd: r.Cwd, Orchestrator: r.Orchestrator, Auto: r.Auto, Args: r.Args, Unsafe: r.Sandbox == "none"}
+	o := HireOpts{Name: name, Kind: r.Kind, Role: r.Role, Goal: r.Goal, Cwd: r.Cwd, Orchestrator: r.Orchestrator, Auto: r.Auto, Args: r.Args, Instructions: r.Instructions, Unsafe: r.Sandbox == "none"}
 	if r.Orchestrator {
 		o.Model = h.Office().Model
 	}
@@ -52,7 +79,12 @@ func CurrentEdit(h *hive.Hive, name string) (AgentEdit, error) {
 		return AgentEdit{}, err
 	}
 	o := s.Opts
-	return AgentEdit{Role: o.Role, Goal: o.Goal, Model: o.Model, Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Auto: o.Auto}, nil
+	e := AgentEdit{Role: o.Role, Goal: o.Goal, Instructions: o.Instructions, Model: o.Model, Effort: o.Effort, Perm: o.Perm,
+		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", ")}
+	if o.Auto {
+		e.Perm = PermNever
+	}
+	return e, nil
 }
 
 // SaveEdit keeps e for name's next start. moved: it needs a new pane (and a
@@ -64,12 +96,17 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 		return false, false, err
 	}
 	was, _ := CurrentEdit(h, name)
-	e.Model, e.Kind, e.Cwd = strings.TrimSpace(e.Model), strings.TrimSpace(e.Kind), strings.TrimSpace(e.Cwd)
+	for _, p := range []*string{&e.Model, &e.Kind, &e.Cwd, &e.Effort, &e.Blocked, &e.Folders} {
+		*p = strings.TrimSpace(*p)
+	}
 	if e.Role != was.Role {
 		e.Role = hive.Clean(strings.TrimSpace(e.Role), 80)
 	}
 	if e.Goal != was.Goal {
-		e.Goal = hive.Clean(strings.TrimSpace(e.Goal), 2000)
+		e.Goal = CleanText(e.Goal, 2000)
+	}
+	if e.Instructions != was.Instructions {
+		e.Instructions = CleanText(e.Instructions, 8000)
 	}
 	if e.Cwd != was.Cwd {
 		if s.Opts.Orchestrator {
@@ -95,6 +132,28 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 		if e.Model == was.Model {
 			e.Model = "" // the other engine's
 		}
+		if !slices.Contains(Efforts(e.Kind), e.Effort) {
+			e.Effort = ""
+		}
+	}
+	if e.Effort != "" && e.Effort != was.Effort && !slices.Contains(Efforts(e.Kind), e.Effort) {
+		return false, false, fmt.Errorf("effort %q: %s", e.Effort, orDefault(strings.Join(Efforts(e.Kind), ", "), e.Kind+" has none"))
+	}
+	if e.Perm != PermAsk && e.Perm != PermEdits && e.Perm != PermNever {
+		return false, false, fmt.Errorf("permissions %q: empty (it asks), %s or %s", e.Perm, PermEdits, PermNever)
+	}
+	blocked, err := ParseTools(e.Blocked)
+	if err != nil {
+		return false, false, err
+	}
+	folders := s.Opts.Folders
+	if e.Folders != was.Folders {
+		if folders, err = ParseFolders(h, name, e.Folders); err != nil {
+			return false, false, err
+		}
+	}
+	if e.Model != "" && !TakesModel(e.Kind) {
+		return false, false, fmt.Errorf("%s takes its model from its own config, not from sb", e.Kind)
 	}
 	if e.Model != "" && e.Model != was.Model && !modelRe.MatchString(e.Model) {
 		return false, false, fmt.Errorf("model %q: a model name or alias, without spaces", e.Model)
@@ -108,21 +167,25 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	}
 	moved = e.Kind != was.Kind || canonPath(e.Cwd) != canonPath(was.Cwd)
 	o := &s.Opts
-	o.Role, o.Goal, o.Model, o.Auto = e.Role, e.Goal, e.Model, e.Auto
+	o.Role, o.Goal, o.Instructions, o.Model, o.Effort = e.Role, e.Goal, e.Instructions, e.Model, e.Effort
+	o.Auto, o.Perm, o.Blocked, o.Folders = e.Perm == PermNever, "", blocked, folders
+	if e.Perm == PermEdits {
+		o.Perm = PermEdits
+	}
 	if moved {
 		if e.Kind != was.Kind {
 			o.Args = nil // the other engine's flags
 		}
 		o.Kind, o.Cwd, o.Worktree = e.Kind, e.Cwd, false
 		s.Fresh = true
-	} else if e.Role != was.Role || e.Goal != was.Goal {
+	} else if e.Role != was.Role || e.Goal != was.Goal || e.Instructions != was.Instructions {
 		s.Reprompt = e.Kind != "claude" // claude takes it as a flag
 	}
 	r, err := h.Role(name)
 	if err != nil {
 		return false, false, err
 	}
-	r.Role, r.Goal, r.Kind, r.Cwd, r.Auto, r.Args, r.Sandbox = o.Role, o.Goal, e.Kind, e.Cwd, o.Auto, o.Args, mode
+	r.Role, r.Goal, r.Kind, r.Cwd, r.Auto, r.Args, r.Sandbox, r.Instructions = o.Role, o.Goal, e.Kind, e.Cwd, o.Auto, o.Args, mode, o.Instructions
 	if err := h.EnsureAgent(*r); err != nil {
 		return false, false, err
 	}
@@ -132,7 +195,7 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	if err := SaveSpec(h, s); err != nil {
 		return false, false, err
 	}
-	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "cwd": e.Cwd, "auto": o.Auto})
+	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": orDefault(e.Perm, "ask"), "blocked": o.Blocked, "folders": o.Folders})
 	return true, moved, nil
 }
 

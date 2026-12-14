@@ -171,6 +171,14 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 				return m.agentAction("enter", *r)
 			}
 		}
+	case "atab":
+		m.tab, m.promptTop = clampInt(i, 0, nAgentTabs-1), 0
+	case "setup":
+		if again := m.sel[navSetup] == i; again || double {
+			cmd, _ := m.setupKey("enter")
+			return cmd
+		}
+		m.sel[navSetup] = i
 	case "btn":
 		if r := m.selRow(); r != nil {
 			return m.agentAction(rest, *r)

@@ -142,12 +142,14 @@ La primera vez, Claude pregunta si confías en la carpeta del proyecto.
 | `Alt+d` | panel de la oficina |
 | `Alt+1`…`9` | ir al agente 1…9; si está parado, lo arranca |
 | `Alt+a` | contratar un agente |
+| `Alt+e` | editar el agente que tienes delante |
 | `Alt+u` | abrir o cambiar de oficina |
 | `Alt+x` | todas las acciones |
 | `Alt+k` | todos los atajos |
 
-Dentro del panel: `e` edita el agente elegido, `,` los ajustes de la oficina
-y `?` la ayuda.
+Dentro del panel: `w` muestra la pantalla de todos los agentes a la vez, `e`
+edita el agente elegido, `,` abre los ajustes y lo que falta por instalar, y
+`?` la ayuda.
 
 ## Traer tus oficinas del otro equipo
 
@@ -172,7 +174,8 @@ correo y la memoria de la oficina; trátalo como privado.
 
 ## Opcional: buscar en la memoria por significado
 
-Sin esto, la búsqueda es por palabras.
+Sin esto, la búsqueda es por palabras. Lo más fácil es hacerlo desde el
+panel: `Alt+d`, `,` (Setup), elige «Search by meaning» y pulsa Enter. A mano:
 
 ```sh
 sudo apt install -y pipx

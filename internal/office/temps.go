@@ -220,7 +220,7 @@ func checkJob(h *hive.Hive, job *TempJob, owner string) error {
 	}
 	job.Kind = orDefault(job.Kind, "claude")
 	if job.Model == "" && job.Kind == "claude" {
-		job.Model = off.Model
+		job.Model = officeModel(h, "claude")
 	}
 	if job.Cwd != "" && from == "" {
 		return agentCwdAllowed(h, off.Project, job.Cwd, "worker")

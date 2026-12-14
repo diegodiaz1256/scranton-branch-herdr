@@ -97,6 +97,8 @@ type Office struct {
 	// What hires asked by the orchestrator inherit from it.
 	Model string `json:"model,omitempty"`
 	Auto  bool   `json:"auto,omitempty"`
+	// Instructions: the human's house rules, in every agent's role prompt.
+	Instructions string `json:"instructions,omitempty"`
 	// StallSeconds: how long the floor may sit quiet with work open before
 	// the office nudges (0: 60s; negative: never). SB_STALL_SECS overrides.
 	StallSeconds int `json:"stallSeconds,omitempty"`
@@ -183,7 +185,9 @@ type Role struct {
 	Sandbox      string   `json:"sandbox"` // claude-native | bwrap | seatbelt | none
 	Auto         bool     `json:"auto,omitempty"`
 	Args         []string `json:"args,omitempty"`
-	CreatedAt    string   `json:"created_at"`
+	// Instructions: the human's own words, added to the role prompt.
+	Instructions string `json:"instructions,omitempty"`
+	CreatedAt    string `json:"created_at"`
 }
 
 func (h *Hive) Role(name string) (*Role, error) {
@@ -251,6 +255,9 @@ func identityMD(r Role) string {
 	}
 	if r.Goal != "" {
 		fmt.Fprintf(&b, "Standing goal: %s\n\n", r.Goal)
+	}
+	if r.Instructions != "" {
+		fmt.Fprintf(&b, "Instructions: %s\n\n", r.Instructions)
 	}
 	fmt.Fprintf(&b, "Engine: %s. Works in: %s.\n", r.Kind, r.Cwd)
 	return b.String()

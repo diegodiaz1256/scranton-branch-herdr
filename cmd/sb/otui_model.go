@@ -41,13 +41,41 @@ const (
 	navConns
 	navSkills
 	navSchedules
+	navSetup
 	nNav
 )
 
 var navItems = [nNav]struct{ icon, name string }{
 	{"◉", "Agents"}, {"≋", "Activity"}, {"✉", "Conversations"}, {"≡", "Tasks"}, {"▤", "Deliverables"},
 	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"}, {"✦", "Skills"},
-	{"◷", "Schedules"},
+	{"◷", "Schedules"}, {"◫", "Setup"},
+}
+
+// navGroups is the sidebar's order: what belongs together is together. Tab
+// follows it too.
+var navGroups = []struct {
+	name string
+	navs []int
+}{
+	{"Team", []int{navAgents, navActivity, navConvs}},
+	{"Work", []int{navTasks, navDelivs, navSchedules}},
+	{"Staff and money", []int{navHires, navCost}},
+	{"Know-how", []int{navMemory, navConns, navSkills}},
+	{"This office", []int{navSetup}},
+}
+
+// navStep is the view d places after (before) nav in the sidebar.
+func navStep(nav, d int) int {
+	var all []int
+	for _, g := range navGroups {
+		all = append(all, g.navs...)
+	}
+	for i, n := range all {
+		if n == nav {
+			return all[(i+d+len(all))%len(all)]
+		}
+	}
+	return navAgents
 }
 
 // zone is a clickable rectangle of the last frame.
@@ -155,6 +183,12 @@ type tuiModel struct {
 
 	jobs jobs
 
+	// Agents: the panel's tab, the panel alone (zoom), every screen at once
+	// (wall, wallCols wide), the prompt's scroll.
+	tab, wallCols, promptTop int
+	zoom, wall               bool
+	machine                  []setupItem // Setup: what checkMachine found
+
 	// Skills (otui_skills.go).
 	sk skillsView
 }
@@ -196,6 +230,9 @@ func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { r
 
 func (m *tuiModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.reload(), tick()}
+	if !m.solo {
+		cmds = append(cmds, m.checkSetup())
+	}
 	if m.mode != "" {
 		cmds = append(cmds, m.start(m.mode, m.target))
 	} else if m.h == nil && m.c != nil {
@@ -219,6 +256,8 @@ func (m *tuiModel) reload() tea.Cmd {
 	if r := m.selRow(); r != nil {
 		sel = r.Name
 	}
+	m.ld.wall.Store(m.nav == navAgents && m.wall)
+	m.ld.screen.Store(m.nav == navAgents)
 	return m.ld.loadCmd(m.gen, sel)
 }
 
@@ -261,6 +300,8 @@ func (m *tuiModel) listLen(nav int) int {
 		return len(m.sk.list)
 	case navSchedules:
 		return len(m.d.Schedules)
+	case navSetup:
+		return len(m.setupItems())
 	}
 	return 0
 }
@@ -295,6 +336,19 @@ func (m *tuiModel) moveSel(d int) {
 		}
 		m.sel[navDelivs] += d
 		m.prevTop = 0
+	case navAgents:
+		if m.zoom && m.tab == tabPrompt {
+			m.promptTop = max(m.promptTop+d, 0)
+			return
+		}
+		if m.wall && (d == 1 || d == -1) {
+			d *= max(m.wallCols, 1)
+			if n := m.sel[navAgents] + d; n < 0 || n >= len(m.d.Rows) {
+				return
+			}
+		}
+		m.sel[navAgents] += d
+		m.promptTop = 0
 	default:
 		m.sel[m.nav] += d
 	}
@@ -315,6 +369,9 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 	}
 	if m.nav == navSkills {
 		m.loadSkills()
+	}
+	if m.nav == navSetup {
+		return m.checkSetup()
 	}
 	if m.nav == navMemory && !m.memLoaded && m.h != nil {
 		m.memLoaded = true
@@ -358,6 +415,12 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 			return tick()
 		}
 		return tea.Batch(m.reload(), tick())
+	case machineMsg:
+		m.machine = msg.items
+		if m.status == "looking again…" {
+			m.status = "up to date"
+		}
+		m.clampSel()
 	case dataMsg:
 		if msg.gen != m.gen {
 			return nil
@@ -642,6 +705,14 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 			m.convOpen, m.prevOpen = false, false
 			return nil
 		}
+		if m.nav == navAgents && (m.zoom || m.wall) {
+			if m.zoom {
+				m.zoom = false
+			} else {
+				m.wall = false
+			}
+			return nil
+		}
 		if m.dash {
 			return nil // the dashboard tab stays open: q closes it
 		}
@@ -653,9 +724,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		m.modal = newMenu("Actions", m.paletteItems())
 		return nil
 	case "tab":
-		return m.setNav((m.nav + 1) % nNav)
+		return m.setNav(navStep(m.nav, 1))
 	case "shift+tab":
-		return m.setNav((m.nav + nNav - 1) % nNav)
+		return m.setNav(navStep(m.nav, -1))
 	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		return m.setNav(int(k[0] - '1'))
 	case "0":
@@ -713,7 +784,9 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 	case "c":
 		return m.setNav(navConns)
 	case ",":
-		m.openSettings()
+		return m.setNav(navSetup)
+	case "E":
+		m.pickAgent("Edit which agent?", func(m *tuiModel, n string) { m.openEdit(n) })
 	case "o":
 		m.status = "starting the orchestrator…"
 		return m.run(func() statusMsg {
@@ -738,8 +811,25 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 	case navAgents:
 		if r := m.selRow(); r != nil {
 			switch k {
-			case "enter", "m", "t", "h", "r", "i", "f", "e":
+			case "enter", "m", "t", "h", "r", "i", "f", "e", "A":
 				return m.agentAction(k, *r), true
+			case "w":
+				m.wall, m.zoom = !m.wall, false
+				return m.reload(), true
+			case "z", " ":
+				m.zoom = !m.zoom
+				if m.zoom {
+					m.wall = false
+				}
+				return nil, true
+			case "left", "right", "l":
+				d := map[string]int{"left": -1, "right": 1, "l": 1}[k]
+				if m.wall {
+					m.sel[navAgents] = clampInt(m.sel[navAgents]+d, 0, len(m.d.Rows)-1)
+				} else {
+					m.tab, m.promptTop = (m.tab+d+nAgentTabs)%nAgentTabs, 0
+				}
+				return nil, true
 			}
 		}
 		if k == "enter" || k == "m" {
@@ -859,6 +949,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		}
 	case navSkills:
 		return m.skillsKey(k)
+	case navSetup:
+		return m.setupKey(k)
 	case navSchedules:
 		return m.schedKey(k)
 	}
@@ -957,6 +1049,8 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 		m.openMessage(name, "")
 	case "e":
 		m.openEdit(name)
+	case "A":
+		m.openAccess(name)
 	case "t":
 		m.openSteer(name)
 	case "h":
@@ -1038,10 +1132,10 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 			m.modal = newText("Request · "+cn, requestText(p))
 			return nil
 		}
-		fields := []field{textField("Role", p.Role, "agent"), selectField("Engine", engineKinds, orDefaultStr(p.Kind, "claude")),
-			textField("Folder", p.Cwd, "office project (~ and relative paths are fine)"), toggleField("Own worktree", p.Worktree, "a git worktree on branch sb/"+name+" (git folders only)")}
+		fields := []field{textField("Role", p.Role, "agent"), engineField(orDefaultStr(p.Kind, "claude")), modelField(orDefaultStr(p.Kind, "claude"), p.Model),
+			textField("Folder", p.Cwd, "office project (~ and relative paths are fine)"), toggleField("Own worktree", p.Worktree, "a git worktree on branch sb/"+name+"/work (git folders only)")}
 		m.modal = newForm("Edit hire request "+cn, fields, func(m *tuiModel, v []string) tea.Cmd {
-			cwd := v[2]
+			cwd := v[3]
 			if cwd != "" {
 				cwd = expandPath(cwd, m.ctx.cwd())
 				if !isDir(cwd) {
@@ -1050,8 +1144,11 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 				}
 			}
 			p2, err := office.EditHire(m.h, name, v[0], v[1], cwd)
-			if err == nil && (v[3] == "y") != p2.Worktree && office.IsGitRepo(orDefaultStr(p2.Cwd, m.h.Office().Project)) {
-				_, err = office.SetHireWorktree(m.h, name, v[3] == "y")
+			if err == nil && v[2] != p2.Model {
+				p2, err = office.SetHireModel(m.h, name, v[2])
+			}
+			if err == nil && (v[4] == "y") != p2.Worktree && office.IsGitRepo(orDefaultStr(p2.Cwd, m.h.Office().Project)) {
+				_, err = office.SetHireWorktree(m.h, name, v[4] == "y")
 			}
 			if err != nil {
 				m.modal.err = "edit: " + err.Error()
@@ -1060,6 +1157,7 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 			m.status = name + " updated: y approves it"
 			return m.reload()
 		})
+		m.modal.named(fEngine).onChange = syncEngine(orDefaultStr(p.Kind, "claude"), p.Model, "")
 		m.modal.ok = "Save"
 	}
 	return nil
@@ -1112,7 +1210,7 @@ var engineKinds = []string{"claude", "codex", "gemini", "opencode", "qwen", "kim
 // openHire opens the hire form.
 func (m *tuiModel) openHire() {
 	fields := []field{textField("Name", "", "a-z, 0-9, _ - (up to 32)"), textField("Role", "", "what it does, e.g. backend dev"),
-		textField("Goal", "", "standing goal (optional)"), selectField("Engine", engineKinds, "claude"),
+		textField("Goal", "", "standing goal (optional)"), engineField("claude"), modelField("claude", ""), effortField(),
 		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>/work")}
 	m.modal = newForm("Hire an agent", fields, func(m *tuiModel, v []string) tea.Cmd {
 		if m.h == nil {
@@ -1124,14 +1222,16 @@ func (m *tuiModel) openHire() {
 			m.modal.focusField(0)
 			return nil
 		}
-		cwd := expandPath(orDefaultStr(v[4], m.ctx.cwd()), m.ctx.cwd())
+		md := m.modal
+		cwd := expandPath(orDefaultStr(md.val(fFolder), m.ctx.cwd()), m.ctx.cwd())
 		if !isDir(cwd) {
-			m.modal.err = cwd + " is not a folder"
-			m.modal.focusField(4)
-			return nil
+			return md.fail(fFolder, cwd+" is not a folder")
 		}
-		o := office.HireOpts{Name: v[0], Role: v[1], Goal: v[2], Kind: v[3], Cwd: cwd, Workspace: m.ctx.WorkspaceID, SbBin: sbBin(), Timeout: 60 * time.Second,
-			Worktree: v[5] == "y" && office.IsGitRepo(cwd)}
+		if !office.EngineInstalled(v[3]) {
+			return md.fail(fEngine, v[3]+" is not installed: the Setup view (,) says how")
+		}
+		o := office.HireOpts{Name: v[0], Role: v[1], Goal: v[2], Kind: v[3], Cwd: cwd, Workspace: m.ctx.WorkspaceID, SbBin: sbBin(), Timeout: 60 * time.Second, Model: md.val(fModel), Effort: md.val(fEffort),
+			Worktree: md.val("Own worktree") == "y" && office.IsGitRepo(cwd)}
 		m.status = "hiring " + o.Name + "…"
 		return m.run(func() statusMsg {
 			res, err := office.Hire(m.c, m.h, o)
@@ -1146,6 +1246,9 @@ func (m *tuiModel) openHire() {
 		})
 	})
 	m.modal.ok = "Hire"
+	m.modal.named(fEngine).onChange = syncEngine("claude", "", "")
+	m.modal.named(fEngine).onChange(m.modal)
+	m.modal.first = strings.Join(m.modal.values(), "\x00")
 }
 
 // delivAction: Enter opens (viewer pane, or the system app for rich
@@ -1209,7 +1312,10 @@ func (m *tuiModel) paletteItems() []menuItem {
 		menuItem{"Next unread message for you", "i", func(m *tuiModel) tea.Cmd { return m.nextUnread() }},
 		menuItem{"New task", "", func(m *tuiModel) tea.Cmd { m.nav = navTasks; m.openTask(nil); return nil }},
 		menuItem{"Remember something", "", func(m *tuiModel) tea.Cmd { m.openRemember(); return nil }},
-		menuItem{"Office settings: project, hires, spending caps", ",", func(m *tuiModel) tea.Cmd { m.openSettings(); return nil }},
+		menuItem{"Edit an agent…", "E", func(m *tuiModel) tea.Cmd { return m.globalKey("E") }},
+		menuItem{"Every agent's screen at once", "1 w", func(m *tuiModel) tea.Cmd { m.setNav(navAgents); m.wall, m.zoom = true, false; return m.reload() }},
+		menuItem{"House rules for every agent", "", func(m *tuiModel) tea.Cmd { m.openRules(); return nil }},
+		menuItem{"Office settings: project, hires, spending caps", "", func(m *tuiModel) tea.Cmd { m.openSettings(); return nil }},
 		menuItem{"Offices: open, create, export, import", "O", func(m *tuiModel) tea.Cmd { return m.globalKey("O") }},
 		menuItem{"Search shared memory", "s", func(m *tuiModel) tea.Cmd { return m.globalKey("s") }},
 		menuItem{"Add a connector", "", func(m *tuiModel) tea.Cmd { m.nav = navConns; m.openConnector(); return nil }},
@@ -1238,7 +1344,8 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 		{"Steer " + cn + " mid-turn", "t", act("t")},
 		{halt + cn, "h", act("h")},
 		{map[bool]string{true: "Resume ", false: "Pause "}[r.Paused] + cn + " (its tools and mail)", "", func(m *tuiModel) tea.Cmd { return m.toggleAgentPause(r) }},
-		{"Edit " + cn + " (role, goal, model, engine, folder)", "e", act("e")},
+		{"Edit " + cn + " (role, engine, model, permissions, instructions)", "e", act("e")},
+		{"What " + cn + " may use (connectors, skills)", "A", act("A")},
 		{"Restart " + cn + " (session)", "r", act("r")},
 		{"Inbox of " + cn, "i", act("i")},
 		{"Fire " + cn, "f", act("f")},
@@ -1256,7 +1363,8 @@ func helpText() []string {
 		"  i                 your next unread message",
 		"  N                 new conversation",
 		"  O                 offices: open, create, close, export, import",
-		"  ,                 office settings: project, hires, spending caps",
+		"  E                 edit an agent, from any view",
+		"  ,                 setup: the office's settings, what is installed and what is not",
 		"  o                 start the orchestrator",
 		"  P                 pause or resume the office (your messages go through)",
 		"  x                 stop every agent",
@@ -1265,7 +1373,9 @@ func helpText() []string {
 		"Agents (right-click a row for its menu)",
 		"  Enter             go to its pane",
 		"  m t               message it · steer it mid-turn",
-		"  e                 edit it: role, goal, model, engine, folder",
+		"  w                 every agent's screen at once (arrows move, Enter goes there)",
+		"  ←→ z              its screen, info or prompt · that alone, full size",
+		"  e A               edit it · the connectors and skills it may use",
 		"  h r               halt or unhalt · restart and resume",
 		"  i f               its inbox · fire it",
 		"",
@@ -1300,8 +1410,11 @@ func helpText() []string {
 
 // navKey is the key of a view in the sidebar.
 func navKey(i int) string {
-	if i == navSchedules {
+	switch i {
+	case navSchedules:
 		return "S"
+	case navSetup:
+		return ","
 	}
 	return itoa((i + 1) % 10)
 }

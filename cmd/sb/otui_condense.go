@@ -28,8 +28,12 @@ func (m *tuiModel) openCondense() {
 		f.hint = hint
 		return f
 	}
-	model := textField("Model", s.Model, "haiku")
-	model.hint = "a claude model name or alias; it spends your tokens"
+	model := modelField("claude", s.Model)
+	model.opts, model.labels = model.opts[1:], model.labels[1:] // it has its own default
+	if s.Model != "" {
+		model.opt--
+	}
+	model.hint = "a small one is enough; it spends your tokens"
 	fs := []field{
 		toggleField("Condense long notes", s.On, "older sections of a long memory.md become one summary; a copy is kept"),
 		model,
