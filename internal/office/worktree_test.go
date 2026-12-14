@@ -26,7 +26,7 @@ func TestWorktreePerAgent(t *testing.T) {
 	if Worktree(h, "jim") != wt || CheckCwd(h, wt, "jim") != nil {
 		t.Fatalf("worktree %s", wt)
 	}
-	if out, _ := exec.Command("git", "-C", wt, "branch", "--show-current").Output(); string(out) != "sb/jim\n" {
+	if out, _ := exec.Command("git", "-C", wt, "branch", "--show-current").Output(); string(out) != "sb/jim/work\n" {
 		t.Fatalf("branch %q", out)
 	}
 	if again, err := AddWorktree(h, "jim", proj); err != nil || again != wt {
@@ -75,17 +75,17 @@ func TestWorktreeBaseRollbackAndForeignBranch(t *testing.T) {
 		t.Fatal(made, err)
 	}
 	m, err := ReadWorktreeMeta(h, "pam")
-	if err != nil || m.BaseSHA != sha || m.BaseBranch != "main" || m.Branch != "sb/pam" {
+	if err != nil || m.BaseSHA != sha || m.BaseBranch != "main" || m.Branch != "sb/pam/work" {
 		t.Fatalf("meta %+v %v", m, err)
 	}
-	if WorktreeBranch(h, "pam") != "sb/pam" {
+	if WorktreeBranch(h, "pam") != "sb/pam/work" {
 		t.Fatal("branch")
 	}
 	rollbackWorktree(h, "pam", made)
 	if _, err := os.Stat(wt); err == nil || Worktree(h, "pam") != "" {
 		t.Fatal("rollback left the worktree")
 	}
-	if out, _ := exec.Command("git", "-C", proj, "branch", "--list", "sb/pam").Output(); len(out) != 0 {
+	if out, _ := exec.Command("git", "-C", proj, "branch", "--list", "sb/pam/work").Output(); len(out) != 0 {
 		t.Fatal("rollback left the new branch")
 	}
 
@@ -101,7 +101,7 @@ func TestWorktreeBaseRollbackAndForeignBranch(t *testing.T) {
 	}
 	// A rollback of that re-hire keeps the branch (it has commits).
 	rollbackWorktree(h, "pam", "branch")
-	if gitT(t, proj, "branch", "--list", "sb/pam") == "" {
+	if gitT(t, proj, "branch", "--list", "sb/pam/work") == "" {
 		t.Fatal("rollback deleted a branch with commits")
 	}
 
@@ -112,7 +112,7 @@ func TestWorktreeBaseRollbackAndForeignBranch(t *testing.T) {
 		t.Fatal("foreign branch accepted:", err)
 	}
 	// A folder that is not a registered worktree is refused, not clobbered.
-	gitT(t, wt, "checkout", "-q", "sb/pam")
+	gitT(t, wt, "checkout", "-q", "sb/pam/work")
 	if err := RemoveWorktree(h, "pam", true); err != nil {
 		t.Fatal(err)
 	}

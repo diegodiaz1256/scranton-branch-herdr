@@ -534,6 +534,6 @@ the inits.
   `memory.md` files (`reflect.ts`, `internal/memory/condense.go`). On by
   default as in the app, with an off switch and settings per office. It uses `claude -p` instead of a hidden terminal, waits a
   day after a failure, and gives up if the agent wrote meanwhile.
-- **Worktree refs.** An agent in a worktree can still move another agent's
-  `sb/` branch. `worktreeGitScope` says what was tried; only a folder per
-  agent (`sb/<name>/work`) would close it.
+- **Worktree refs.** A worktree agent's branch is `sb/<name>/work`: git locks
+  a ref in the folder it sits in, so a folder per agent is what keeps one
+  from moving another's branch (`worktreeGitScope`).

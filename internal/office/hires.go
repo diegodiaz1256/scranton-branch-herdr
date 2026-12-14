@@ -34,7 +34,7 @@ type HireRequest struct {
 	Kind     string `json:"kind"`
 	Cwd      string `json:"cwd"`
 	Model    string `json:"model,omitempty"`
-	Worktree bool   `json:"worktree,omitempty"` // its own git worktree (branch sb/<name>)
+	Worktree bool   `json:"worktree,omitempty"` // its own git worktree (branch sb/<name>/work)
 }
 
 // PendingHire is a request waiting for the human (hive/.hires/<name>.json).

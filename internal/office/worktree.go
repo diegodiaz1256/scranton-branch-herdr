@@ -20,6 +20,9 @@ func WorktreeRoot(h *hive.Hive) string {
 	return filepath.Join(hive.StateBase(), "worktrees", hex.EncodeToString(sum[:8]))
 }
 
+// branchFor is an agent's branch, in a ref folder of its own (worktreeGitScope).
+func branchFor(name string) string { return "sb/" + name + "/work" }
+
 func worktreeMeta(h *hive.Hive, name string) string {
 	return filepath.Join(WorktreeRoot(h), "."+name+".repo")
 }
@@ -47,7 +50,7 @@ func ReadWorktreeMeta(h *hive.Hive, name string) (*WorktreeMeta, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &WorktreeMeta{Branch: "sb/" + name}
+	m := &WorktreeMeta{Branch: branchFor(name)}
 	if t := strings.TrimSpace(string(b)); !strings.HasPrefix(t, "{") {
 		m.Repo = t
 	} else if err := json.Unmarshal(b, m); err != nil {
@@ -97,7 +100,7 @@ func registeredBranch(repo, path string) (string, bool) {
 }
 
 // AddWorktree gives agent name its own worktree of the repository at base
-// on branch sb/<name> (reused when it exists); its path.
+// on branch sb/<name>/work (reused when it exists); its path.
 func AddWorktree(h *hive.Hive, name, base string) (string, error) {
 	p, _, err := addWorktree(h, name, base)
 	return p, err
@@ -111,7 +114,7 @@ func addWorktree(h *hive.Hive, name, base string) (string, string, error) {
 		return "", "", fmt.Errorf("%s is not in a git repository: %w", base, err)
 	}
 	path := filepath.Join(WorktreeRoot(h), name)
-	branch := "sb/" + name
+	branch := branchFor(name)
 	made := ""
 	if br, ok := registeredBranch(repo, path); ok {
 		// An earlier hire's: keep its work, but only on the agent's branch.
@@ -164,6 +167,7 @@ func rollbackWorktree(h *hive.Hive, name, made string) {
 		return
 	}
 	_, _ = git(m.Repo, "worktree", "remove", "--force", filepath.Join(WorktreeRoot(h), name))
+	dropRefsKeep(m.Repo, name)
 	if tip, _ := git(m.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+m.Branch); made == "branch" && tip == m.BaseSHA {
 		_, _ = git(m.Repo, "branch", "-D", m.Branch)
 	}
@@ -179,7 +183,7 @@ func Worktree(h *hive.Hive, name string) string {
 	return path
 }
 
-// RemoveWorktree removes an agent's worktree (its branch sb/<name> stays,
+// RemoveWorktree removes an agent's worktree (its branch sb/<name>/work stays,
 // so committed work is never lost; uncommitted changes refuse unless force).
 func RemoveWorktree(h *hive.Hive, name string, force bool) error {
 	path := Worktree(h, name)
@@ -197,6 +201,7 @@ func RemoveWorktree(h *hive.Hive, name string, force bool) error {
 	if _, err := git(m.Repo, args...); err != nil {
 		return err
 	}
+	dropRefsKeep(m.Repo, name)
 	_ = os.Remove(worktreeMeta(h, name))
 	return nil
 }
@@ -214,7 +219,7 @@ func WorktreeBranch(h *hive.Hive, name string) string {
 	if m, err := ReadWorktreeMeta(h, name); err == nil {
 		return m.Branch
 	}
-	return "sb/" + name
+	return branchFor(name)
 }
 
 // IsGitRepo: is dir inside a git repository with at least one commit (so a
@@ -241,48 +246,83 @@ func SetHireWorktree(h *hive.Hive, name string, on bool) (*PendingHire, error) {
 	return p, nil
 }
 
-// worktreeGitScope: what a sandboxed agent working in a linked worktree on
-// branch sb/<name> must write for `git add` and `git commit` there, and
-// what in its worktree's git folder stays read-only. Everything else in
-// the repository's common git folder (hooks, config, info, other refs,
+// refsKeep holds an agent's ref folder open: when `git gc` packs the refs it
+// deletes folders left empty, and the running agent's sandbox would lose its
+// bind. git ignores a dot file and a *.lock among the refs.
+const refsKeep = ".sb-keep.lock"
+
+// agentRefs are the folders with the agent's branches and their reflogs.
+func agentRefs(common, name string) (refs, logs string) {
+	return filepath.Join(common, "refs", "heads", "sb", name), filepath.Join(common, "logs", "refs", "heads", "sb", name)
+}
+
+// commonDir is the git folder all worktrees of dir's repository share.
+func commonDir(dir string) (string, error) {
+	out, err := git(dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(out) {
+		out = filepath.Join(dir, out)
+	}
+	return canonPath(out), nil
+}
+
+// dropRefsKeep lets git clean the agent's ref folders up again.
+func dropRefsKeep(repo, name string) {
+	if common, err := commonDir(repo); err == nil {
+		refs, logs := agentRefs(common, name)
+		for _, d := range []string{refs, logs} {
+			_ = os.Remove(filepath.Join(d, refsKeep))
+			_ = os.Remove(d) // only when empty
+		}
+	}
+}
+
+// worktreeGitScope: what sandboxed agent name, working in its own worktree,
+// must write for `git add` and `git commit` there, and what in its
+// worktree's git folder stays read-only. Everything else in the
+// repository's common git folder (hooks, config, info, other refs,
 // packed-refs) stays read-only, as the sandbox's read-only root leaves it.
 //
-// refs/heads/sb/ is open as a whole, so an agent in a worktree could move
-// another sb/ branch (never one outside sb/). It cannot be narrowed to the
-// agent's own ref while the branch is called sb/<name>; each way was tried
-// under bwrap (git 2.34):
-//   - only the file refs/heads/sb/<name>: git creates <name>.lock beside it
-//     and renames it over the ref, so it needs the folder ("Unable to create
-//     …lock: Read-only file system"); opening the lock file too needs it to
-//     exist, and then git takes the ref for locked;
-//   - the folder open and the other agents' refs bound read-only on top: the
-//     kernel drops such a bind when the other agent's next commit renames its
-//     own ref, and from then on the ref is open again.
-//
-// A folder per agent (branch sb/<name>/work) does hold, but renames every
-// agent's branch. A moved branch can be put back from the other worktree's
-// own reflog (its HEAD), which only that agent writes.
-func worktreeGitScope(cwd string) (writable, readOnly []string) {
-	out, err := exec.Command("git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--git-common-dir", "--abbrev-ref", "HEAD").Output()
+// git locks a ref with a file beside it, so a commit needs the ref's folder.
+// That is why an agent's branch is sb/<name>/work: the folder is its own and
+// it can move nobody else's branch. Which folder is opened comes from the
+// agent's name and sb's own record, never from what the worktree says (its
+// HEAD and .git file are the agent's to write).
+func worktreeGitScope(h *hive.Hive, name, cwd string) (writable, readOnly []string) {
+	wt := Worktree(h, name)
+	if wt == "" || !hive.NameRe.MatchString(name) {
+		return nil, nil
+	}
+	wt = canonPath(wt)
+	if c := canonPath(cwd); c != wt && !strings.HasPrefix(c, wt+string(filepath.Separator)) {
+		return nil, nil // it works elsewhere: nothing opened
+	}
+	m, err := ReadWorktreeMeta(h, name)
 	if err != nil {
 		return nil, nil
 	}
-	f := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(f) != 3 {
+	common, err := commonDir(m.Repo)
+	if err != nil {
 		return nil, nil
 	}
-	gitDir, common, branch := f[0], f[1], f[2]
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(cwd, common)
+	gitDir, err := git(wt, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, nil
 	}
-	gitDir, common = canonPath(gitDir), canonPath(common)
-	if gitDir == common || !strings.HasPrefix(branch, "sb/") {
-		return nil, nil // the main checkout, or not an sb branch: nothing opened
+	gitDir = canonPath(gitDir)
+	back, err := os.ReadFile(filepath.Join(gitDir, "gitdir"))
+	if err != nil || filepath.Dir(gitDir) != filepath.Join(common, "worktrees") ||
+		canonPath(filepath.Dir(strings.TrimSpace(string(back)))) != wt {
+		return nil, nil // its .git file names another worktree's git folder
 	}
-	refs := filepath.Join(common, "refs", "heads", "sb")
-	logs := filepath.Join(common, "logs", "refs", "heads", "sb")
+	refs, logs := agentRefs(common, name)
 	for _, d := range []string{refs, logs} {
 		_ = os.MkdirAll(d, 0o755) // a bind needs it there
+		if f, err := os.OpenFile(filepath.Join(d, refsKeep), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
+			f.Close()
+		}
 	}
 	// Files git reads from the worktree's own git folder that would point
 	// it (or the human's git, later) elsewhere: never the agent's to change.

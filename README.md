@@ -43,7 +43,7 @@ sb office new acme --project ~/project   # an office (its own hive), god starts
 sb hire jim --role "backend dev"         # works in the office's project
 sb hire bob --role reviewer --cwd ~/other-repo
 sb hire pam --kind codex --role tester   # any herdr agent kind
-sb hire kim --worktree --role "feature X" # its own git worktree, branch sb/kim
+sb hire kim --worktree --role "feature X" # its own git worktree, branch sb/kim/work
 sb steer jim "use postgres, not sqlite"  # a note mid-turn (before its mail)
 sb halt jim                              # end its current turn; it stays up
 sb unhalt jim                            # lift your halt (not the cost breaker's)
@@ -62,10 +62,10 @@ sb stop-all                              # stop every agent; data stays
 orchestrator's `hire_request`, a y/N question in the interactive hire and
 in the hire review's `e` edit, `sb hires edit <name> --worktree on|off`)
 gives the agent its own `git worktree` of the folder's repository, on branch
-`sb/<name>` from the project's current HEAD (branch and commit are recorded),
+`sb/<name>/work` from the project's current HEAD (branch and commit are recorded),
 outside both the hive and the project; the agent works there. Only offered
 when the folder is a git repository with a commit. A re-hire reuses the
-registered worktree on `sb/<name>` (a checkout on another branch, or a stray
+registered worktree on `sb/<name>/work` (a checkout on another branch, or a stray
 folder at that path, is refused). If the agent fails to start, a worktree
 made for it is removed again, and its new branch too. Firing keeps the
 worktree unless asked (`--remove-worktree`, or y in the fire popup);
@@ -74,10 +74,9 @@ never deleted. `sb manage` shows the branch in the task column. herdr's own
 `worktree.*` API opens a workspace per worktree, which does not fit agents
 that live as panes in the office's workspace, so sb runs `git worktree`
 itself.
-A worktree agent can commit only to branches under `sb/`: hooks, config and
-every other ref of the repository stay read-only. It could still move another
-agent's `sb/` branch, because git locks a ref in the folder it sits in
-(`worktreeGitScope` has the details).
+A worktree agent can commit only to branches under `sb/<name>/`, its own:
+hooks, config and every other ref of the repository, other agents' branches
+included, stay read-only (`worktreeGitScope` has the details).
 
 ### Offices
 

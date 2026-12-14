@@ -35,14 +35,14 @@ check "an office with nothing scheduled has no clock" "[ \"$(clocks)\" = 0 ]"
 P god 'MCP temp_request {"objective":"write notes.md","id":"notes","name":"notes"}'
 check "temp request waits for the human" "$SB hires list | grep -q '^worker-notes .*from god' && ! [ -d $H/agents/worker-notes ]"
 $SB hires approve worker-notes >/dev/null
-check "approved temp runs on its own branch" "git branch --list 'sb/worker-notes' | grep -q worker-notes && $SB temp list | grep -q '^worker-notes'"
+check "approved temp runs on its own branch" "git branch --list 'sb/worker-notes/work' | grep -q worker-notes && $SB temp list | grep -q '^worker-notes'"
 # sb route stands for the plugin's event hook: the plugin is not linked here.
 check "its job woke it" "until_ 15 '$SB route >/dev/null; grep -q \"PROMPT .hive mail.*notes\" $(log worker-notes)'"
 for _ in 1 2 3; do $SB route >/dev/null; done; sleep 1
 check "a temp at work: one clock, however many passes" "[ \"$(clocks)\" = 1 ]"
 ID=$(grep -ho '"id": *"[^"]*"' "$H"/agents/worker-notes/inbox/*.json | head -1 | cut -d'"' -f4)
 P worker-notes "MCP hive_reply {\"in_reply_to\":\"$ID\",\"body\":\"notes.md is ready\"}"
-check "done: archived by the office, mail kept, branch kept" "until_ 75 '[ ! -d $H/agents/worker-notes ]' && ls -d $H/archive/worker-notes-* >/dev/null && git branch --list 'sb/worker-notes' | grep -q worker-notes"
+check "done: archived by the office, mail kept, branch kept" "until_ 75 '[ ! -d $H/agents/worker-notes ]' && ls -d $H/archive/worker-notes-* >/dev/null && git branch --list 'sb/worker-notes/work' | grep -q worker-notes"
 check "god has the result" "mail god | grep -q 'notes.md is ready'"
 
 P god 'MCP archive_request {"agent":"jim","reason":"no more work"}'

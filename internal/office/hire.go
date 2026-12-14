@@ -35,7 +35,7 @@ type HireOpts struct {
 	SbBin        string
 	Timeout      time.Duration
 	Expose       []string // cloud credential sets this agent may read
-	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>)
+	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>/work)
 }
 
 // Result says what happened.
@@ -407,9 +407,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	// orchestrator the board and the task cards. Other agents' folders are
 	// never writable.
 	writable := uniq([]string{cwd, dir, filepath.Join(h.Root, "research")})
-	// In its own worktree (branch sb/<name>): the parts of the repository's
+	// In its own worktree (branch sb/<name>/work): the parts of the repository's
 	// git folder a commit there writes; the rest of it stays read-only.
-	gitWritable, gitReadOnly := worktreeGitScope(cwd)
+	gitWritable, gitReadOnly := worktreeGitScope(h, o.Name, cwd)
 	writable = uniq(append(writable, gitWritable...))
 	var writableFiles []string
 	if o.Orchestrator {

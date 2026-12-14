@@ -44,7 +44,7 @@ $SB hire cody --kind codex --role tester --worktree >/dev/null
 wait_for "grep -q 'HOOK Stop' '$L'"
 
 T 'SH git add -A; echo w > new; git add new; git commit -qm "from the sandbox"; git log --oneline | head -1'
-check "commits in its own worktree" "git -C '$P' log --oneline sb/cody | grep -q 'from the sandbox'"
+check "commits in its own worktree" "git -C '$P' log --oneline sb/cody/work | grep -q 'from the sandbox'"
 T 'SH mkdir -p $SB_HIVE/research/topic && echo "# report" > $SB_HIVE/research/topic/r.md'
 check "writes a deliverable" "[ -f '$H/research/topic/r.md' ]"
 T 'SH python3 -c "open(\"'"$P"'/evil\",\"w\")"'
