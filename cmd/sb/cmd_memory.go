@@ -13,7 +13,7 @@ import (
 	"scranton-branch-herdr/internal/memory"
 )
 
-const memoryUsage = "usage: sb memory [status [--json] | search <query> | wake-up [agent] | add <text> | mine | download-model]"
+const memoryUsage = "usage: sb memory [status [--json] | search <query> | wake-up [agent] | add <text> | mine | condense [--on | --off | <agent>] | download-model]"
 
 // runMemory is `sb memory`: the shared memory from a terminal (and the
 // background mine pass the router starts).
@@ -72,6 +72,8 @@ func runMemory(args []string) error {
 			fmt.Printf("error in %s: %s\n", w, hive.Clean(e, 300))
 		}
 		return nil
+	case "condense":
+		return condenseMemory(h, args[1:])
 	case "download-model":
 		p := memory.OpenPalace(h.Root)
 		if !p.Installed() {
@@ -85,6 +87,45 @@ func runMemory(args []string) error {
 		return nil
 	}
 	return errors.New(memoryUsage)
+}
+
+// condenseMemory is `sb memory condense`: the state, the office's switch, one
+// agent now, or (--quiet) the pass the router starts.
+func condenseMemory(h *hive.Hive, args []string) error {
+	arg := ""
+	if len(args) > 0 {
+		arg = args[0]
+	}
+	switch arg {
+	case "--quiet":
+		memory.CondensePass(h)
+		return nil
+	case "--on", "--off":
+		if err := h.UpdateOffice(func(o *hive.Office) { o.MemoryCondense = arg == "--on" }); err != nil {
+			return err
+		}
+		fallthrough
+	case "":
+		if h.Office().MemoryCondense {
+			fmt.Println("condensing is on: when an agent's memory.md passes 64 KB (or 50 sections), a headless claude (Haiku) summarizes its older sections. That spends your tokens; each call is in log.jsonl with its cost.")
+		} else {
+			fmt.Println("condensing is off. Turn it on with: sb memory condense --on (it spends your tokens), or condense one agent now: sb memory condense <agent>")
+		}
+		return nil
+	}
+	if _, err := h.Role(arg); err != nil {
+		return fmt.Errorf("%s: not an agent of this office", hive.Clean(arg, 40))
+	}
+	r := memory.Condense(h, arg)
+	cost := ""
+	if r.USD > 0 {
+		cost = fmt.Sprintf(" (the call cost $%.4f)", r.USD)
+	}
+	if !r.Done {
+		return fmt.Errorf("%s: memory.md left as it was: %s%s%s", arg, r.Reason, map[bool]string{true: ": " + r.Detail}[r.Detail != ""], cost)
+	}
+	fmt.Printf("%s: memory.md went from %d to %d bytes%s\nthe old one: %s\n", arg, r.OldBytes, r.NewBytes, cost, r.Backup)
+	return nil
 }
 
 func orDash(s []string) string {

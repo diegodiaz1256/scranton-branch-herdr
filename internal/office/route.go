@@ -31,7 +31,8 @@ var HireBin string
 //     pane); a working one gets its mail through its own hook (steer);
 //  3. the sidebar shows each agent's inbox backlog (pane.report_metadata);
 //  4. shared memory: file what sandboxed agents queued in memory-outbox/,
-//     and start a background palace mine when one is due (memory.MaybeMine).
+//     and start a background palace mine when one is due (memory.MaybeMine),
+//     or condense long memory.md files where the human turned that on.
 func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	var rep RouteReport
 	if HireBin != "" && h.CanRoute() {
@@ -41,6 +42,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	if h.CanRoute() {
 		memory.Ingest(h)
 		memory.MaybeMine(h, HireBin)
+		memory.MaybeCondense(h, HireBin)
 	}
 	agents, err := c.Agents()
 	if err != nil {

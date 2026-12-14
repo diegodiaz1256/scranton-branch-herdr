@@ -81,7 +81,9 @@ var protocolDocs = []protocolDoc{
 			"  and the `research/` deliverables.\n" +
 			"- `memory_remember` — save a fact, decision or lesson (short, self-contained, with tags).\n" +
 			"Your own `memory.md` is still yours: read it at the start of a task and append what you learn; it is\n" +
-			"mined into the semantic memory automatically (you never run `mempalace` yourself)."},
+			"mined into the semantic memory automatically (you never run `mempalace` yourself). Give each entry its\n" +
+			"own `## ` heading: the office may summarize the older sections of a long file. What must never be\n" +
+			"shortened goes, one fact per line, under `## 📌 Durable facts (pinned — never condensed)`."},
 	{"ask-human.md", "Asking the human", "everyone", "you need a decision, an approval or something only the human can do",
 		"There is no separate approval queue. A tool that needs permission prompts in your own session: herdr\n" +
 			"shows your pane as **blocked** and notifies the human, who answers there. For a decision, write to\n" +

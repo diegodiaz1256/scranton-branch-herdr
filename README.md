@@ -529,6 +529,26 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
   (`<uuid>.drift-<stamp>`) and never deletes it. Every pass removes the old
   copies and keeps the newest two and anything under 10 minutes old.
 
+**Condensing long notes** (off by default). An agent's `memory.md` grows for
+ever. With `sb memory condense --on`, the router looks every 30 minutes for
+one past 64 KB (or past 50 sections, from 16 KB up) and rewrites it: the
+pinned facts stay, the newest 12 sections stay word for word, and the older
+ones become one summary. A headless `claude -p` on Haiku writes it, so **it
+spends your tokens** and needs the `claude` CLI. The call has no tools, hooks
+or MCP servers. `sb cost` does not count it: `log.jsonl` has the cost of each
+one (`condense`, `condense-abort`).
+
+The old file is kept in `hive/backups/<time>/<agent>/memory.md`. The rewrite
+is refused, and the file left alone, if it lost a pinned fact or a recent
+section, is not smaller, or the agent wrote to the file meanwhile. After a
+failure that agent waits a day.
+
+```sh
+sb memory condense            # on or off?
+sb memory condense --on       # for this office (office.json memory_condense)
+sb memory condense jim        # jim's now, also when it is off
+```
+
 ## Cost, the breaker and usage limits
 
 **Cost.** `sb hook claude` reads the agent's session

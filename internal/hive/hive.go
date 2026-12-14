@@ -103,6 +103,10 @@ type Office struct {
 	// Icons: the avatar icon set, nerd (default), ascii or none
 	// (internal/avatar; SB_ICONS overrides it).
 	Icons string `json:"icons,omitempty"`
+	// MemoryCondense: long memory.md files are summarized by a headless
+	// model call, which spends the user's tokens (default false;
+	// `sb memory condense --on`).
+	MemoryCondense bool `json:"memory_condense,omitempty"`
 	// Spend caps and the runaway breaker (caps.go).
 	Caps
 }
