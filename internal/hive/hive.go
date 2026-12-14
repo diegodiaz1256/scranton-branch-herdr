@@ -113,25 +113,50 @@ type Office struct {
 	Automation
 }
 
-func (h *Hive) Office() Office {
-	var o Office
-	b, err := os.ReadFile(filepath.Join(h.Root, "office.json"))
+func (h *Hive) officePath() string { return filepath.Join(h.Root, "office.json") }
+
+// readOffice is office.json, or the last good copy sb kept when the file
+// does not parse (people edit it by hand, caps and all): a stray comma must
+// not turn the caps off and forget the project. bad is the broken text.
+func (h *Hive) readOffice() (o Office, bad []byte) {
+	b, err := os.ReadFile(h.officePath())
 	if err == nil {
-		_ = json.Unmarshal(b, &o)
+		if json.Unmarshal(b, &o) != nil {
+			o, bad = Office{}, b
+			if g, err := os.ReadFile(h.officePath() + ".good"); err != nil || json.Unmarshal(g, &o) != nil {
+				o = Office{}
+			}
+		}
 	}
 	if o.Orchestrator == "" {
 		o.Orchestrator = "god"
 	}
-	return o
+	return o, bad
 }
+
+func (h *Hive) Office() Office { o, _ := h.readOffice(); return o }
+
+// OfficeBroken: office.json does not parse, so the last good copy rules.
+func (h *Hive) OfficeBroken() bool { _, bad := h.readOffice(); return bad != nil }
 
 func (h *Hive) SetOffice(o Office) error {
-	return WriteJSONAtomic(filepath.Join(h.Root, "office.json"), o)
+	if err := WriteJSONAtomic(h.officePath(), o); err != nil {
+		return err
+	}
+	return WriteJSONAtomic(h.officePath()+".good", o)
 }
 
-// UpdateOffice changes office.json in place, keeping every other field.
+// UpdateOffice changes office.json in place, keeping every other field. A
+// file that does not parse is set aside as office.json.broken first.
 func (h *Hive) UpdateOffice(fn func(*Office)) error {
-	o := h.Office()
+	defer h.lock("office")()
+	o, bad := h.readOffice()
+	if bad != nil {
+		if err := WriteAtomic(h.officePath()+".broken", bad); err != nil {
+			return err
+		}
+		h.Log(map[string]any{"kind": "office-json-broken", "note": "not valid JSON: kept as office.json.broken, the last good settings are back"})
+	}
 	fn(&o)
 	return h.SetOffice(o)
 }

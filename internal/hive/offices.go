@@ -135,6 +135,19 @@ func saveState(session string, s officesState) error {
 	return WriteJSONAtomic(statePath(session), s)
 }
 
+// updateState changes offices.json under a lock: two popups and a starting
+// agent write it at the same time, and a lost binding sends the next
+// action to the wrong office.
+func updateState(session string, fn func(*officesState)) error {
+	if err := os.MkdirAll(SessionBase(session), 0o755); err != nil {
+		return err
+	}
+	defer (&Hive{Root: SessionBase(session)}).lock("offices")()
+	s := loadState(session)
+	fn(&s)
+	return saveState(session, s)
+}
+
 // OfficeForWorkspace is the office bound to a herdr workspace, or "".
 func OfficeForWorkspace(session, ws string) string {
 	if ws == "" {
@@ -153,16 +166,12 @@ func BindWorkspace(session, ws, name string) error {
 	if ws == "" {
 		return nil
 	}
-	s := loadState(session)
-	s.Bindings[ws] = name
-	return saveState(session, s)
+	return updateState(session, func(s *officesState) { s.Bindings[ws] = name })
 }
 
 // SetActive marks the office the human opened in this herdr server.
 func SetActive(session, name, server string) error {
-	s := loadState(session)
-	s.Active, s.Server = name, server
-	return saveState(session, s)
+	return updateState(session, func(s *officesState) { s.Active, s.Server = name, server })
 }
 
 // ActiveOffice is the office opened in this herdr server, or "".
@@ -176,12 +185,11 @@ func ActiveOffice(session, server string) string {
 
 // ClearActive forgets the active office if it is name.
 func ClearActive(session, name string) error {
-	s := loadState(session)
-	if s.Active != name {
-		return nil
-	}
-	s.Active, s.Server = "", ""
-	return saveState(session, s)
+	return updateState(session, func(s *officesState) {
+		if s.Active == name {
+			s.Active, s.Server = "", ""
+		}
+	})
 }
 
 // CreateOffice makes a new office's hive with its project folder.

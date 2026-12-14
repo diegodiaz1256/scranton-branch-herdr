@@ -381,7 +381,11 @@ func connectorDetail(h *hive.Hive, id string, c office.Connector) []string {
 		if len(c.Methods) > 0 {
 			methods = "GET, " + strings.Join(c.Methods, ", ")
 		}
-		out = append(out, "  auth:    "+orDefaultStr(c.Auth, "none")+orDefaultStr(" ("+c.AuthHeader+")", " ()"),
+		auth := orDefaultStr(c.Auth, "none")
+		if c.AuthHeader != "" {
+			auth += " (" + c.AuthHeader + ")"
+		}
+		out = append(out, "  auth:    "+auth,
 			"  token:   "+connect.Display(c.Token, true), "  methods: "+methods)
 		if len(c.Hosts) > 0 {
 			out = append(out, "  hosts:   "+strings.Join(c.Hosts, ", "))

@@ -138,6 +138,9 @@ func cmdLimits(args []string) error {
 	switch sub {
 	case "list", "ls":
 		caps := h.Office().Caps
+		if h.OfficeBroken() {
+			fmt.Printf("warning: %s is not valid JSON: the last good settings apply until you fix it\n", filepath.Join(h.Root, "office.json"))
+		}
 		fmt.Printf("caps (office.json; 0 = off): cost_cap_usd=%g office_cap_usd=%g token_cap=%d cap_warn_pct=%d runaway_repeat=%d runaway_tool_calls=%d limit_wait_secs=%d\n\n",
 			caps.CostCapUSD, caps.OfficeCapUSD, caps.TokenCap, caps.CapWarnPct, caps.RunawayRepeat, caps.RunawayToolCalls, caps.LimitWaitSecs)
 		info := office.ManageCost(h, now)

@@ -1,8 +1,10 @@
 package hive
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -65,5 +67,57 @@ func TestOfficesBindingAndActive(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(SessionBase("s"), "offices", "acme", "hive", "agents")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A comma too many in a hand-edited office.json turned every cap off,
+// forgot the project and the orchestrator's model, and the next write made
+// that permanent.
+func TestBrokenOfficeJSONKeepsTheLastGoodOne(t *testing.T) {
+	h, err := Open(filepath.Join(t.TempDir(), "hive"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.UpdateOffice(func(o *Office) { o.Project, o.CostCapUSD = "/p", 5 })
+	broken := []byte(`{"project": "/p", "cost_cap_usd": 7,}`)
+	_ = os.WriteFile(filepath.Join(h.Root, "office.json"), broken, 0o644)
+	if o := h.Office(); o.Project != "/p" || o.CostCapUSD != 5 || !h.OfficeBroken() {
+		t.Fatalf("%+v", o)
+	}
+	if err := h.UpdateOffice(func(o *Office) { o.Workspace = "w2" }); err != nil {
+		t.Fatal(err)
+	}
+	if o := h.Office(); o.Project != "/p" || o.CostCapUSD != 5 || o.Workspace != "w2" || h.OfficeBroken() {
+		t.Fatalf("after a write: %+v", o)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.Root, "office.json.broken")); string(b) != string(broken) {
+		t.Fatalf("the human's edit is lost: %s", b)
+	}
+}
+
+// Every writer keeps the others' changes.
+func TestConcurrentOfficeWritesLoseNothing(t *testing.T) {
+	t.Setenv("SB_HOME", t.TempDir())
+	if _, err := CreateOffice("s", "acme", ""); err != nil {
+		t.Fatal(err)
+	}
+	h := &Hive{Root: OfficeRoot("s", "acme")}
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = BindWorkspace("s", fmt.Sprint("w", i), "acme")
+			_ = h.UpdateOffice(func(o *Office) { o.StallSeconds++ })
+		}()
+	}
+	wg.Wait()
+	for i := 0; i < 20; i++ {
+		if OfficeForWorkspace("s", fmt.Sprint("w", i)) != "acme" {
+			t.Fatalf("binding w%d lost", i)
+		}
+	}
+	if n := h.Office().StallSeconds; n != 20 {
+		t.Fatalf("%d of 20 updates kept", n)
 	}
 }
