@@ -121,6 +121,10 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		switch a.Status {
 		case "idle", "done":
+			if InDialog(h, name) {
+				rep.Waiting = append(rep.Waiting, name)
+				continue
+			}
 			if HumanHalted(h, name) {
 				continue // the human halted it: its mail waits for the unhalt
 			}

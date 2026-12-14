@@ -79,7 +79,7 @@ func CurrentEdit(h *hive.Hive, name string) (AgentEdit, error) {
 		return AgentEdit{}, err
 	}
 	o := s.Opts
-	e := AgentEdit{Role: o.Role, Goal: o.Goal, Instructions: o.Instructions, Model: o.Model, Effort: o.Effort, Perm: o.Perm,
+	e := AgentEdit{Role: o.Role, Goal: o.Goal, Instructions: o.Instructions, Model: o.Model, Effort: o.Effort, Perm: orDefault(o.Perm, PermAuto),
 		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", ")}
 	if o.Auto {
 		e.Perm = PermNever
@@ -139,8 +139,9 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	if e.Effort != "" && e.Effort != was.Effort && !slices.Contains(Efforts(e.Kind), e.Effort) {
 		return false, false, fmt.Errorf("effort %q: %s", e.Effort, orDefault(strings.Join(Efforts(e.Kind), ", "), e.Kind+" has none"))
 	}
-	if e.Perm != PermAsk && e.Perm != PermEdits && e.Perm != PermNever {
-		return false, false, fmt.Errorf("permissions %q: empty (it asks), %s or %s", e.Perm, PermEdits, PermNever)
+	e.Perm = orDefault(e.Perm, PermAuto)
+	if e.Perm != PermAuto && e.Perm != PermAsk && e.Perm != PermEdits && e.Perm != PermNever {
+		return false, false, fmt.Errorf("permissions %q: %s, %s, %s or %s", e.Perm, PermAuto, PermAsk, PermEdits, PermNever)
 	}
 	blocked, err := ParseTools(e.Blocked)
 	if err != nil {
@@ -169,8 +170,8 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	o := &s.Opts
 	o.Role, o.Goal, o.Instructions, o.Model, o.Effort = e.Role, e.Goal, e.Instructions, e.Model, e.Effort
 	o.Auto, o.Perm, o.Blocked, o.Folders = e.Perm == PermNever, "", blocked, folders
-	if e.Perm == PermEdits {
-		o.Perm = PermEdits
+	if e.Perm == PermEdits || e.Perm == PermAsk {
+		o.Perm = e.Perm
 	}
 	if moved {
 		if e.Kind != was.Kind {
@@ -195,7 +196,7 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	if err := SaveSpec(h, s); err != nil {
 		return false, false, err
 	}
-	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": orDefault(e.Perm, "ask"), "blocked": o.Blocked, "folders": o.Folders})
+	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": e.Perm, "blocked": o.Blocked, "folders": o.Folders})
 	return true, moved, nil
 }
 

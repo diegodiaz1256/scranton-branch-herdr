@@ -65,13 +65,21 @@ sb stop-all                              # stop every agent; data stays
 
 **Editing an agent.** `Alt+e` in its pane, `e` in the Agents view, `E` from
 any view, or `sb edit <name>` (`-h` lists the flags). Engine, model (a list per
-engine, `sb models`; any other name works), effort, permissions (asks, edits
-without asking, never asks: the sandbox and the guard stay on in all three),
+engine, `sb models`; any other name works), effort, permissions (auto by
+default; or asks, edits without asking, never asks: the sandbox and the guard
+stay on in all),
 blocked tools, goal, your own instructions, other folders it may write in, and
 its folder. `A` gives or takes connectors and skills. An idle agent restarts
 with the change and keeps its session; another engine or folder starts a new
 one. A busy agent keeps the change for its next start. The name cannot change
 (it is its folder, address and branch).
+
+**Permissions.** A worker (Claude Code) never asks in its own pane. Its request
+waits, the orchestrator opens a question in its own session, and you answer
+there: allow once, always allow that rule until the worker restarts, or deny
+with a note. `sb` writes the question, with the whole command, and takes the
+answer: the orchestrator cannot change either. If the orchestrator is not
+running, the worker's pane asks. Other engines ask in their own pane.
 
 **Seeing them work.** In Agents the panel shows the selected agent's screen,
 live. `←→` switch to its info and to its role prompt as sent, `z` shows the

@@ -83,7 +83,7 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 // DeliverChat types the oldest queued chat turn into an idle agent.
 func DeliverChat(c *herdr.Client, h *hive.Hive, name string) bool {
 	a, err := LiveAgent(c, h, name)
-	if err != nil || a == nil {
+	if err != nil || a == nil || InDialog(h, name) {
 		return false
 	}
 	text, ok := h.PopChat(name)

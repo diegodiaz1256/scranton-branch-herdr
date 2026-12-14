@@ -56,7 +56,8 @@ func Efforts(kind string) []string {
 // Permission modes of an agent (claude). The sandbox and the guard stay on
 // in all of them.
 const (
-	PermAsk   = ""            // asks in its pane
+	PermAuto  = "auto"        // Claude Code's auto mode: a classifier decides, and asks when in doubt (default)
+	PermAsk   = "manual"      // asks before it edits or runs
 	PermEdits = "acceptEdits" // edits files without asking
 	PermNever = "never"       // asks nothing
 )

@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"scranton-branch-herdr/internal/herdr"
@@ -182,6 +184,12 @@ func cmdHook(args []string) error {
 		if h.CanRoute() {
 			_, _ = office.RouteAndWake(herdr.New(), h)
 		}
+	}
+	hook.Asker = func(h *hive.Hive, agent string, p map[string]any) map[string]any {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+		defer signal.Stop(stop)
+		return office.AskPermission(herdr.New(), h, agent, p, stop)
 	}
 	return hook.Run(provider, hook.FromOS(), os.Stdin, os.Stdout)
 }

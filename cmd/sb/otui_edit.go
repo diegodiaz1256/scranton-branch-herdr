@@ -60,7 +60,7 @@ func cmdEdit(args []string) error {
 	fs.StringVar(&e.Instructions, "instructions", e.Instructions, "your own words, added to its role prompt")
 	fs.StringVar(&e.Model, "model", e.Model, "model (sb models lists them; empty: the engine's default)")
 	fs.StringVar(&e.Effort, "effort", e.Effort, "claude, codex: low, medium, high, xhigh (claude: max)")
-	fs.StringVar(&e.Perm, "permissions", e.Perm, "claude: ask, acceptEdits or never (never asks; the sandbox and the guard stay on)")
+	fs.StringVar(&e.Perm, "permissions", e.Perm, "claude: auto (default), ask, acceptEdits or never; the sandbox and the guard stay on in all")
 	fs.StringVar(&e.Blocked, "block", e.Blocked, "claude: tools it may not use, e.g. WebFetch,Bash(git push:*)")
 	fs.StringVar(&e.Folders, "also", e.Folders, "folders it may write in besides its own, comma separated")
 	fs.StringVar(&e.Kind, "kind", e.Kind, "engine (a new session)")
@@ -164,10 +164,10 @@ func syncEngine(wasKind, wasModel, wasEffort string) func(md *modal) {
 }
 
 func permField(cur string) field {
-	return field{label: fPerm, kind: fSelect, opts: []string{office.PermAsk, office.PermEdits, office.PermNever},
-		labels: []string{"Asks you in its pane", "Edits files without asking", "Never asks"},
-		opt:    map[string]int{office.PermEdits: 1, office.PermNever: 2}[cur],
-		hint:   "the sandbox and the guard stay on in all three"}
+	return field{label: fPerm, kind: fSelect, opts: []string{office.PermAuto, office.PermAsk, office.PermEdits, office.PermNever},
+		labels: []string{"Auto: a check by Claude, asks when in doubt", "Asks before it edits or runs", "Edits files, asks for the rest", "Never asks"},
+		opt:    map[string]int{office.PermAsk: 1, office.PermEdits: 2, office.PermNever: 3}[cur],
+		hint:   "a worker asks through the orchestrator; the sandbox stays on in all"}
 }
 
 func effortField() field {

@@ -158,6 +158,16 @@ func runMirror(c *herdr.Client, h *hive.Hive, name string) error {
 			title += " · " + r.Role
 		}
 		s := phone.AgentStatus(a.Status, a.Agent, title, h.ReadActivity(name, 60))
+		// A worker's permission is asked by the orchestrator: that entry calls.
+		for _, q := range office.WaitingAsks(h) {
+			if god {
+				s.State, s.Kind, s.Msg = phone.Blocked, "permission", "May "+q.Agent+" use "+q.Tool+"?"
+				break
+			}
+			if q.Agent == name {
+				s.State, s.Kind, s.Msg = phone.Working, "", "Waits for your answer to "+h.Office().Orchestrator
+			}
+		}
 		// The orchestrator's answer is for the human: done until seen. The
 		// others report to it, and would only fill the inbox.
 		// (herdr's own "done" catches a turn shorter than our tick; it is

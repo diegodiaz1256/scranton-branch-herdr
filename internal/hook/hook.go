@@ -153,6 +153,13 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 			return reply(withSpend(event, "", s))
 		}
 		return reply(withSpend(event, Context(h, env.Agent, event), s))
+	case "PermissionRequest":
+		if Asker != nil {
+			if d := Asker(h, env.Agent, p); d != nil {
+				return reply(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": d}})
+			}
+		}
+		return reply(map[string]any{}) // the CLI asks in its own pane
 	case "Stop", "SubagentStop":
 		spend(h, env, event, p)
 		if event == "Stop" && Router != nil {
@@ -188,6 +195,11 @@ func decideInTime(f func() string) string {
 		return late
 	}
 }
+
+// Asker takes a worker's permission prompt to the human through the
+// orchestrator (office.AskPermission) and returns the decision; nil leaves
+// the prompt in the worker's pane.
+var Asker func(h *hive.Hive, agent string, p map[string]any) map[string]any
 
 func deny(reason string) map[string]any {
 	return map[string]any{"hookSpecificOutput": map[string]any{

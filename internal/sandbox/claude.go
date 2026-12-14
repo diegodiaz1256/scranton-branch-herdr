@@ -61,7 +61,9 @@ func ClaudeSettings(o ClaudeOpts) map[string]any {
 	if o.RequireSandbox {
 		sb["failIfUnavailable"] = true
 	}
-	perms := map[string]any{"additionalDirectories": o.Writable}
+	// The office's own tools never prompt: they do their own checks, and what
+	// needs the human (a hire) waits for them in the office.
+	perms := map[string]any{"additionalDirectories": o.Writable, "allow": []string{"mcp__sb"}}
 	if len(deny) > 0 {
 		perms["deny"] = deny
 	}
@@ -75,6 +77,8 @@ func ClaudeSettings(o ClaudeOpts) map[string]any {
 			"Stop":             []any{entry("")},
 			"SessionStart":     []any{entry("")},
 			"Notification":     []any{entry("")},
+			// It waits for the human: a day.
+			"PermissionRequest": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": o.HookCommand, "timeout": 86400}}}},
 		},
 	}
 }

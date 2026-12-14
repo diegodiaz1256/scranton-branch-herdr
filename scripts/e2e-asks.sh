@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# End to end: a worker's permission prompt, asked in the orchestrator's
+# session. Isolated herdr and HOME, the fake claude (a line typed in its
+# dialog is the human's answer).
+set -u
+R=$(cd "$(dirname "$0")/.." && pwd); cd "$R"
+export SBTEST_HOME=$(mktemp -d /tmp/sbasks.XXXXXX) SBTEST_SESSION=sbasks$$
+E=$SBTEST_HOME; mkdir -p "$E/bin" "$E/.config/herdr" "$E/proj"
+ln -s "$(command -v herdr)" "$E/bin/herdr"
+export PATH="$R/testdata/fakeclaude:$E/bin:/usr/local/bin:/usr/bin:/bin"
+[ "$(command -v claude)" = "$R/testdata/fakeclaude/claude" ] || { echo "not the fake claude" >&2; exit 2; }
+printf 'onboarding = false\n' >"$E/.config/herdr/config.toml"
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+wait_for() { for _ in $(seq 1 "${2:-80}"); do eval "$1" && return 0; sleep 0.25; done; return 1; }
+SB() { (eval "$(bash scripts/sbtest.sh env)"; bin/sb "$@"); }
+H() { bash scripts/sbtest.sh herdr "$@"; }
+TM="tmux -L sbasks$$ -f /dev/null"
+cleanup() {
+  $TM kill-server 2>/dev/null; bash scripts/sbtest.sh down >/dev/null; sleep 1
+  for q in $(pgrep -f "bin/sb "); do tr '\0' '\n' <"/proc/$q/environ" 2>/dev/null | grep -qx "HOME=$E" && kill "$q"; done
+}
+trap cleanup EXIT
+bash scripts/sbtest.sh up >/dev/null; H plugin link "$PWD" >/dev/null 2>&1
+SB orchestrator --cwd "$E/proj" >/dev/null 2>&1; SB hire jim --role dev >/dev/null 2>&1
+HOME=$E $TM new-session -d -x 160 -y 45 "HOME=$E herdr --session $SBTEST_SESSION"; sleep 3
+pane() { H agent list | python3 -c "import json,sys; print([a['pane_id'] for a in json.load(sys.stdin)['result']['agents'] if a.get('name')=='$1'][0])"; }
+G=$(pane god); J=$(pane jim); gl=$E/fakeclaude-god.log; jl=$E/fakeclaude-jim.log
+check "the default mode is auto" "head -1 $jl | grep -q '\"--permission-mode\", \"auto\"' && head -1 $gl | grep -q '\"--permission-mode\", \"auto\"'"
+dialogs() { grep -c ^DIALOG "$gl"; }
+decisions() { grep -c ^DECISION "$jl"; }
+ASKS=$(find "$E/.local/state/scranton-branch-herdr" -type d -name agents | head -1 | xargs dirname)/control/asks
+
+H pane run "$J" 'PERM Bash {"command": "npm test"}' >/dev/null
+check "the question is in god's session, with the command" "wait_for '[ \$(dialogs) = 1 ]' && grep ^DIALOG $gl | tail -1 | grep -q 'command: npm test'"
+check "the worker waits" "[ \$(decisions) = 0 ]"
+n=$(grep -c ^PROMPT "$gl"); SB send god --from jim --act inform --subject hi "news" >/dev/null 2>&1; SB route; SB send god "and me" >/dev/null 2>&1; sleep 2
+check "mail and chat do not type into the open question" "[ \$(decisions) = 0 ] && [ \$(dialogs) = 1 ]"
+H pane run "$G" 'Allow once' >/dev/null
+check "allowed: the worker goes on" "wait_for '[ \$(decisions) = 1 ]' && grep ^DECISION $jl | tail -1 | grep -q '\"behavior\":\"allow\"'"
+check "once is once" "! grep ^DECISION $jl | tail -1 | grep -q updatedPermissions"
+check "nothing is left waiting" "[ -z \"\$(ls $ASKS)\" ]"
+idle() { wait_for "H agent list | python3 -c \"import json,sys; sys.exit(any(a['agent_status']=='working' for a in json.load(sys.stdin)['result']['agents']))\""; }
+
+idle; H pane run "$J" 'PERM Bash {"command": "npm publish"}' >/dev/null
+wait_for '[ $(dialogs) = 2 ]'; H pane run "$G" 'Deny / use a dry run' >/dev/null
+check "denied, with the note" "wait_for '[ \$(decisions) = 2 ]' && grep ^DECISION $jl | tail -1 | grep -q 'deny.*use a dry run'"
+
+idle; H pane run "$J" 'PERM Bash {"command": "npm ci"}' >/dev/null
+wait_for '[ $(dialogs) = 3 ]'; H pane run "$G" 'ESC' >/dev/null; sleep 2
+check "closing the question decides nothing" "[ \$(decisions) = 2 ]"
+idle_god() { sleep 2; }
+idle_god; H pane run "$G" 'ask me again about [permission]' >/dev/null
+wait_for '[ $(dialogs) = 4 ]'; H pane run "$G" 'Always allow' >/dev/null
+check "always: that rule, this session, no change of mode" "wait_for '[ \$(decisions) = 3 ]' && grep ^DECISION $jl | tail -1 | grep -q '\"destination\":\"session\"' && ! grep ^DECISION $jl | tail -1 | grep -q bypass"
+
+idle; H pane run "$J" 'PERM AskUserQuestion {"questions": []}' >/dev/null
+check "a question of the worker's goes to god by mail" "wait_for '[ \$(decisions) = 4 ]' && grep ^DECISION $jl | tail -1 | grep -q 'hive_send'"
+idle; H pane run "$G" 'PERM Bash {"command": "ls"}' >/dev/null
+check "god's own prompts stay in god's pane" "wait_for 'grep -q \"^DECISION .*{}\" $gl'"
+idle; SB stop god >/dev/null 2>&1; H pane close "$G" >/dev/null 2>&1; sleep 2
+H pane run "$J" 'PERM Bash {"command": "npm x"}' >/dev/null
+check "without god, the worker's pane asks" "wait_for '[ \$(decisions) = 5 ]' && grep ^DECISION $jl | tail -1 | grep -q '{}'"
+exit $((fails > 0))

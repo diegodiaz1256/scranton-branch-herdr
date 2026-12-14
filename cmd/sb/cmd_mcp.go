@@ -177,8 +177,16 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 	}
 	more := automationTools(c, h, self, isGod) // temps, schedules, task changes
 	tools = append(tools, more...)
-	return &mcp.Server{Name: "sb", Version: version, Tools: tools,
+	srv := &mcp.Server{Name: "sb", Version: version, Tools: tools,
 		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*)" + map[bool]string{true: ", hiring (hire_request)", false: ""}[isGod] + toolNames(more) + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
+	if isGod {
+		srv.Tools = append(srv.Tools, mcp.Tool{Name: "human_permission", Description: "Ask the human whether a worker may do what it is waiting for (a [permission] message names the id). sb shows the question and takes the answer itself: you do not decide, summarize or answer it. Call it at once; it returns when they answered.",
+			InputSchema: mcp.Obj([]string{"id"}, map[string]any{"id": mcp.Str("the request's id, perm-...")}),
+			Ask: func(a map[string]any) (string, error) {
+				return office.HumanPermission(h, str(a, "id"), srv.Elicit)
+			}})
+	}
+	return srv
 }
 
 // rememberFor saves one memory for an agent. Outside the OS sandbox (a

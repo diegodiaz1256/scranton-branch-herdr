@@ -48,14 +48,24 @@ def mcp_call(tool, arguments):
     srv = mcpconf['sb']
     env = dict(os.environ, **srv.get('env', {}))
     p = subprocess.Popen([srv['command']] + srv.get('args', []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
-    msgs = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'fake', 'version': '0'}}},
+    msgs = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {'elicitation': {}}, 'clientInfo': {'name': 'fake', 'version': '0'}}},
             {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
             {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': tool, 'arguments': arguments}}]
-    out, _ = p.communicate('\n'.join(json.dumps(m) for m in msgs) + '\n', timeout=90)
-    for l in out.splitlines():
+    p.stdin.write('\n'.join(json.dumps(m) for m in msgs) + '\n'); p.stdin.flush()
+    for l in p.stdout:
         r = json.loads(l)
+        if r.get('method') == 'elicitation/create':  # the human's dialog: its answer is a line typed here
+            log.write('DIALOG %s\n' % json.dumps(r['params']))
+            draw(r['params']['message'])
+            a = ''
+            while not a:
+                a = sys.stdin.readline().strip()
+            res = {'action': 'cancel'} if a == 'ESC' else {'action': 'accept', 'content': {'answer': a.split(' / ')[0], 'note': (a.split(' / ') + [''])[1]}}
+            p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': r['id'], 'result': res}) + '\n'); p.stdin.flush()
         if r.get('id') == 2:
             log.write('MCP %s -> %s\n' % (tool, json.dumps(r.get('result') or r.get('error'))))
+            break
+    p.stdin.close(); p.wait(timeout=20)
 
 def draw(msg):
     sys.stdout.write('\033[2J\033[H╭────────────────────────────────╮\n│ ✻ Welcome to Claude Code!      │\n╰────────────────────────────────╯\n\n')
@@ -88,6 +98,14 @@ for line in sys.stdin:
         _, name, inp = line.split(' ', 2)
         res = hook('PreToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
         hook('PostToolUse', {'tool_name': name, 'tool_input': json.loads(inp)})
+    if line.startswith('PERM '):  # a tool call Claude would ask about
+        _, name, inp = line.split(' ', 2)
+        res = hook('PermissionRequest', {'tool_name': name, 'tool_input': json.loads(inp), 'permission_suggestions': [{'type': 'addRules', 'behavior': 'allow', 'destination': 'localSettings', 'rules': [{'toolName': name, 'ruleContent': 'npm *'}]}, {'type': 'setMode', 'mode': 'bypassPermissions', 'destination': 'session'}]})
+        log.write('DECISION %s\n' % res)
+    if 'human_permission(id' in line or '[permission]' in line:  # as the orchestrator is told to
+        import glob
+        for f in sorted(glob.glob(os.path.join(os.environ['SB_HIVE'], 'control', 'asks', '*.json'))):
+            mcp_call('human_permission', {'id': os.path.basename(f)[:-5]})
     if line.startswith('MCP '):
         _, name, inp = line.split(' ', 2)
         hook('PreToolUse', {'tool_name': 'mcp__sb__' + name, 'tool_input': json.loads(inp)})

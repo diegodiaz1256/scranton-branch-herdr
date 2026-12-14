@@ -6,7 +6,7 @@ Con la app oficial [Herdr Mobile](https://herdr.dev/mobile/) (iPhone y Android).
 
 | En la oficina | En la app |
 |---|---|
-| Un agente pide permiso o pregunta | **Te necesita** |
+| Un agente pide permiso | `god` **te necesita**: lo abres y contestas ahí |
 | `god` ha terminado | **Terminado**, hasta que lo abres |
 | Un agente trabaja | **Trabajando**, con la herramienta actual |
 | Un agente está libre | **Libre**, con la última línea de su respuesta |

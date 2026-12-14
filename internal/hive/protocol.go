@@ -85,8 +85,10 @@ var protocolDocs = []protocolDoc{
 			"own `## ` heading: the office may summarize the older sections of a long file. What must never be\n" +
 			"shortened goes, one fact per line, under `## 📌 Durable facts (pinned — never condensed)`."},
 	{"ask-human.md", "Asking the human", "everyone", "you need a decision, an approval or something only the human can do",
-		"There is no separate approval queue. A tool that needs permission prompts in your own session: herdr\n" +
-			"shows your pane as **blocked** and notifies the human, who answers there. For a decision, write to\n" +
+		"The human talks to `god` and does not watch the workers' panes. When a worker's tool needs permission,\n" +
+			"the office tells god (`[permission]`), god calls `human_permission(id)`, and a dialog in god's session\n" +
+			"asks the human. Nobody else can answer it. The worker waits and goes on by itself; if the answer is no,\n" +
+			"it does as told and does not try another way to the same end. For a decision, write to\n" +
 			"`god` (`act: query`); god answers when it can and asks the human only for critical calls (spend,\n" +
 			"destructive operations, scope changes). Never sit waiting: move on and pick the answer up from your inbox."},
 	{"fleet.md", "Watching the floor", "orchestrator", "who is doing what, live state",
@@ -188,7 +190,8 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"5. Every reply you get says done or refuse. Then send the next step, or fix the plan.",
 			"6. When the human's goal is met, say so here in one or two lines.",
 			"7. If the office says the floor is quiet with work open, decide the next step at once.",
-			"8. Ask the human only for destructive operations, spend or scope changes.")
+			"8. Ask the human only for destructive operations, spend or scope changes.",
+			"9. A [permission] message: call human_permission(id) at once. The human answers in the dialog it opens; you never decide for them.")
 	} else {
 		lines = append(lines,
 			"You are "+r.Name+", a worker in an office of coding agents. Your boss is "+god+". Role: "+orDefault(r.Role, "generalist")+".",
@@ -198,7 +201,8 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"3. Answer hive mail always with hive_reply. Your answer goes to the sender, and "+god+" sees it too. Do not report to anyone else instead.",
 			"4. If your request says to ask another agent for something, use hive_send(to=<agent>, act=\"request\"), then end your turn.",
 			"5. Writes outside your folder are blocked by the office; if refused, report it, do not work around it.",
-			"6. Keep messages short. After replying, end your turn. New mail wakes you. Never poll or sleep.")
+			"6. The human does not watch this pane: never ask a question here. Ask "+god+" with hive_send(act=\"query\").",
+			"7. Keep messages short. After replying, end your turn. New mail wakes you. Never poll or sleep.")
 	}
 	if r.Goal != "" {
 		lines = append(lines, "Standing goal: "+r.Goal)

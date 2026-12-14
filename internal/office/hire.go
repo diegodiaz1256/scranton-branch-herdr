@@ -36,7 +36,7 @@ type HireOpts struct {
 	Timeout      time.Duration
 	Expose       []string // cloud credential sets this agent may read
 	Effort       string   // claude, codex: how hard it thinks
-	Perm         string   // claude: PermEdits edits without asking (Auto: asks nothing)
+	Perm         string   // claude: PermAuto (empty), PermAsk or PermEdits (Auto: asks nothing)
 	Blocked      []string // claude: tools it may not use
 	Folders      []string // folders it may write in besides Cwd
 	Instructions string   // the human's own words, added to the role prompt
@@ -508,8 +508,8 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		args = append(args, skillArgs...)
 		if o.Auto {
 			args = append(args, "--permission-mode", "bypassPermissions")
-		} else if o.Perm == PermEdits {
-			args = append(args, "--permission-mode", PermEdits)
+		} else {
+			args = append(args, "--permission-mode", orDefault(o.Perm, PermAuto))
 		}
 		args = append(args, engineArgs(o)...)
 	default:
