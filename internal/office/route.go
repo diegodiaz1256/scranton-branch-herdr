@@ -141,12 +141,14 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			// The nudge itself lists the mail: mark it steered first, so the
 			// UserPromptSubmit hook the nudge fires does not add it again.
 			// If the prompt fails, the wake is retried (not "nudged").
-			h.MarkSeen(name, "steered", pending)
-			if err := c.AgentPrompt(a.PaneID, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
+			woken, err := wake(c, h, name, a.PaneID, pending)
+			if err != nil {
 				h.Log(map[string]any{"kind": "wake-failed", "agent": name, "error": err.Error()})
 				continue
 			}
-			h.MarkSeen(name, "nudged", fresh)
+			if !woken {
+				continue // another pass did it
+			}
 			h.Log(map[string]any{"kind": "wake", "agent": name, "pending": len(pending)})
 			rep.Woken = append(rep.Woken, name)
 		default:
@@ -244,4 +246,24 @@ func ShortRole(role string) string {
 		role = strings.TrimSpace(role[:i])
 	}
 	return hive.Clean(role, 24)
+}
+
+// wake types the mail nudge into an idle agent, once: passes run side by
+// side (herdr's events, hooks, sends), and a second nudge would land in
+// whatever the first one opened.
+func wake(c *herdr.Client, h *hive.Hive, name, pane string, pending []hive.Message) (bool, error) {
+	defer h.Lock("wake-" + name)()
+	fresh := h.Unseen(name, "nudged", pending)
+	if len(fresh) == 0 || InDialog(h, name) {
+		return false, nil
+	}
+	if a, err := LiveAgent(c, h, name); err != nil || a == nil || a.PaneID != pane || a.Status != "idle" && a.Status != "done" {
+		return false, err // no longer idle: its mail reaches it at its next step
+	}
+	h.MarkSeen(name, "steered", pending)
+	if err := c.AgentPrompt(pane, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
+		return false, err
+	}
+	h.MarkSeen(name, "nudged", fresh)
+	return true, nil
 }
