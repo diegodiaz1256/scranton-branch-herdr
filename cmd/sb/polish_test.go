@@ -148,7 +148,7 @@ func TestActionIDsMatchManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inToml []string
-	for _, m := range regexp.MustCompile(`"action", "([a-z-]+)"`).FindAllStringSubmatch(string(b), -1) {
+	for _, m := range regexp.MustCompile(`"action", "([a-z0-9-]+)"`).FindAllStringSubmatch(string(b), -1) {
 		inToml = append(inToml, m[1])
 	}
 	got, want := strings.Join(sortedCopy(actionIDs), ","), strings.Join(sortedCopy(inToml), ",")

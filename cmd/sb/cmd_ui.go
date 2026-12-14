@@ -104,7 +104,8 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "keys", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause"}
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "keys", "review-hires", "orchestrator", "hire", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause",
+	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
 // errors go to a herdr toast.
@@ -141,6 +142,9 @@ func cmdAction(args []string) error {
 }
 
 func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
+	if d, ok := strings.CutPrefix(id, "agent-"); ok {
+		return goToAgent(c, h, atoiSafe(d))
+	}
 	switch id {
 	case "orchestrator":
 		office.BindOffice(c, h, p.WorkspaceID)
@@ -218,6 +222,37 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return openPopup(c, id, p, map[string]string{"SB_POPUP": id})
 	}
 	return fmt.Errorf("unknown action %q", id)
+}
+
+// goToAgent takes the human to the office's agent n (office.Order). One
+// that is not running is started, its session resumed, if the office is open.
+func goToAgent(c *herdr.Client, h *hive.Hive, n int) error {
+	names := office.Order(h)
+	if n < 1 || n > len(names) {
+		return fmt.Errorf("office %s has no agent %d (it has %d)", h.Name(), n, len(names))
+	}
+	name := names[n-1]
+	a, err := office.LiveAgent(c, h, name)
+	if err != nil {
+		return err
+	}
+	if a == nil {
+		if !office.IsActive(c, h) {
+			return fmt.Errorf("%s is not running: office %s is closed, Alt+U opens it", name, h.Name())
+		}
+		toast(c, name+" was stopped: starting it", "its session is resumed")
+		if _, err := office.Restart(c, h, name, 60*time.Second); err != nil {
+			return err
+		}
+		if a, err = office.LiveAgent(c, h, name); err != nil {
+			return err
+		} else if a == nil {
+			return fmt.Errorf("%s did not start", name)
+		}
+	}
+	// An attached client follows tab.focus and pane.focus.
+	_ = c.Call("tab.focus", map[string]any{"tab_id": a.TabID}, nil)
+	return c.Call("pane.focus", map[string]any{"pane_id": a.PaneID}, nil)
 }
 
 // sendFromHuman types the human's text into the agent's session as a

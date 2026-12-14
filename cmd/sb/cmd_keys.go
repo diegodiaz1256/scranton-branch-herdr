@@ -1,8 +1,8 @@
 package main
 
 // Direct shortcuts (no prefix), Omarchy style: Alt+key runs an office
-// action at once, Alt+1..9 focuses agent N (herdr's own indexed agent
-// keys). One table drives everything: `sb keys` (the list), the cheatsheet
+// action at once, Alt+1..9 goes to agent N (herdr's own indexed keys skip
+// an agent that is not running, and then do nothing at all). One table drives everything: `sb keys` (the list), the cheatsheet
 // popup (Office: keys), the launcher (Office: launcher), the block
 // `sb keys install` writes into herdr's config.toml, and the README table
 // (a test keeps it in step).
@@ -22,7 +22,8 @@ import (
 	"golang.org/x/term"
 )
 
-// keyBind is one shortcut: a plugin action, or herdr's indexed agent keys.
+// keyBind is one shortcut: a plugin action. A "1..9" key stands for nine
+// of them (Action + the digit).
 type keyBind struct {
 	Key, Action, Desc string
 }
@@ -35,7 +36,7 @@ var keyTable = []keyBind{
 	{"alt+d", "dashboard", "office dashboard (live tab)"},
 	{"alt+x", "launcher", "launcher: every office action, type to filter"},
 	{"alt+k", "keys", "shortcuts cheatsheet"},
-	{"alt+1..9", "", "focus agent 1..9 (herdr's agent order)"},
+	{"alt+1..9", "agent-", "go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed)"},
 	{"alt+m", "message-agent", "message the focused agent"},
 	{"alt+g", "message-god", "message the orchestrator (god)"},
 	{"alt+s", "steer", "steer the focused agent mid-turn"},
@@ -62,13 +63,16 @@ func keysBlock(indexed bool) string {
 	b.WriteString(keysBegin + "\n")
 	b.WriteString("# Written by `sb keys install`; `sb keys uninstall` removes it. Edits here are lost.\n")
 	for _, k := range keyTable {
-		if k.Action == "" {
+		if strings.HasSuffix(k.Key, "1..9") {
+			if !indexed {
+				continue
+			}
+			for n := 1; n <= 9; n++ {
+				fmt.Fprintf(&b, "[[keys.command]]\nkey = \"alt+%d\"\ntype = \"plugin_action\"\ncommand = \"scranton-branch.agent-%d\"\ndescription = \"office: go to agent %d\"\n\n", n, n, n)
+			}
 			continue
 		}
 		fmt.Fprintf(&b, "[[keys.command]]\nkey = %q\ntype = \"plugin_action\"\ncommand = \"scranton-branch.%s\"\ndescription = %q\n\n", k.Key, k.Action, "office: "+k.Desc)
-	}
-	if indexed {
-		b.WriteString("[keys.indexed]\nagents = \"alt\"\n")
 	}
 	b.WriteString(keysEnd + "\n")
 	return b.String()
@@ -299,7 +303,7 @@ func launcherItems(q string, titles map[string]string) []string {
 	}
 	var out []string
 	for _, id := range actionIDs {
-		if id == "launcher" {
+		if id == "launcher" || strings.HasPrefix(id, "agent-") {
 			continue
 		}
 		hay := strings.ToLower(id + " " + titles[id] + " " + keyOf[id])

@@ -34,7 +34,7 @@ func TestKeysInstall(t *testing.T) {
 		t.Fatal("backup differs")
 	}
 	got, _ := os.ReadFile(p)
-	if !strings.HasPrefix(string(got), user) || !strings.Contains(string(got), `key = "alt+d"`) || !strings.Contains(string(got), "agents = \"alt\"") {
+	if !strings.HasPrefix(string(got), user) || !strings.Contains(string(got), `key = "alt+d"`) || !strings.Contains(string(got), `command = "scranton-branch.agent-9"`) {
 		t.Fatalf("config:\n%s", got)
 	}
 	if _, changed, _ := editConfig(p, withKeys); changed {
@@ -44,8 +44,8 @@ func TestKeysInstall(t *testing.T) {
 		t.Fatal("block twice")
 	}
 	// The user's own indexed keys win.
-	if strings.Contains(withKeys(user+"\n[keys.indexed]\nagents = \"ctrl\"\n"), "agents = \"alt\"") {
-		t.Fatal("second [keys.indexed]")
+	if strings.Contains(withKeys(user+"\n[keys.indexed]\nagents = \"alt\"\n"), "agent-1") {
+		t.Fatal("Alt+1 bound twice")
 	}
 	// A failing check restores the file.
 	fail = true
@@ -78,7 +78,7 @@ func TestKeysReadme(t *testing.T) {
 		t.Fatalf("README shortcut table out of date; paste `sb keys --markdown`:\n%s", keysMarkdown())
 	}
 	for _, k := range keyTable {
-		if k.Action != "" && !contains(actionIDs, k.Action) {
+		if !contains(actionIDs, k.Action) && k.Action != "agent-" {
 			t.Fatalf("key %s: unknown action %s", k.Key, k.Action)
 		}
 	}
@@ -101,7 +101,7 @@ func TestLauncherFilter(t *testing.T) {
 	if got := launcherItems("alt+d", titles); len(got) != 1 || got[0] != "dashboard" {
 		t.Fatalf("%v", got)
 	}
-	if n := len(launcherItems("", titles)); n != len(actionIDs)-1 {
+	if n := len(launcherItems("", titles)); n != len(actionIDs)-10 { // not itself, nor agent-1..9
 		t.Fatalf("all: %d", n)
 	}
 }

@@ -372,8 +372,10 @@ server (`herdr server reload-config`; a client attached with
 `--remote-keybindings` needs a detach and reattach). New plugin actions
 need no reload: herdr rereads the manifest. `sb keys uninstall`
 removes the block, `sb keys` lists them, Alt+K shows them in herdr. Alt+1..9
-is herdr's own `[keys.indexed] agents = "alt"` (left out when you have your
-own `[keys.indexed]`). Note that an Alt key bound here no longer reaches the
+goes to the agent with that number in the sidebar and the Agents view (the
+orchestrator is 1, the rest by name). A stopped one is started, its session
+resumed, if its office is open. They are left out when you have your own
+`[keys.indexed]`. Note that an Alt key bound here no longer reaches the
 program in the pane (e.g. readline's Alt+D).
 
 | Key | Does |
@@ -381,7 +383,7 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+d | office dashboard (live tab) |
 | Alt+x | launcher: every office action, type to filter |
 | Alt+k | shortcuts cheatsheet |
-| Alt+1..9 | focus agent 1..9 (herdr's agent order) |
+| Alt+1..9 | go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed) |
 | Alt+m | message the focused agent |
 | Alt+g | message the orchestrator (god) |
 | Alt+s | steer the focused agent mid-turn |

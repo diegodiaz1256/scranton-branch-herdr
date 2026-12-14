@@ -111,6 +111,60 @@ contexts = ["pane"]
 command = ["./bin/sb", "action", "steer"]
 
 [[actions]]
+id = "agent-1"
+title = "Office: go to agent 1"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-1"]
+
+[[actions]]
+id = "agent-2"
+title = "Office: go to agent 2"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-2"]
+
+[[actions]]
+id = "agent-3"
+title = "Office: go to agent 3"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-3"]
+
+[[actions]]
+id = "agent-4"
+title = "Office: go to agent 4"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-4"]
+
+[[actions]]
+id = "agent-5"
+title = "Office: go to agent 5"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-5"]
+
+[[actions]]
+id = "agent-6"
+title = "Office: go to agent 6"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-6"]
+
+[[actions]]
+id = "agent-7"
+title = "Office: go to agent 7"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-7"]
+
+[[actions]]
+id = "agent-8"
+title = "Office: go to agent 8"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-8"]
+
+[[actions]]
+id = "agent-9"
+title = "Office: go to agent 9"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "agent-9"]
+
+[[actions]]
 id = "fire"
 title = "Office: fire the focused agent (close and archive)"
 contexts = ["pane"]

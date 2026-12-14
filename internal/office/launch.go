@@ -343,7 +343,7 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 		}
 		av := avatar.For(n, s.Opts.Role, s.Kind, s.Opts.Orchestrator, IconMode(h))
 		_ = c.ReportMetadata(s.Pane, map[string]any{
-			"display_agent": av.Prefix() + SidebarName(n, s.Opts.Orchestrator),
+			"display_agent": KeyPrefix(h, n) + av.Prefix() + SidebarName(n, s.Opts.Orchestrator),
 			"tokens":        map[string]any{"sb_role": ShortRole(s.Opts.Role), "sb_line": orDefault(ShortRole(s.Opts.Role), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
 		if s.Kind != "claude" && s.Prompt != "" && !s.Resumed {

@@ -1,6 +1,8 @@
 package office
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,7 +105,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		meta := map[string]any{"tokens": tok}
 		if r, err := h.Role(name); err == nil {
-			meta["display_agent"] = AvatarOf(h, name).Prefix() + SidebarName(name, r.Orchestrator)
+			meta["display_agent"] = KeyPrefix(h, name) + AvatarOf(h, name).Prefix() + SidebarName(name, r.Orchestrator)
 		}
 		_ = c.ReportMetadata(a.PaneID, meta)
 		// The human's chat goes first, one turn per idle moment (it waits
@@ -198,6 +200,29 @@ func notifyHuman(c *herdr.Client, h *hive.Hive) {
 
 // CurrentTasks is each agent's current task (its oldest open request).
 func CurrentTasks(h *hive.Hive) map[string]string { return currentTasks(h) }
+
+// Order is the office's agents as the Agents view lists them and Alt+1..9
+// counts them: the orchestrator, then by name, running or not.
+func Order(h *hive.Hive) []string {
+	god := h.Office().Orchestrator
+	var out []string
+	for _, n := range h.Members() {
+		if n == god {
+			out = append([]string{n}, out...)
+		} else {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// KeyPrefix is the digit that goes to the agent with Alt ("2 "), "" past 9.
+func KeyPrefix(h *hive.Hive, name string) string {
+	if i := slices.Index(Order(h), name); i >= 0 && i < 9 {
+		return fmt.Sprintf("%d ", i+1)
+	}
+	return ""
+}
 
 // SidebarName is the agent's first sidebar line: its name (god starred).
 func SidebarName(name string, god bool) string {
