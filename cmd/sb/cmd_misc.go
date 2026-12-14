@@ -16,7 +16,7 @@ import (
 func registerMiscCmds() {
 	register("connectors", "connectors for agents (MCP servers, REST APIs): list | catalog | add | edit | grant | revoke | test | show | remove | sync | log", cmdConnectors)
 	register("status", "the office: agents, herdr state, inbox (text; popup view)", cmdStatus)
-	register("memory", "shared memory: status | search [query] | add <text> | mine | download-model (interactive popup without args)", cmdMemory)
+	register("memory", "shared memory: status | search [query] | add <text> | wake-up [agent] | condense | mine | download-model (interactive popup without args)", cmdMemory)
 	register("init", "plugin startup: create the hive and refresh every agent's MCP config", cmdInit)
 }
 

@@ -31,7 +31,7 @@ func registerHiveCmds() {
 }
 
 func registerHookCmds() {
-	register("hook", "lifecycle hook for an agent CLI: sb hook claude (payload on stdin)", cmdHook)
+	register("hook", "lifecycle hook for an agent CLI: sb hook claude|codex|gemini (payload on stdin)", cmdHook)
 }
 
 func cmdRoute(args []string) error {

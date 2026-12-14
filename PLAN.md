@@ -29,17 +29,18 @@ and WSL, next to the herdr server.
 
 | Subcommand | Role | Replaces in Scranton Branch |
 |---|---|---|
-| `sb route` | One router pass, run by the `[[events]]` hook on `pane.agent_status_changed` (`sb watch` without the plugin). Routes hive mail outbox to inbox, wakes idle agents with `agent.prompt`, reports sidebar metadata. No daemon. | `hive.ts` router, `workerWake.ts`, `breaker.ts`, renderer `useHive` / queue delivery |
-| `sb hook <provider> <event>` | Provider lifecycle hooks (Claude Code, Codex, Gemini, OpenCode...): PreToolUse tool guard, PostToolUse, Stop, UserPromptSubmit (mid-turn steer), session reporting to herdr (`pane.report_agent_session`). | Node hook shims (`cth-hook`...), `hooks.ts` HTTP hook server, `toolGuard.ts` |
-| `sb mcp` | A stdio MCP server each agent loads: hive tools (send, inbox, done, tasks), shared memory (remember, recall, search), hire request. | `listsMcp.ts`, `mcpGateway.ts` (for our own tools), `memory.ts` |
+| `sb route` | One router pass, run by the `[[events]]` hook on `pane.agent_status_changed` (`sb watch` without the plugin). Routes hive mail outbox to inbox, wakes idle agents with `agent.prompt`, reports sidebar metadata, counts the cost of sandboxed Codex and Gemini agents, starts the background memory passes. No daemon. | `hive.ts` router, `workerWake.ts`, `breaker.ts`, renderer `useHive` / queue delivery |
+| `sb hook <provider>` | Lifecycle hooks of Claude Code, Codex and Gemini (the event is in the payload): PreToolUse tool guard, PostToolUse and UserPromptSubmit (mid-turn steer), Stop, SessionStart; activity, cost and breaker. Other CLIs have no hook. | Node hook shims (`cth-hook`...), `hooks.ts` HTTP hook server, `toolGuard.ts` |
+| `sb mcp` | A stdio MCP server each agent loads: hive tools (reply, send, inbox, done, roster), shared memory (wakeup, search, remember), hire request for the orchestrator. | `listsMcp.ts`, `mcpGateway.ts` (for our own tools), `memory.ts` |
 | `sb hire`, `sb restart`, `sb fire`, `sb stop-all`, `sb run` | Creates a pane, writes the agent's config (hooks, MCP servers, role prompt), starts the CLI with `herdr agent start`, registers it in the hive. | `hire.ts`, `workerLaunch.ts`, `spawnAgentCore`, `pty.ts` |
 | `sb orchestrator` | Starts the orchestrator agent (the GOD role) in its own pane with its protocol docs. | GOD boot in `useHive` |
 | `sb manage`, `sb popup`, `sb status`, `sb memory`, `sb office`, `sb hires` | The Office: manage view and the small popups behind the plugin actions (`sb action <id>`): roster and state, offices, hire review, inbox, memory search, connectors. | Pro views (no office) |
-| `sb connectors` | Reads `connectors.json` and writes each agent's MCP config (`.mcp.json`, Codex `config.toml`, etc.) so external connectors (GitHub, Slack, filesystem, any MCP server) load natively in the CLI. | `mcpServers.ts`, `integrations*.ts` |
-| `sb cost` (not built) | Planned: provider transcripts to cost per agent. Deprioritised; see "Not done". | `transcript.ts`, `usage.ts`, `pricing.ts`, `db.ts` |
+| `sb connectors` | The office's MCP servers and REST APIs, with grants per agent (full or read-only). Writes each agent's MCP config (Claude, Codex, Gemini); keyed connectors run behind `sb mcp-gateway`, so no agent holds a key. | `mcpServers.ts`, `integrations*.ts` |
+| `sb cost`, `sb limits` | Cost per agent from the session files of Claude, Codex and Gemini; caps, the runaway breaker and provider usage limits (Revision 4). | `transcript.ts`, `usage.ts`, `pricing.ts`, `db.ts` |
 
-Storage: plain files in the hive, plus one SQLite database (pure Go
-`modernc.org/sqlite`, no CGO) for memory (FTS5), cost and the event log.
+Storage: plain files in the hive, plus a SQLite database (pure Go
+`modernc.org/sqlite`, no CGO) for memory (FTS5) and one for cost. The event
+log is a file, `log.jsonl`.
 
 ## What herdr replaces (nothing of ours runs for these)
 
@@ -48,8 +49,8 @@ Storage: plain files in the hive, plus one SQLite database (pure Go
 | node-pty PTY manager, xterm, terminal pool | Panes, tabs, workspaces |
 | Screen scraping for idle, busy or limit | `agent.get` and `pane.agent_status_changed` events |
 | Typing gate and message queue | `agent.prompt` with wait |
-| Restore team, resume | herdr persistence plus `pane.report_agent_session` with `resume_argv` |
-| Worktrees | `worktree.create` / `worktree.remove` |
+| Restore team, resume | herdr persistence for the panes; `sb run` resumes the CLI |
+| Worktrees | nothing: `worktree.create` opens a workspace per worktree, so sb runs `git worktree` (`sb hire --worktree`) |
 | Notifications, "needs you" | `notification.show`, the blocked state |
 | Remote office, SSH relay | `herdr --machine` |
 | Floor UI | herdr TUI, sidebar metadata via `pane.report_metadata` |
@@ -115,9 +116,9 @@ The full, current manifest is `herdr-plugin.toml`.
 3. Hive: mail format compatible with Scranton Branch, `sb route` router,
    wake via `agent.prompt`, sidebar metadata.
 4. `sb hook` for Claude Code first (PreToolUse guard, Stop, UserPromptSubmit
-   steer), then Codex, Gemini, OpenCode.
+   steer), then Codex and Gemini. OpenCode: not built.
 5. `sb mcp`: hive tools and shared memory (SQLite FTS5).
-6. `sb connectors` (`sb cost` and the breaker: not built).
+6. `sb connectors`; `sb cost` and the breaker (built later, Revision 4).
 7. Popups and `sb manage`, manifest, `scripts/build.sh`, README, install with
    `herdr plugin link`.
 
@@ -171,7 +172,7 @@ The user asked for "lo más puro que puedas pero con sandbox y toolsafe" and
 | Sidebar | `pane.report_metadata` (`display_agent`, tokens `sb_inbox`, `sb_role`, `sb_sandbox`), `agent.view.set` |
 | Human in the loop | herdr's blocked state and its notifications; no ASK queue of ours |
 | Popups and actions | `[[panes]] placement = "popup"`, `[[actions]]`, keybindings to plugin actions |
-| Restore | herdr's own Claude integration (`herdr integration install claude`) |
+| Restore | none: `sb run` resumes the CLI; herdr's own Claude integration would start it without sb's sandbox and guard |
 | Remote machines | `herdr --machine` (nothing of ours) |
 
 ### Built because herdr lacks it
@@ -213,7 +214,11 @@ variables, `base64 -d | sh`, script files and archives get past it. So:
   `--unsafe-no-sandbox`. Even then the guard refuses the shell tool, and
   the guard refuses everything that writes when its policy cannot be read.
 
-## Status (end of this build)
+## Status (end of the first build)
+
+This section and the ones below it are a record in order of time. What an
+earlier one lists as missing may have been built since; each such entry
+says so. README.md describes what exists now.
 
 Done and verified end to end in an isolated server (`HOME=/tmp/sbhome
 herdr --session sbtest server`) with a fake `claude` that herdr recognises
@@ -239,14 +244,16 @@ Deviations from the original plan:
 
 Not done:
 
-- `sb cost` and the breaker: the user deprioritised them (done later, see Revision 4).
-- Hooks for Codex, Gemini and OpenCode. These CLIs run in a bubblewrap or
+- `sb cost` and the breaker (built later, Revision 4).
+- Hooks for OpenCode and the other CLIs. They run in a bubblewrap or
   sandbox-exec pane with no guard hook, and the OS sandbox is their fence.
-  The mail wake works for them, but they get no mid-turn steer.
-- Verifying with a real Claude Code and bubblewrap. The test machine (WSL)
-  has neither installed (no sudo), so the sandboxed path is tested only
+  The mail wake works for them, but they get no mid-turn steer. (Codex and
+  Gemini got their hooks and MCP servers later, `internal/office/engines.go`.)
+- Verifying with a real Claude Code and bubblewrap (done later, see "Real
+  end-to-end run"). The test machine (WSL) had neither installed, so the sandboxed path was tested only
   through the generated settings, bwrap argv and Seatbelt profile.
-- Our own `resume_argv` restore: we rely on herdr's Claude integration.
+- Our own `resume_argv` restore. (Later `sb run` took over resuming: herdr's
+  own Claude integration must not restore sb's agents, see README.)
 - `--unsafe-no-sandbox` agents: their pane is plain, so herdr's restore
   re-runs a plain shell.
 
@@ -318,13 +325,13 @@ behaviour; invent nothing unless herdr forces it.
   `hive/.chat/<name>.json` is drained by the router on idle before mail.
 - **Mid-turn mail is a steer, never typing.** The app hands one note per
   `UserPromptSubmit`/`PostToolUse` hook as `additionalContext`. sb does the
-  same from `sb hook claude`.
+  same from `sb hook claude`, `codex` and `gemini`.
 - **Agent to human goes through god.** `to: "human"` reaches god (the
   human's proxy); sb also shows a herdr toast.
 - **Resume per provider.** claude `--resume <sid>` only when the transcript
-  exists, else a fresh `--session-id`. (codex `resume <sid>`, grok/copilot
-  `--resume`, crush `--session`, agy `--conversation`: not wired yet, those
-  CLIs restart fresh.)
+  exists, else a fresh `--session-id`. codex `resume --last` (its own home),
+  gemini `--resume`, grok/copilot/cursor `--resume`, crush `--session`, agy
+  `--conversation` (`internal/office/launch.go`).
 - **Restart (resume) per agent**, offered on the agent's page with a
   confirm. sb: `sb restart`, and `r` in Office: manage.
 - **Fire archives the agent's folder**; nothing is deleted.
@@ -388,12 +395,14 @@ behaviour; invent nothing unless herdr forces it.
 
 ### Skipped (for now)
 
-- Human review of each hire (the app's `HireReviewQueue`): sb starts the
-  orchestrator's `hire_request` at once, inside the sandbox.
 - `humanQA` ASK board, voice.
 - Triggers from Slack and webhooks: they need a listener that is always on.
 - The scheduled context compaction (it types `/compact` from the app's
   renderer), and the heartbeat's faster beat when an agent looks stuck.
+
+(Human review of each hire, the app's `HireReviewQueue`, was on this list and
+has been built since: `sb hires`, the Hires view; `sb hires auto on` turns it
+off.)
 
 ## Revision 3: offices, nothing starts by itself
 
@@ -431,7 +440,7 @@ From the user's own herdr:
   and hive ids are the herdr names. Running two offices at once would need
   a name mapping, so opening another office asks to close the running one.
 
-Verified with the fake Claude in an isolated server (22 checks):
+Verified with the fake Claude in an isolated server:
 - no office means no start, and the router does nothing;
 - `office new` starts god in its hive folder, trusted, with no typed line;
 - a hire takes its office from the workspace and works in the project;
@@ -466,8 +475,15 @@ Hooks into existing code are a few lines in `hook.go`, `route.go`,
   lasts until the reset time. A flock'ed `sb limits wake` sleeper runs the
   router pass after it.
 
-Not done: cost for Codex, Gemini and other CLIs (no hook and other
-transcript formats); the velocity and error-storm arms of `breaker.ts`;
+- **Codex and Gemini** (added later, `internal/cost/sessions.go`). Their
+  formats were read from the public source of both CLIs. Their hooks run
+  inside the OS sandbox with the rest of the CLI, where the ledger is
+  read-only: they leave the session's path in the agent's folder, and the
+  router counts it from outside (`cost.Sweep`). A model without a published
+  price has tokens and no dollars; the Sonnet default is only for Claude
+  transcripts, as in the app.
+
+Not done: cost for the other CLIs (formats not confirmed); the velocity and error-storm arms of `breaker.ts`;
 `StopFailure` (Claude's hook for API errors), because an unknown hook name
 in settings could break older Claude builds.
 
@@ -479,7 +495,7 @@ the app. Office: manage (popup, prefix+d / Alt+Q), the dashboard tab
 (cmd/sb/otui_*.go) laid out like the app's Pro shell: a maroon header
 (office, workspace, working/idle, today's cost, unread for you), a
 sidebar of views (Agents, Activity, Conversations, Tasks, Deliverables,
-Hires, Cost / Limits, Memory, Connectors), bordered panels and a footer
+Hires, Cost / Limits, Memory, Connectors, Skills), bordered panels and a footer
 of the view's keys. Agents: a roster with avatar, state pill and what
 each agent does now, and a detail pane (portrait, goal, branch, cost,
 what it said, its mail, recent activity, buttons). Conversations: thread
@@ -500,3 +516,25 @@ static (CGO_ENABLED=0); they bring their own small deps (termenv,
 x/ansi, go-runewidth, uniseg). Colors are the app's tokens as Lip Gloss
 CompleteColors (truecolor, 256 and 16 fallbacks); NO_COLOR or TERM=dumb
 drop color and the view reads by its markers.
+
+Linking Bubble Tea costs every `sb` command, the hooks included, two slow
+package inits: a question to the terminal (up to 5 s without an answer) and
+a search for clipboard tools in the whole PATH (about 0.4 s on WSL).
+`internal/quietinit` keeps both out; `GODEBUG=inittrace=1 sb version` shows
+the inits.
+
+## Revision 6: closing gaps
+
+- **Skills.** The bundled ones name only what an sb agent has; a test
+  checks every command, variable and tool in them. `sb when` replaced the
+  app's Node script for dates.
+- **Connector access** (`connectionAccess.ts`): read-only grants, per
+  connector and agent. Grants are full by default, unlike the app's.
+- **Memory.** `memory_wakeup` (MemPalace's digest) and condensing long
+  `memory.md` files (`reflect.ts`, `internal/memory/condense.go`). The app
+  condenses by default; sb only where the human turned it on, since it
+  spends tokens. It uses `claude -p` instead of a hidden terminal, waits a
+  day after a failure, and gives up if the agent wrote meanwhile.
+- **Worktree refs.** An agent in a worktree can still move another agent's
+  `sb/` branch. `worktreeGitScope` says what was tried; only a folder per
+  agent (`sb/<name>/work`) would close it.

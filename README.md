@@ -2,9 +2,10 @@
 
 A [herdr](https://herdr.dev) plugin that brings Scranton Branch's team layer
 to herdr's TUI: an orchestrator (god), hive mail between agents, a tool
-guard, an OS sandbox for every agent, shared memory and connectors.
+guard, an OS sandbox for every agent, shared memory, connectors, skills and
+a cost breaker.
 
-It is one static Go binary, `sb` (about 8 MB, CGO off), with no Node,
+It is one static Go binary, `sb` (about 16 MB, CGO off), with no Node,
 Electron, Python or resident daemon. herdr does the terminals, panes, agent
 states, safe prompt delivery, notifications and restore. `sb` adds only what
 herdr lacks.
@@ -536,7 +537,7 @@ sb connectors test gh · show gh · list · log · remove gh
 
 Agent skills (folders with a `SKILL.md`), as in Scranton Branch. The
 bundled office skills (temporal date ranges, hive sync, audit...) ship
-inside `sb` and reach every agent; office skills are installed once into
+inside `sb` and reach every agent (the date ones ask `sb when last7Days`); office skills are installed once into
 `hive/skills/store/` and given to every agent or to some.
 
 ```sh
@@ -581,7 +582,8 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
 `SB_MEMPALACE=off` turns semantic search off.
 
 - **One palace per office** in `hive/palace`, with a wing per agent plus
-  `research` and `lists` (an agent with one of those names gets a wing apart). sb is its only writer.
+  `research` and `lists` (an agent with one of those names gets a wing
+  apart). sb is its only writer.
 - **Mining** runs outside every sandbox. Every router pass checks whether a
   pass is due (every 10 minutes, backing off to 30 while MemPalace keeps
   quarantining segments) and starts `sb memory mine` in the background.
@@ -730,10 +732,10 @@ agent seen working again, or a prompt it accepts, is no longer limited.
 |---|---|
 | `sb hire` / `sb orchestrator` | Writes the agent's folder and config, opens a pane with `layout.apply`, starts the CLI with `agent.start`. A name that is already live is adopted, never started twice. A slow start is adopted, not retried. |
 | OS sandbox | Claude Code uses its own sandbox, configured in `settings.json` (`failIfUnavailable`, no unsandboxed commands, `denyWrite` on control files, keys hidden). Other CLIs run in a bubblewrap pane on Linux or a sandbox-exec pane on macOS. Without a sandbox, sb fails closed. |
-| `sb hook claude` | PreToolUse runs the tool guard: path containment, control files, other agents' folders, and git. It fails closed when the policy is unreadable, and refuses the shell when there is no OS sandbox. PostToolUse, UserPromptSubmit and SessionStart steer new mail into the running turn. Stop never blocks. |
+| `sb hook claude`, `codex`, `gemini` | PreToolUse runs the tool guard: path containment, control files, other agents' folders, and git. It fails closed when the policy is unreadable, and refuses the shell when there is no OS sandbox. PostToolUse, UserPromptSubmit and SessionStart steer new mail into the running turn. Stop never blocks. It also feeds the activity and the cost ledger. |
 | Hive mail | Uses Scranton Branch's on-disk layout and message format. Ids come from a monotonic sequence, and outboxes are routed oldest first. |
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
-| `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember`, `memory_search` and `task_cancel`. God also gets `hire_request`, `temp_request`, `archive_request` and `schedule`; an agent with a temp quota gets the two for temps. |
+| `sb mcp` | Gives each agent the tools `hive_reply`, `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_wakeup`, `memory_search`, `memory_remember` and `task_cancel`. God also gets `hire_request`, `temp_request`, `archive_request` and `schedule`; an agent with a temp quota gets the two for temps. |
 | Shared memory | `memory.db`, SQLite with an FTS5 index in the hive (pure Go), always there; and, when MemPalace is installed, a semantic palace per office (`hive/palace`). See [Semantic memory](#semantic-memory-mempalace). |
 | Connectors | The office's MCP servers and REST APIs, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). Keyed ones run behind the office's MCP gateway (`sb mcp-gateway`); agents reach them through `sb connector-exec <id>` with a per-agent token and never hold a key. See Connectors. |
 
