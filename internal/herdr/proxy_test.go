@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -51,12 +52,31 @@ func TestHiddenCoversEverySession(t *testing.T) {
 	dir := filepath.Join(home, ".config", "herdr")
 	_ = os.MkdirAll(dir, 0o755)
 	t.Setenv("HERDR_SOCKET_PATH", filepath.Join(dir, "sessions", "x", "herdr.sock"))
-	if d, f := Hidden(); !slices.Equal(d, []string{dir}) || len(f) != 0 {
+	// herdr-core's folders too, made before hc exists.
+	run := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", run)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	t.Setenv("HC_SOCKET", "")
+	_ = os.MkdirAll(filepath.Join(home, "state"), 0o755)
+	core := []string{filepath.Join(home, "state", "herdr-core")}
+	if u := filepath.Join("/run/user", strconv.Itoa(os.Getuid())); isDirectory(u) {
+		core = append(core, filepath.Join(u, "herdr-core"))
+	}
+	core = append(core, filepath.Join(run, "herdr-core"))
+	if d, f := Hidden(); !slices.Equal(d, append([]string{dir}, core...)) || len(f) != 0 {
 		t.Fatal(d, f)
+	}
+	if st, err := os.Stat(core[len(core)-1]); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatal("not private", err)
 	}
 	out := fakeServer(t, nil)
 	t.Setenv("HERDR_SOCKET_PATH", out)
 	if _, f := Hidden(); !slices.Equal(f, []string{out}) {
 		t.Fatal("a socket outside the config folder stays reachable:", strings.Join(f, ","))
 	}
+}
+
+func isDirectory(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }

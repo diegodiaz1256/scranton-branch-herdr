@@ -13,6 +13,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -120,5 +122,42 @@ func Hidden() (dirs, files []string) {
 			files = append(files, sock)
 		}
 	}
+	dirs = append(dirs, coreDirs()...)
+	if sock := os.Getenv("HC_SOCKET"); sock != "" {
+		if st, err := os.Stat(sock); err == nil && st.Mode()&os.ModeSocket != 0 {
+			files = append(files, sock)
+		}
+	}
 	return
+}
+
+// coreDirs are herdr-core's folders (hc, the runtime of herdr's phone and
+// desktop apps): its sockets run any command without asking, and its state
+// keeps saved screens. They are made when missing, private as hc makes
+// them: a sandbox can only hide a folder that is there, and hc may be
+// started while the agent runs.
+func coreDirs() []string {
+	home, _ := os.UserHomeDir()
+	state := os.Getenv("XDG_STATE_HOME")
+	if state == "" {
+		state = filepath.Join(home, ".local", "state")
+	}
+	parents := []string{state, filepath.Join("/run/user", strconv.Itoa(os.Getuid()))}
+	if r := os.Getenv("XDG_RUNTIME_DIR"); r != "" {
+		parents = append(parents, r)
+	}
+	var out []string
+	for _, p := range parents {
+		if st, err := os.Stat(p); err != nil || !st.IsDir() || !filepath.IsAbs(p) {
+			continue
+		}
+		d := filepath.Join(p, "herdr-core")
+		if err := os.Mkdir(d, 0o700); err != nil && !os.IsExist(err) {
+			continue
+		}
+		if !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
 }

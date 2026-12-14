@@ -1,6 +1,7 @@
 # Plan: Scranton Branch en el móvil
 
-Estado: propuesta, nada implementado. Fecha: 2026-12-14.
+Estado: decidido usar la app oficial, con puente (2026-12-14). Hecho: los
+agentes no alcanzan `hc`. Falta la prueba de la fase 1.
 
 ## El problema
 
@@ -97,7 +98,8 @@ servidor ajeno.
   y nunca un puerto abierto en el router.
 - **Los agentes no deben alcanzar `hc`.** Su socket permite ejecutar programas
   fuera del sandbox. Hay que esconderlo de los agentes igual que el de herdr,
-  y probarlo, antes de encender el puente. Es requisito de la fase 2.
+  y probarlo, antes de encender el puente. Hecho: `sb` crea y tapa las carpetas
+  de `hc` al arrancar cada agente, aunque `hc` se instale después.
 - Instalar el servidor SSH, Tailscale y cambiar WSL lo haces tú: piden `sudo`
   y abren tu equipo a la red.
 
@@ -107,10 +109,15 @@ Mover la oficina entera a `herdr-core`. La app funcionaría sin puente, pero se
 perderían la barra lateral, los atajos, los popups y las acciones del plugin,
 que son del TUI. Solo tendría sentido si herdr abandona el TUI.
 
-## Decisión que falta
+## Formato del estado
 
-Si la app oficial es imprescindible o vale un cliente SSH. Con lo segundo,
-basta la fase 0 más la lista táctil de la fase 3.
+Leído en el código de herdr-core 0.1.23 (`status.rs`), sin probar todavía con
+la app:
+
+`ESC ] 7501 ; state=…:kind=…:progress=…:app=…:title=…:msg=… ESC \`
+
+`state` es `idle`, `working`, `done`, `blocked` o `error`. `kind` solo va con
+`blocked`: `permission`, `question` o `auth`. `title` y `msg` van en base64.
 
 Fuentes: [herdr.dev/mobile](https://herdr.dev/mobile/),
 [herdr-core](https://github.com/herdrdev/herdr-core),
