@@ -43,8 +43,12 @@ type LaunchSpec struct {
 	Continue    bool              `json:"continue,omitempty"`     // legacy agent without a session id: claude --continue
 	Resumed     bool              `json:"resumed,omitempty"`      // the supervisor's last start resumed a session (no role prompt again)
 	ResumeFirst bool              `json:"resume_first,omitempty"` // a restart: the supervisor's first start resumes too
-	Pane        string            `json:"pane,omitempty"`
-	Opts        HireOpts          `json:"opts"`
+	// Set by an edit (edit.go): start a new session next time, or tell a
+	// resumed one its new role prompt.
+	Fresh    bool     `json:"fresh,omitempty"`
+	Reprompt bool     `json:"reprompt,omitempty"`
+	Pane     string   `json:"pane,omitempty"`
+	Opts     HireOpts `json:"opts"`
 }
 
 // Command is what the supervisor starts: argv itself, or argv inside its
@@ -74,6 +78,9 @@ func (s *LaunchSpec) Refresh(h *hive.Hive) error {
 		return err
 	}
 	s.Args, s.Wrap, s.Env = pr.Args, pr.Wrap, pr.Env
+	if s.Kind != "claude" {
+		s.Prompt = pr.Prompt
+	}
 	return SaveSpec(h, s)
 }
 
@@ -322,6 +329,9 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 	var claimed []string
 	for _, n := range h.Members() {
 		s, err := LoadSpec(h, n)
+		if err == nil && s.Pane == "" && SupervisorAlive(h, n) {
+			s.Pane = SupervisorPane(h, n)
+		}
 		if err == nil && s.Pane != "" {
 			recordSession(h, s, byPane[s.Pane])
 		}
@@ -346,10 +356,13 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			"display_agent": KeyPrefix(h, n) + av.Prefix() + SidebarName(n, s.Opts.Orchestrator),
 			"tokens":        map[string]any{"sb_role": ShortRole(s.Opts.Role), "sb_line": orDefault(ShortRole(s.Opts.Role), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
-		if s.Kind != "claude" && s.Prompt != "" && !s.Resumed {
+		if s.Kind != "claude" && s.Prompt != "" && (!s.Resumed || s.Reprompt) {
 			// A resumed session already has its role: only a fresh one
 			// gets the role prompt.
-			_ = c.AgentPrompt(s.Pane, s.Prompt, 0)
+			if c.AgentPrompt(s.Pane, s.Prompt, 0) == nil && s.Reprompt {
+				s.Reprompt = false
+				_ = SaveSpec(h, s)
+			}
 		}
 		h.Log(map[string]any{"kind": "claim", "agent": n, "pane": s.Pane})
 		claimed = append(claimed, n)
@@ -520,11 +533,17 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	}
 	spec := &LaunchSpec{Name: o.Name, Kind: o.Kind, Bin: binFor(o.Kind), Args: pr.Args, Wrap: pr.Wrap, Env: pr.Env, Cwd: pr.Cwd, Opts: o}
 	spec.Opts.Timeout = 0
+	prev, prevErr := LoadSpec(h, o.Name)
+	if prevErr == nil {
+		if prev.Fresh {
+			resume = false
+		}
+		spec.Reprompt = prev.Reprompt && resume
+	}
 	spec.ResumeFirst = resume
 	if o.Kind != "claude" {
 		spec.Prompt = pr.Prompt
 	}
-	prev, prevErr := LoadSpec(h, o.Name)
 	if o.Kind != "claude" && resume && prevErr == nil && prev.Kind == o.Kind && (prev.Cwd == "" || prev.Cwd == pr.Cwd) {
 		spec.SessionID = prev.SessionID // the CLI's own id, recorded from herdr
 	}
@@ -585,6 +604,9 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	if err != nil {
 		return nil, fmt.Errorf("opening a pane: %w", err)
 	}
+	if cur, err := LoadSpec(h, o.Name); err == nil {
+		spec = cur // its supervisor may have written to it already
+	}
 	spec.Pane = pane
 	if err := SaveSpec(h, spec); err != nil {
 		return nil, err
@@ -606,7 +628,15 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		return nil, fmt.Errorf("%s did not start: %w (sandbox %s)%s; run `%s` in a shell to see why", o.Name, ErrPaneGone, pr.Mode, reason, strings.Join(run, " "))
 	}
 	if a != nil {
-		Claim(c, h)
+		// herdr can lose sight of a CLI for a moment while it starts: try
+		// until it has its name, or nothing would find it by that name.
+		for i := 0; i < 20; i++ {
+			Claim(c, h)
+			if live, err := LiveAgent(c, h, o.Name); err != nil || live != nil {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
 		res.Status = a.Status
 	} else {
 		res.Status = "starting"

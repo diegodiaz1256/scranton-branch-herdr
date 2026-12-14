@@ -127,6 +127,11 @@ func cmdRun(args []string) error {
 			waitKey(tty, 0)
 			return err
 		}
+		// sb opens the pane first and records it after: a spec read before
+		// that and saved below would lose it, and nothing finds the agent.
+		if p := os.Getenv("HERDR_PANE_ID"); p != "" {
+			spec.Pane = p
+		}
 		if started && syscall.Access(filepath.Dir(pidFile), 2) == nil {
 			if err := spec.Refresh(h); err != nil {
 				fmt.Printf("\r\n\x1b[33msb: kept %s's last settings: %v\x1b[0m\r\n", name, err)

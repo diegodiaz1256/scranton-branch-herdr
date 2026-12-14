@@ -1,0 +1,238 @@
+# Instalar Scranton Branch para herdr en otro equipo
+
+Sirve para Linux y para Windows con WSL2. En macOS compila y debería
+funcionar, pero no está probado. Los comandos se ejecutan en la terminal de
+Linux (en Windows, dentro de WSL, no en PowerShell).
+
+## 0. Solo Windows: preparar WSL
+
+En PowerShell como administrador, y reinicia si lo pide:
+
+```powershell
+wsl --install -d Ubuntu-22.04
+```
+
+Abre Ubuntu y crea tu usuario. Instala también en Windows una
+[Nerd Font](https://www.nerdfonts.com) y elígela en Windows Terminal
+(Configuración → Ubuntu → Apariencia → Tipo de letra). Sin ella, los iconos
+salen como cuadros.
+
+## 1. Paquetes del sistema
+
+```sh
+sudo apt update
+sudo apt install -y git curl bubblewrap socat
+```
+
+En Fedora es `sudo dnf install git curl bubblewrap socat`; en Arch,
+`sudo pacman -S git curl bubblewrap socat`.
+
+`bubblewrap` y `socat` son obligatorios: sin ellos `sb` se niega a arrancar
+agentes, porque irían sin sandbox.
+
+## 2. Que `~/.local/bin` esté en el PATH
+
+```sh
+mkdir -p ~/.local/bin
+grep -q '.local/bin' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+## 3. herdr (0.9.5 o posterior)
+
+```sh
+curl -fsSL https://herdr.dev/install.sh | sh
+herdr --version
+```
+
+## 4. Go (1.26 o posterior)
+
+El Go de `apt` suele ser demasiado antiguo. Esto lo instala en tu carpeta,
+sin `sudo`; `build.sh` lo encuentra ahí solo:
+
+```sh
+V=$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -1)
+A=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+mkdir -p ~/.local/opt
+curl -fsSL "https://go.dev/dl/$V.linux-$A.tar.gz" | tar -xz -C ~/.local/opt
+~/.local/opt/go/bin/go version
+```
+
+## 5. Claude Code (y los otros motores que quieras)
+
+```sh
+curl -fsSL https://claude.ai/install.sh | bash
+claude        # inicia sesión una vez y sal con /exit
+```
+
+Inicia sesión en cada equipo. No copies `~/.claude` de un equipo a otro: los
+dos compartirían el mismo token y uno acabaría desconectado.
+
+Codex, Gemini, OpenCode y demás son opcionales: instálalos e inicia sesión
+igual antes de contratar un agente con ese motor.
+
+## 6. El plugin
+
+El repositorio es privado, así que primero necesitas acceso con tu cuenta de
+GitHub. Con la CLI [`gh`](https://github.com/cli/cli/blob/trunk/docs/install_linux.md):
+
+```sh
+gh auth login          # GitHub.com → HTTPS → Yes → navegador
+gh repo clone diegodiaz1256/scranton-branch-herdr ~/scranton-branch-herdr
+cd ~/scranton-branch-herdr
+./scripts/build.sh --install
+```
+
+Clónalo en tu carpeta de Linux, no en `/mnt/c`, que es mucho más lento. No
+borres ni muevas esa carpeta después: herdr ejecuta el plugin desde ella.
+
+La primera compilación tarda unos minutos. Deja dos copias del mismo
+programa: `bin/sb`, que usa herdr, y `~/.local/bin/sb`, que usan los agentes.
+
+## 7. Activarlo en herdr
+
+Abre herdr y ejecuta esto en uno de sus paneles:
+
+```sh
+herdr
+```
+
+```sh
+cd ~/scranton-branch-herdr
+herdr plugin link "$PWD"
+sb keys install        # atajos Alt+…; antes hace copia de tu config.toml
+```
+
+Para ver en la barra lateral el correo, el rol y la tarea de cada agente,
+añade esto a `~/.config/herdr/config.toml` (si ya tienes una sección
+`[ui.sidebar.agents]`, cambia su `rows`):
+
+```toml
+[ui.sidebar.agents]
+rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]
+```
+
+```sh
+herdr config check && herdr server reload-config
+```
+
+No instales `herdr integration install claude` con
+`resume_agents_on_restore`: herdr reanudaría los agentes por su cuenta, sin
+sandbox ni protecciones. `sb` ya los reanuda.
+
+## 8. Comprobar
+
+```sh
+sb sandbox             # debe empezar por "bwrap"
+herdr plugin list      # debe salir scranton-branch
+sb keys                # los atajos
+```
+
+## 9. Primera oficina
+
+```sh
+sb office new miempresa --project ~/mi-proyecto
+```
+
+Se abre la oficina y arranca `god`, el orquestador. Nada más arranca solo.
+La primera vez, Claude pregunta si confías en la carpeta del proyecto.
+
+| Tecla | Qué hace |
+|---|---|
+| `Alt+d` | panel de la oficina |
+| `Alt+1`…`9` | ir al agente 1…9; si está parado, lo arranca |
+| `Alt+a` | contratar un agente |
+| `Alt+u` | abrir o cambiar de oficina |
+| `Alt+x` | todas las acciones |
+| `Alt+k` | todos los atajos |
+
+Dentro del panel: `e` edita el agente elegido, `,` los ajustes de la oficina
+y `?` la ayuda.
+
+## Traer tus oficinas del otro equipo
+
+En el equipo viejo:
+
+```sh
+sb office export miempresa -o miempresa.sboffice
+```
+
+Pasa el archivo al nuevo y allí:
+
+```sh
+sb office import miempresa.sboffice --project ~/mi-proyecto
+```
+
+Se mueven agentes, correo, tareas, memoria, límites y los nombres de los
+conectores. No se mueven las claves de los conectores (la importación dice
+cuáles hay que volver a poner), las sesiones de los agentes (empiezan una
+nueva) ni el código del proyecto: clónalo aparte. El archivo contiene el
+correo y la memoria de la oficina; trátalo como privado.
+
+## Opcional: buscar en la memoria por significado
+
+Sin esto, la búsqueda es por palabras.
+
+```sh
+sudo apt install -y pipx
+pipx install mempalace
+sb memory download-model
+sb memory status       # "semantic (mempalace)"
+```
+
+## Actualizar
+
+En un panel de herdr:
+
+```sh
+cd ~/scranton-branch-herdr
+git pull
+./scripts/build.sh --install
+herdr plugin link "$PWD"
+sb keys install
+```
+
+Los agentes en marcha siguen con la versión anterior hasta que se cierran y
+se vuelven a arrancar.
+
+## Desinstalar
+
+```sh
+sb keys uninstall
+herdr plugin unlink scranton-branch
+rm ~/.local/bin/sb
+```
+
+Las oficinas se quedan en `~/.local/state/scranton-branch-herdr`. Borrar esa
+carpeta las elimina para siempre, con su correo y su memoria.
+
+## Si algo falla
+
+| Síntoma | Solución |
+|---|---|
+| `Go is required` | Repite el paso 4. |
+| `sb: command not found` | Repite el paso 2 y abre una terminal nueva. |
+| El agente no arranca y habla del sandbox | `sb sandbox` dice qué falta. En Ubuntu 24.04 o posterior, mira abajo. |
+| `Alt+…` no hace nada | Ejecuta `sb keys install` dentro de herdr. Si te conectas con `--remote-keybindings`, sal y vuelve a entrar. |
+| `Alt+1`…`9` no cambia de agente | Si tu `config.toml` tiene un `[keys.indexed]` tuyo, manda ese. Quítalo y repite `sb keys install`. |
+| `Alt+N` dice que la oficina está cerrada | Ábrela con `Alt+u`. |
+| Una acción falla | `herdr plugin log` muestra el error. |
+| Iconos como cuadros | Falta la Nerd Font del paso 0. |
+
+**Ubuntu 24.04 o posterior.** AppArmor impide a `bubblewrap` crear el
+sandbox. Este perfil se lo permite solo a `/usr/bin/bwrap`. A cambio,
+cualquier programa puede crear esos espacios aislados a través de `bwrap`,
+que es lo que Ubuntu restringe por defecto:
+
+```sh
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+EOF
+sudo systemctl reload apparmor
+```

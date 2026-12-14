@@ -12,12 +12,17 @@ herdr lacks.
 
 ## Install
 
-You need herdr 0.9.5 or later on Linux, WSL or macOS, and Go to build.
+Step by step for a new computer, with updating, moving your offices and
+troubleshooting: [docs/INSTALL.es.md](docs/INSTALL.es.md) (Spanish).
+
+You need herdr 0.9.5 or later on Linux, WSL or macOS, and Go 1.26 or later
+to build.
 
 ```sh
 git clone <this repo> scranton-branch-herdr && cd scranton-branch-herdr
-./scripts/build.sh                 # -> bin/sb
+./scripts/build.sh --install       # -> bin/sb and ~/.local/bin/sb
 herdr plugin link "$PWD"           # plugins are global to your user
+sb keys install                    # optional: the Alt shortcuts
 ```
 
 On Linux and WSL, agents need bubblewrap. sb refuses to start an agent
@@ -57,6 +62,13 @@ sb office list | open <name> | close     # offices of this herdr session
 sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
 ```
+
+**Editing an agent.** `e` in the Agents view, or `sb edit <name> [--role]
+[--goal] [--model] [--kind] [--cwd] [--auto=true|false]`. An idle agent
+restarts with the change and keeps its session; another engine or folder
+starts a new one. A busy agent keeps the change for its next start. The name
+cannot change (it is its folder, address and branch). `,` edits the office:
+project folder, hires without asking, daily spending caps.
 
 **Worktree per agent.** `--worktree` (also `worktree: true` in the
 orchestrator's `hire_request`, a y/N question in the interactive hire and

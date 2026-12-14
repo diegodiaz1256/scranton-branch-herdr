@@ -712,6 +712,8 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 		m.openCompose("")
 	case "c":
 		return m.setNav(navConns)
+	case ",":
+		m.openSettings()
 	case "o":
 		m.status = "starting the orchestrator…"
 		return m.run(func() statusMsg {
@@ -736,7 +738,7 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 	case navAgents:
 		if r := m.selRow(); r != nil {
 			switch k {
-			case "enter", "m", "t", "h", "r", "i", "f":
+			case "enter", "m", "t", "h", "r", "i", "f", "e":
 				return m.agentAction(k, *r), true
 			}
 		}
@@ -953,6 +955,8 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 		})
 	case "m":
 		m.openMessage(name, "")
+	case "e":
+		m.openEdit(name)
 	case "t":
 		m.openSteer(name)
 	case "h":
@@ -1109,7 +1113,7 @@ var engineKinds = []string{"claude", "codex", "gemini", "opencode", "qwen", "kim
 func (m *tuiModel) openHire() {
 	fields := []field{textField("Name", "", "a-z, 0-9, _ - (up to 32)"), textField("Role", "", "what it does, e.g. backend dev"),
 		textField("Goal", "", "standing goal (optional)"), selectField("Engine", engineKinds, "claude"),
-		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>")}
+		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>/work")}
 	m.modal = newForm("Hire an agent", fields, func(m *tuiModel, v []string) tea.Cmd {
 		if m.h == nil {
 			m.modal.err = "no office open"
@@ -1205,6 +1209,7 @@ func (m *tuiModel) paletteItems() []menuItem {
 		menuItem{"Next unread message for you", "i", func(m *tuiModel) tea.Cmd { return m.nextUnread() }},
 		menuItem{"New task", "", func(m *tuiModel) tea.Cmd { m.nav = navTasks; m.openTask(nil); return nil }},
 		menuItem{"Remember something", "", func(m *tuiModel) tea.Cmd { m.openRemember(); return nil }},
+		menuItem{"Office settings: project, hires, spending caps", ",", func(m *tuiModel) tea.Cmd { m.openSettings(); return nil }},
 		menuItem{"Offices: open, create, export, import", "O", func(m *tuiModel) tea.Cmd { return m.globalKey("O") }},
 		menuItem{"Search shared memory", "s", func(m *tuiModel) tea.Cmd { return m.globalKey("s") }},
 		menuItem{"Add a connector", "", func(m *tuiModel) tea.Cmd { m.nav = navConns; m.openConnector(); return nil }},
@@ -1233,6 +1238,7 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 		{"Steer " + cn + " mid-turn", "t", act("t")},
 		{halt + cn, "h", act("h")},
 		{map[bool]string{true: "Resume ", false: "Pause "}[r.Paused] + cn + " (its tools and mail)", "", func(m *tuiModel) tea.Cmd { return m.toggleAgentPause(r) }},
+		{"Edit " + cn + " (role, goal, model, engine, folder)", "e", act("e")},
 		{"Restart " + cn + " (session)", "r", act("r")},
 		{"Inbox of " + cn, "i", act("i")},
 		{"Fire " + cn, "f", act("f")},
@@ -1250,6 +1256,7 @@ func helpText() []string {
 		"  i                 your next unread message",
 		"  N                 new conversation",
 		"  O                 offices: open, create, close, export, import",
+		"  ,                 office settings: project, hires, spending caps",
 		"  o                 start the orchestrator",
 		"  P                 pause or resume the office (your messages go through)",
 		"  x                 stop every agent",
@@ -1258,6 +1265,7 @@ func helpText() []string {
 		"Agents (right-click a row for its menu)",
 		"  Enter             go to its pane",
 		"  m t               message it · steer it mid-turn",
+		"  e                 edit it: role, goal, model, engine, folder",
 		"  h r               halt or unhalt · restart and resume",
 		"  i f               its inbox · fire it",
 		"",

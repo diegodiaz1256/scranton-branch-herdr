@@ -241,13 +241,17 @@ func goToAgent(c *herdr.Client, h *hive.Hive, n int) error {
 			return fmt.Errorf("%s is not running: office %s is closed, Alt+U opens it", name, h.Name())
 		}
 		toast(c, name+" was stopped: starting it", "its session is resumed")
-		if _, err := office.Restart(c, h, name, 60*time.Second); err != nil {
+		res, err := office.Restart(c, h, name, 60*time.Second)
+		if err != nil {
 			return err
 		}
-		if a, err = office.LiveAgent(c, h, name); err != nil {
-			return err
-		} else if a == nil {
-			return fmt.Errorf("%s did not start", name)
+		a = &herdr.Agent{PaneID: res.Pane}
+		if ps, err := c.Panes(""); err == nil {
+			for _, p := range ps {
+				if p.PaneID == res.Pane {
+					a.TabID = p.TabID
+				}
+			}
 		}
 	}
 	// An attached client follows tab.focus and pane.focus.

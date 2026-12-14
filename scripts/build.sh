@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Build bin/sb: one static binary (CGO off, pure-Go SQLite).
-# build.sh --install also refreshes the installed copy agents run; herdr's
+# build.sh --install also installs the copy agents run (~/.local/bin/sb); herdr's
 # [[build]] step asks for it. A plain build never touches it, so a checkout
 # under test does not replace the binary of a running office.
 set -eu
@@ -19,11 +19,10 @@ CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o bin/sb.new ./cmd/sb
 mv -f bin/sb.new bin/sb
 echo "built bin/sb ($(du -h bin/sb | cut -f1))"
 # Agents run the stable ~/.local/bin/sb when it exists (on WSL a repo under
-# /mnt/c is slow to start from). Refresh an existing install with a real
-# copy, replaced atomically so running agents keep their old binary.
+# /mnt/c is slow to start from). Install a real copy, replaced atomically so
+# running agents keep their old binary.
 [ -n "$install" ] || exit 0
 dst=${SB_INSTALL:-$HOME/.local/bin/sb}
-if [ -e "$dst" ] || [ -L "$dst" ]; then
-  cp bin/sb "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"
-  echo "installed $dst"
-fi
+mkdir -p "$(dirname "$dst")"
+cp bin/sb "$dst.new" && chmod 755 "$dst.new" && mv -f "$dst.new" "$dst"
+echo "installed $dst"

@@ -795,7 +795,7 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 		halt = "Unhalt"
 	}
 	btns, zs := flowButtons([]btnSpec{{"⏎", "Focus", "btn:enter", true}, {"m", "Message", "btn:m", false}, {"t", "Steer", "btn:t", false},
-		{"h", halt, "btn:h", false}, {"r", "Restart", "btn:r", false}, {"i", "Inbox", "btn:i", false}, {"f", "Fire", "btn:f", false}}, cw)
+		{"h", halt, "btn:h", false}, {"e", "Edit", "btn:e", false}, {"r", "Restart", "btn:r", false}, {"i", "Inbox", "btn:i", false}, {"f", "Fire", "btn:f", false}}, cw)
 	room := h - 2 - len(btns) - 1
 	// Recent activity fills what is left.
 	var recent []string
