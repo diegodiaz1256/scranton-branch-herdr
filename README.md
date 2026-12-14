@@ -165,6 +165,86 @@ at once. Approved agents get the same sandbox and guard as any other. An agent
 can only ask for a folder inside the office's project; `/`, your home folder
 and the hive are always refused.
 
+The same queue holds two other requests, approved and rejected the same way:
+a **temp** (below) and an **archive request**: god asks to let an agent go,
+with a reason, and the agent leaves only when you approve it. Approve all and
+`sb hires auto` never approve an archive.
+
+### Temps: agents for one job
+
+A temp is hired for one job, gets it by mail, and is archived when it reports
+`done`: its pane closes and its folder, with its mail, moves to
+`hive/archive/`. Its deliverables in `research/`, its git worktree and its
+branch stay. It runs in the same sandbox as any agent and gets at most the
+connectors of whoever asked for it.
+
+```sh
+sb temp hire "write the changelog for 2.0" [--like jim] [--cwd DIR] [--cap 200000]
+sb temp                    # who is at work, and the limits
+sb temp archive <name>     # let one go now
+sb temp max 4              # how many at once in the office (default 4, up to 16)
+sb temp quota jim 1        # jim may ask for temps too (default 0: only god may)
+sb temp idle 20            # archived after this many idle minutes without its done
+sb temp cap 500000         # token cap for each (0: none; warned at 80 %)
+```
+
+god asks with `temp_request`; the request waits for you like a hire, unless
+`sb hires auto on`. Another agent needs a quota, and its requests always wait
+for you. A temp cannot start temps. Whoever asked for it gets the result, and
+hears why when it was stopped without one (idle, over its cap). A temp you
+hired reports to your inbox.
+
+### Schedules
+
+A task or a message to an agent on a clock, kept per office
+(`hive/control/schedules.json`, which agents cannot write):
+
+```sh
+sb schedule add "run the tests and report" --to jim --every 2h
+sb schedule add "plan the week" --weekly "mon 09:00"      # also "weekdays 09:00", "daily 18:00"
+sb schedule add "check the release" --cron "30 9 1 * *" --to temp   # a new temp per run
+sb schedule add "stand-up in 10 minutes" --at 09:50 --message       # once; a message, not a task
+sb schedule [list] | edit <id> … | pause <id> | resume <id> | run <id> | remove <id>
+```
+
+`--to` is an agent (default: god), `temp`, or `temp:<agent>` (a one-job copy
+of that agent). Runs arrive as mail from `scheduler` and their answers go to
+god. Times are local. god has a `schedule` tool for the same list (at least 5
+minutes between runs). Two come built in and switched off: `ops-standup`
+(hourly, skipped when nothing happened since the last one) and `heartbeat`
+(a digest for god when the floor has been quiet for 5 minutes).
+
+There is no daemon. While an office is open and has a schedule switched on or
+a temp at work, one process (`sb schedule wake`, held by a lock) keeps the
+time; it ends when the office closes or is paused. If it dies, the next agent
+event runs what is due and starts another. Nothing runs while the office is
+closed: an interval that passed meanwhile runs once when it opens, a calendar
+time or a one-off only if it is less than 6 hours late. A run is skipped while
+the previous one is still unread or its temp still works.
+
+### Pause, and changing your mind
+
+`sb pause` (or `P` in Office: manage, or the **Office: pause** action) pauses
+the whole office: running turns end, then no mail wakes anyone and no
+schedule, temp or auto-approved hire starts. Sessions stay, and what you type
+to an agent is still delivered. `sb resume` delivers what waited.
+`sb pause <agent>` is stricter: its tool calls are refused too.
+`sb gate <agent> <tool>` refuses one tool (`off` frees it). The pause, your
+halt and the cost breaker's are three separate states: lifting one leaves the
+others.
+
+```sh
+sb task                                  # the cards, and the requests nobody answered yet
+sb task cancel T12 "not needed"          # a card, or a request by its message id
+sb task supersede T12 "do it in Go"      # replaces it: the old one is closed, the new one sent
+sb task reopen T12
+```
+
+Cancelling tells the agent to stop, or just takes the request out of its
+inbox when it never saw it. Finished work is never taken back. A cancelled
+card stays cancelled even if god rewrites `tasks.json` with it; only you
+reopen it. Agents have `task_cancel` for the requests they sent.
+
 ## Manage it from herdr's UI
 
 Everything is a plugin action, so it shows up in herdr's command palette
@@ -191,6 +271,8 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `connectors` | workspace | The Office view on Connectors |
 | `stop-all` | workspace | Confirm, then closes every agent's pane (folders and mail stay) |
 | `review-hires` | workspace | Opens Office: manage on the pending hire requests |
+| `schedules` | workspace, pane | Opens Office: manage on the schedules |
+| `pause` | workspace, pane | Pauses the office; again: resumes it |
 
 ### Office: manage (and Office: dashboard)
 
@@ -212,23 +294,24 @@ for its menu; the wheel scrolls what is under it; a click outside a
 dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a command palette with every action
 (type to filter), `?` the full key list.
 
-| View (1-9, Tab) | Shows | Keys |
+| View (1-9, 0, S, Tab) | Shows | Keys |
 |---|---|---|
 | 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `HALTED` by you, `breaker`, `limited`, `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire |
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
 | 3 Conversations | hive mail threads (waiting / answered / note, ● unread by you) and the selected thread as message bubbles, with a reply box. Opening one marks it read | Enter read · r reply as you · n new (to an agent or everyone) · u next unread · M mark all read · ← back |
-| 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · r answer its question |
+| 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · R replace · r answer its question |
 | 5 Deliverables | files under `research/`, newest first, with a preview: Markdown and HTML as formatted text, images as pixels | → scroll the preview · Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder |
 | 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read · n remember something |
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
+| S Schedules | what runs when: next run, rule, who gets it; the selected one in full, and the temps at work | n new · e edit · p pause/resume · r run now · d remove · Enter details |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
 own worktree), `o` start the orchestrator, `O` offices (open, create, close,
 export, import), `i` your next unread message, `N` new conversation, `s`
-memory, `c` connectors, `x` stop every agent (confirm), `q` / Esc close
+memory, `c` connectors, `P` pause / resume the office, `x` stop every agent (confirm), `q` / Esc close
 (Esc does not close the dashboard tab). In a text box Enter sends and Ctrl+J
 breaks the line.
 
@@ -649,7 +732,7 @@ agent seen working again, or a prompt it accepts, is no longer limited.
 | `sb hook claude` | PreToolUse runs the tool guard: path containment, control files, other agents' folders, and git. It fails closed when the policy is unreadable, and refuses the shell when there is no OS sandbox. PostToolUse, UserPromptSubmit and SessionStart steer new mail into the running turn. Stop never blocks. |
 | Hive mail | Uses Scranton Branch's on-disk layout and message format. Ids come from a monotonic sequence, and outboxes are routed oldest first. |
 | Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
-| `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember` and `memory_search`. God also gets `hire_request`. |
+| `sb mcp` | Gives each agent the tools `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_remember`, `memory_search` and `task_cancel`. God also gets `hire_request`, `temp_request`, `archive_request` and `schedule`; an agent with a temp quota gets the two for temps. |
 | Shared memory | `memory.db`, SQLite with an FTS5 index in the hive (pure Go), always there; and, when MemPalace is installed, a semantic palace per office (`hive/palace`). See [Semantic memory](#semantic-memory-mempalace). |
 | Connectors | The office's MCP servers and REST APIs, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). Keyed ones run behind the office's MCP gateway (`sb mcp-gateway`); agents reach them through `sb connector-exec <id>` with a per-agent token and never hold a key. See Connectors. |
 
@@ -678,6 +761,7 @@ go test ./...                     # unit tests (guard tests ported from Scranton
 scripts/sbtest.sh up              # isolated herdr server: HOME=/tmp/sbhome, session sbtest
 scripts/e2e.sh                    # end to end against it, with a fake claude herdr recognises
 scripts/e2e-cost.sh               # cost, breaker and usage limits, own server (HOME=/tmp/sbhome-cost)
+scripts/e2e-automation.sh         # temps, schedules, pause, task changes: a session and a HOME of its own
 scripts/sbtest.sh down
 ```
 

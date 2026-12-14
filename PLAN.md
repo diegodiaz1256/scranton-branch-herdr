@@ -337,6 +337,21 @@ behaviour; invent nothing unless herdr forces it.
   reuse agents before hiring; ask the human only for destructive, spend or
   scope decisions, directly in its own session (no approval queue).
 
+- **Temps** (`agentTemps.ts`, `tempWorkers.ts`, `workerCap.ts`):
+  `spawn-requests/` with the same fields, 4 at once (max 16), a quota per
+  agent (0-4, default 0), the parent's access at most, archived on the first
+  `done`, after 20 idle minutes or over the token cap (warned at 80 %), the
+  done forwarded and unread requests reported to whoever asked.
+- **Schedules** (`missionRequests.ts`, `weeklySchedule.ts`, the timers of
+  `index.ts`): `schedule/` requests from god with the same ops, 5 minutes at
+  least, 50 at most, calendar catch-up of 6 hours, targets `temp` and
+  `temp:<agent>` with god as the fallback, the built-in standup and heartbeat
+  (off).
+- **Pause and tool gates per agent** (`control.ts`), and the floor-wide
+  "auto-delivery" switch as `sb pause`.
+- **Cancelling a card** (`taskEdit.ts`): kept as history, the assignee and
+  god told, only the human reopens, unknown fields preserved.
+
 ### herdr replaces
 
 - PTY pool, xterm, idle/busy detection, bracketed-paste submit and the
@@ -354,14 +369,31 @@ behaviour; invent nothing unless herdr forces it.
   pane runs `sb run`, which resumes the CLI (3 restarts per 5 min, then it
   asks) and `q`/Ctrl-C quits to offline. A message to an offline agent
   restarts it, resumed (the app revives dead terminals only after sleep).
+- **A temp within an agent's quota is still reviewed by the human.** The app
+  starts it at once. Only god's requests follow `sb hires auto`.
+- **Archiving anyone but your own temp asks the human.** The app refuses it
+  ("ask the human about anyone else"); here god's request waits in the hire
+  queue. God's own temps go at once, as in the app.
+- **Schedules also run once at a date, or by a cron rule**; the app has
+  intervals and weekly times only. A new or resumed interval waits one
+  interval (the app fires at once), and a run is skipped while the last one is
+  unread (the app sends it again).
+- **The clock is one flock'ed process per open office** (`sb schedule wake`)
+  instead of the app's timers. It stamps a run before it sends it, so a crash
+  loses a run and never repeats one.
+- **A paused office still delivers what the human types.** The app's switch
+  holds that too until "send now".
+- **Superseding is new**: the app has no such operation, only an edit of the
+  card that tells its owner.
 
 ### Skipped (for now)
 
 - Human review of each hire (the app's `HireReviewQueue`): sb starts the
   orchestrator's `hire_request` at once, inside the sandbox.
-- Temps (`spawn-requests/`), heartbeat standups, `humanQA` ASK board,
-  deliverables/automations/skills
-  pages, voice.
+- `humanQA` ASK board, voice.
+- Triggers from Slack and webhooks: they need a listener that is always on.
+- The scheduled context compaction (it types `/compact` from the app's
+  renderer), and the heartbeat's faster beat when an agent looks stuck.
 
 ## Revision 3: offices, nothing starts by itself
 
