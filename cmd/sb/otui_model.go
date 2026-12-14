@@ -392,8 +392,10 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		if m.solo {
 			return m.soloDone(msg)
 		}
-		if msg.report != nil {
+		if msg.report != nil { // an export or an import: Esc goes back to the list
 			m.modal = msg.report
+			c := m.c
+			return tea.Batch(m.reload(), func() tea.Msg { return loadOffices(c) })
 		}
 		if msg.reload {
 			return m.reload()

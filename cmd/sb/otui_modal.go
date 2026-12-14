@@ -568,7 +568,9 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 		if md.focus == len(md.fields)-1 {
 			hint = "Enter " + strings.ToLower(orDefaultStr(md.ok, "OK")) + " · Esc cancels"
 		}
-		if f := md.fields[md.focus]; f.kind == fArea {
+		if f := md.fields[md.focus]; f.kind == fArea && md.focus < len(md.fields)-1 {
+			hint = "Enter next field · Ctrl+J new line · Ctrl+S " + strings.ToLower(orDefaultStr(md.ok, "OK"))
+		} else if f.kind == fArea {
 			hint = "Enter " + strings.ToLower(orDefaultStr(md.ok, "OK")) + " · Ctrl+J new line · Esc cancels"
 		} else if f.kind == fSelect || f.kind == fToggle {
 			hint = "←→ or Space changes it · Tab next field · Ctrl+S " + strings.ToLower(orDefaultStr(md.ok, "OK"))

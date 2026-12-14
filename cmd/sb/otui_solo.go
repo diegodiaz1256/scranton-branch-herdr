@@ -160,7 +160,8 @@ func (m *tuiModel) soloDone(msg statusMsg) tea.Cmd {
 	m.busy = false
 	if msg.report != nil {
 		m.modal = msg.report
-		return nil
+		c := m.c
+		return func() tea.Msg { return loadOffices(c) }
 	}
 	if m.mode == "office" {
 		return m.openOffices(msg.text) // closed, exported: the list again
