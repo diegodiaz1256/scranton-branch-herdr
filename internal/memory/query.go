@@ -211,7 +211,7 @@ func hitsToItems(root string, hits []Hit) []Item {
 				it.Text = b
 			}
 		}
-		it.Agent = hive.Clean(it.Agent, 32)
+		it.Agent = hive.Clean(wingLabel(it.Agent), 32)
 		out = append(out, it)
 	}
 	return out

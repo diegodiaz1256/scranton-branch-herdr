@@ -73,6 +73,10 @@ never deleted. `sb manage` shows the branch in the task column. herdr's own
 `worktree.*` API opens a workspace per worktree, which does not fit agents
 that live as panes in the office's workspace, so sb runs `git worktree`
 itself.
+A worktree agent can commit only to branches under `sb/`: hooks, config and
+every other ref of the repository stay read-only. It could still move another
+agent's `sb/` branch, because git locks a ref in the folder it sits in
+(`worktreeGitScope` has the details).
 
 ### Offices
 
@@ -483,7 +487,7 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
 `SB_MEMPALACE=off` turns semantic search off.
 
 - **One palace per office** in `hive/palace`, with a wing per agent plus
-  `research` and `lists`. sb is its only writer.
+  `research` and `lists` (an agent with one of those names gets a wing apart). sb is its only writer.
 - **Mining** runs outside every sandbox. Every router pass checks whether a
   pass is due (every 10 minutes, backing off to 30 while MemPalace keeps
   quarantining segments) and starts `sb memory mine` in the background.

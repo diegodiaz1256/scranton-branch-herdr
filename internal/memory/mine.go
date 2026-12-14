@@ -12,7 +12,8 @@ package memory
 //
 // Wings: one per agent (its folder, plus what it saved with
 // memory_remember), "research" (the shared deliverables) and "lists" (the
-// human's lists), like the original.
+// human's lists), like the original. An agent that is itself named research
+// or lists gets a wing of its own (wingOf).
 
 import (
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,13 +233,31 @@ func day10(s string) string {
 	return s
 }
 
+// sharedWings are the hive folders every agent may read, each a wing.
+var sharedWings = []string{"research", "lists"}
+
+// privateWing is the wing of an agent named like a shared folder. It is
+// longer than any agent name (32), so no agent can have it as its own.
+const privateWing = "the-notes-of-the-agent-that-is-named-"
+
+// wingOf is an agent's wing: its name, unless a shared folder has it.
+func wingOf(agent string) string {
+	if slices.Contains(sharedWings, agent) {
+		return privateWing + agent
+	}
+	return agent
+}
+
+// wingLabel is the name shown for a wing (wingOf undone).
+func wingLabel(wing string) string { return strings.TrimPrefix(wing, privateWing) }
+
 // wingSources: every wing and the folder it is mined from.
 func wingSources(h *hive.Hive) map[string]string {
 	out := map[string]string{}
 	for _, m := range h.Members() {
-		out[m] = h.AgentDir(m)
+		out[wingOf(m)] = h.AgentDir(m)
 	}
-	for _, shared := range []string{"research", "lists"} {
+	for _, shared := range sharedWings {
 		p := filepath.Join(h.Root, shared)
 		if st, err := os.Lstat(p); err == nil && st.IsDir() {
 			out[shared] = p
@@ -296,7 +316,8 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 		if items, err := db.Recent(5000); err == nil {
 			for _, it := range items {
 				if hive.NameRe.MatchString(it.Agent) || it.Agent == "human" {
-					remembered[it.Agent] = append(remembered[it.Agent], it)
+					w := wingOf(it.Agent)
+					remembered[w] = append(remembered[w], it)
 				}
 			}
 		}
@@ -319,7 +340,7 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 	for _, w := range names {
 		var extra map[string]string
 		if its := remembered[w]; len(its) > 0 {
-			extra = map[string]string{rememberedFile: renderRemembered(w, its)}
+			extra = map[string]string{rememberedFile: renderRemembered(wingLabel(w), its)}
 		}
 		sw, err := stageWing(h.Root, w, sources[w], extra)
 		if err != nil {

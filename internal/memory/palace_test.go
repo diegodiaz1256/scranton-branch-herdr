@@ -538,3 +538,30 @@ func TestSandboxedSearchUsesSnapshot(t *testing.T) {
 		t.Fatalf("searched the office palace, not the copy:\n%s", calls)
 	}
 }
+
+// An agent named like a shared folder: its notes and the folder's are two
+// wings, and its hits still carry its own name.
+func TestAgentNamedLikeSharedFolder(t *testing.T) {
+	isolatedHome(t, true)
+	fakeMempalace(t)
+	h := newHive(t, "research")
+	_ = os.WriteFile(filepath.Join(h.AgentDir("research"), "memory.md"), []byte("The private zebra note\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(h.Root, "research"), 0o755)
+	_ = os.WriteFile(filepath.Join(h.Root, "research", "report.md"), []byte("The shared giraffe report\n"), 0o644)
+	db, _ := Open(Path(h.Root))
+	_, _ = db.Remember("research", "Remembered okapi", "")
+	db.Close()
+	rep, err := MinePass(h, OpenPalace(h.Root))
+	if err != nil || strings.Join(rep.Mined, ",") != "research,"+wingOf("research") || len(rep.Errors) > 0 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if hive.NameRe.MatchString(wingOf("research")) {
+		t.Fatal("another agent could have that wing as its name")
+	}
+	for q, source := range map[string]string{"zebra": "agents/research/memory.md", "giraffe": "research/report.md", "okapi": "memory.db"} {
+		a, err := Query(h.Root, q, 5)
+		if err != nil || a.Mode != ModeSemantic || len(a.Items) == 0 || a.Items[0].Agent != "research" || a.Items[0].Source != source {
+			t.Errorf("%s: %v %+v", q, err, a)
+		}
+	}
+}
