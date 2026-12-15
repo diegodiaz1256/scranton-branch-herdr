@@ -18,6 +18,7 @@ func registerMiscCmds() {
 	register("status", "the office: agents, herdr state, inbox (text; popup view)", cmdStatus)
 	register("memory", "shared memory: status | search [query] | add <text> | wake-up [agent] | condense | mine | download-model (interactive popup without args)", cmdMemory)
 	register("init", "plugin startup: create the hive and refresh every agent's MCP config", cmdInit)
+	register("sidebar", "sidebar order: sb sidebar [number|inbox] (number: the Alt+N order, as herdr's compact sidebar; inbox: most unread mail first)", cmdSidebar)
 }
 
 // checkConnector: the id is a plain name that is not sb's own server, a
@@ -80,8 +81,7 @@ func cmdInit(args []string) error {
 	c := herdr.New()
 	// Restore the sidebar view after a server restart (startup hook). Silent:
 	// no pane opens and no agent starts; an office runs only once opened.
-	_ = c.Call("agent.view.set", map[string]any{"source": "plugin:scranton-branch", "label": "Office",
-		"sort": []any{map[string]any{"field": map[string]any{"token": "sb_inbox"}, "order": "desc"}}}, nil)
+	_ = c.Call("agent.view.set", office.SidebarView(office.SidebarSort()), nil)
 	_, h, err := openHive()
 	if err != nil {
 		return nil // no office open: nothing to route
@@ -113,3 +113,21 @@ func cmdStatus(args []string) error {
 }
 
 func cmdMemory(args []string) error { return runMemory(args) }
+
+func cmdSidebar(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("sidebar order:", office.SidebarSort(), "(sb sidebar number|inbox)")
+		return nil
+	}
+	if err := office.SetSidebarSort(args[0]); err != nil {
+		return err
+	}
+	if err := herdr.New().Call("agent.view.set", office.SidebarView(args[0]), nil); err != nil {
+		return fmt.Errorf("saved; herdr did not take it now (%v): it applies at its next start", err)
+	}
+	if _, h, err := openHive(); err == nil {
+		_, _ = office.RouteAndWake(herdr.New(), h) // the order tokens
+	}
+	fmt.Println("sidebar order:", args[0])
+	return nil
+}

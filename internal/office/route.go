@@ -114,7 +114,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		pending := h.Pending(name)
 		h.MarkSeen(name, "started", h.Unseen(name, "started", pending)) // read while it ran: no start later
-		tok := map[string]any{"sb_inbox": nil, "sb_task": nil}
+		tok := map[string]any{"sb_inbox": nil, "sb_task": nil, "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", len(pending))}
 		if len(pending) > 0 {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
 		}

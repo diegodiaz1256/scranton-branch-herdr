@@ -755,6 +755,13 @@ What herdr shows natively:
   `✖ crashed` on an agent whose CLI keeps exiting.
 - herdr's own agent states (idle, working, blocked, done) and notifications.
 
+### Sidebar order
+
+The "Office" sidebar view lists the agents in their Alt+1..9 order, the
+same order as herdr's compact sidebar, so the numbers stay put when mail
+arrives. `sb sidebar inbox` puts the agents with the most unread mail
+first instead; `sb sidebar number` goes back; `sb sidebar` says which.
+
 ### Direct shortcuts (no prefix)
 
 Like Omarchy's Super+key, but on Alt (the OS and Windows Terminal keep

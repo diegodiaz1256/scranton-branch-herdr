@@ -273,8 +273,12 @@ func SetHireModel(h *hive.Hive, name, model string) (*PendingHire, error) {
 
 // refsKeep holds an agent's ref folder open: when `git gc` packs the refs it
 // deletes folders left empty, and the running agent's sandbox would lose its
-// bind. git ignores a dot file and a *.lock among the refs.
-const refsKeep = ".sb-keep.lock"
+// bind. git skips a *.lock among the refs; newer git's fsck (2.47+) flags
+// one whose name starts with a dot, so the name has none.
+const refsKeep = "sb-keep.lock"
+
+// oldRefsKeep is the name earlier versions used: removed when seen.
+const oldRefsKeep = ".sb-keep.lock"
 
 // agentRefs are the folders with the agent's branches and their reflogs.
 func agentRefs(common, name string) (refs, logs string) {
@@ -299,6 +303,7 @@ func dropRefsKeep(repo, name string) {
 		refs, logs := agentRefs(common, name)
 		for _, d := range []string{refs, logs} {
 			_ = os.Remove(filepath.Join(d, refsKeep))
+			_ = os.Remove(filepath.Join(d, oldRefsKeep))
 			_ = os.Remove(d) // only when empty
 		}
 	}
@@ -345,6 +350,7 @@ func worktreeGitScope(h *hive.Hive, name, cwd string) (writable, readOnly []stri
 	refs, logs := agentRefs(common, name)
 	for _, d := range []string{refs, logs} {
 		_ = os.MkdirAll(d, 0o755) // a bind needs it there
+		_ = os.Remove(filepath.Join(d, oldRefsKeep))
 		if f, err := os.OpenFile(filepath.Join(d, refsKeep), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
 			f.Close()
 		}
