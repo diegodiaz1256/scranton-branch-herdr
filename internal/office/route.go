@@ -110,6 +110,10 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			// sandbox, its environment) applies only after q and a start.
 			tok["sb_line"] = "⟳ sb updated: Office: apply the sb update · " + tok["sb_line"].(string)
 		}
+		if DraftWaiting(h, name) {
+			// Its mail waits: the human has unsent text on its prompt line.
+			tok["sb_line"] = "✎ mail waits until you send or clear your text · " + tok["sb_line"].(string)
+		}
 		for k, v := range routeTokens(h, name, a, time.Now()) {
 			tok[k] = v
 		}
@@ -127,6 +131,9 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			}
 		}
 		if len(pending) == 0 {
+			if h.ChatQueued(name) == 0 {
+				ClearDraftWait(h, name)
+			}
 			continue
 		}
 		switch a.Status {
@@ -140,7 +147,8 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			}
 			fresh := h.Unseen(name, "nudged", pending)
 			if len(fresh) == 0 {
-				continue // already woken for these; the inbox stays authoritative
+				ClearDraftWait(h, name) // nothing waits for its line any more
+				continue                // already woken for these; the inbox stays authoritative
 			}
 			// A halted or provider-limited agent gets no automatic text until
 			// it is lifted (limits.go); the mail stays unread, not "nudged".
@@ -314,10 +322,14 @@ func wake(c *herdr.Client, h *hive.Hive, name, pane string, pending []hive.Messa
 	if a, err := LiveAgent(c, h, name); err != nil || a == nil || a.PaneID != pane || a.Status != "idle" && a.Status != "done" {
 		return false, err // no longer idle: its mail reaches it at its next step
 	}
+	if LineHeld(c, h, name, pane) {
+		return false, nil // the human is writing: its supervisor tries again when the line is free
+	}
 	h.MarkSeen(name, "steered", pending)
 	if err := c.AgentPrompt(pane, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
 		return false, err
 	}
+	ClearDraftWait(h, name)
 	h.MarkSeen(name, "nudged", fresh)
 	return true, nil
 }

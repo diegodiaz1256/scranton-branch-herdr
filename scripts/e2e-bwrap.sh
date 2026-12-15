@@ -57,6 +57,13 @@ T 'MCP sb memory_search {"query":"jwt"}'
 check "remembers and finds it again" "last | grep -q RS256"
 T 'MCP sb hive_send {"to":"god","act":"inform","subject":"hi god","body":"from the sandbox"}'
 check "its mail reaches god and wakes it" "wait_for \"grep -q 'PROMPT .hive mail.*hi god' '$E/fakeclaude-god.log'\""
+# The human is writing to god: its mail waits, then goes in on its own.
+GL=$E/fakeclaude-god.log; gp=$(hd agent get qa_god 2>/dev/null | grep -oE 'w[0-9]+:p[0-9]+' | head -1)
+hd agent wait qa_god --timeout 30000 >/dev/null 2>&1; sleep 3; hd pane send-text "$gp" "half a thought" >/dev/null; sleep .5
+n=$(grep -c 'PROMPT' "$GL"); T 'MCP sb hive_send {"to":"god","act":"inform","subject":"while typing","body":"wait for the human"}'; sleep 4
+check "mail waits while the human has text on god's prompt line" "[ \$(grep -c 'PROMPT' '$GL') = $n ] && grep -q line-held '$H/log.jsonl'" || { echo "  prompts $(grep -c PROMPT "$GL")/$n held=$(grep -c line-held "$H/log.jsonl") last: $(grep PROMPT "$GL" | tail -2 | cut -c1-70 | tr '\n' '|')"; hd pane read "$gp" --source visible --lines 6 2>/dev/null | tail -6; }
+for _ in $(seq 14); do hd pane send-keys "$gp" backspace >/dev/null; done
+check "it goes in once the line is clear, without the human's words" "wait_for \"grep -q 'PROMPT .hive mail.*while typing' '$GL'\" && ! grep 'while typing' '$GL' | grep -q 'half a thought'"
 T 'MCP sb hive_roster {}'
 check "sees who is live" "last | grep -q 'god *\(idle\|done\|working\)'"
 

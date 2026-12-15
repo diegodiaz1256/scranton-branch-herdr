@@ -84,7 +84,7 @@ func Chat(c *herdr.Client, h *hive.Hive, to, text string, onStart func(name stri
 func DeliverChat(c *herdr.Client, h *hive.Hive, name string) bool {
 	defer h.Lock("wake-" + name)() // one text at a time (wake, route.go)
 	a, err := LiveAgent(c, h, name)
-	if err != nil || a == nil || InDialog(h, name) {
+	if err != nil || a == nil || InDialog(h, name) || LineHeld(c, h, name, a.PaneID) {
 		return false
 	}
 	text, ok := h.PopChat(name)
@@ -96,5 +96,6 @@ func DeliverChat(c *herdr.Client, h *hive.Hive, name string) bool {
 		h.Log(map[string]any{"kind": "chat-failed", "agent": name, "error": err.Error()})
 		return false
 	}
+	ClearDraftWait(h, name)
 	return true
 }

@@ -252,6 +252,21 @@ func (c *Client) ReportMetadata(pane string, p map[string]any) error {
 	return c.Call("pane.report_metadata", p, nil)
 }
 
+// PaneRead is a pane's text: source visible|recent|…, format text|ansi.
+func (c *Client) PaneRead(pane, source, format string, lines int) (string, error) {
+	var r struct {
+		Read struct {
+			Text string `json:"text"`
+		} `json:"read"`
+	}
+	p := map[string]any{"pane_id": pane, "source": source, "format": format}
+	if lines > 0 {
+		p["lines"] = lines
+	}
+	err := c.Call("pane.read", p, &r)
+	return r.Read.Text, err
+}
+
 // Notify shows a herdr toast.
 func (c *Client) Notify(title, body string) error {
 	return c.Call("notification.show", map[string]any{"title": title, "body": body}, nil)

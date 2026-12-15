@@ -172,7 +172,7 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 			soon(wait)
 			continue
 		}
-		if InDialog(h, o) {
+		if InDialog(h, o) || LineHeld(c, h, o, live[o].PaneID) {
 			continue
 		}
 		if err := c.AgentPrompt(live[o].PaneID, workerStallText(byOwner[o]), 0); err == nil {
@@ -196,7 +196,7 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 				keyed = godOpen
 			}
 			ok, wait := due(god, keyed)
-			if ok && !InDialog(h, god) {
+			if ok && !InDialog(h, god) && !LineHeld(c, h, god, live[god].PaneID) {
 				if err := c.AgentPrompt(live[god].PaneID, godStallText(h, live, floor, godOpen, after), 0); err == nil {
 					bump(god)
 					nudged = append(nudged, god)

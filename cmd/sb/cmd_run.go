@@ -112,6 +112,15 @@ func cmdRun(args []string) error {
 			return nil
 		}
 	}
+	// Mail or a chat turn held back while the human was writing on the
+	// agent's prompt line goes in once the line is free.
+	go func() {
+		for range time.Tick(office.DraftPoll()) {
+			if office.DraftWaiting(h, name) {
+				_, _ = office.RouteAndWake(c, h)
+			}
+		}
+	}()
 	// bwrap dies with the thread that started it (--die-with-parent).
 	runtime.LockOSThread()
 	var exits []time.Time

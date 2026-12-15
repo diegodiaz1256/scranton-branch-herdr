@@ -70,7 +70,7 @@ kept, n = {}, [10]
 def draw(msg, busy=False):
     sys.stdout.write('\033[2J\033[H>_ OpenAI Codex (v0.1)\n\n' + msg + '\n')
     sys.stdout.write('\n• Working (2s • esc to interrupt)\n' if busy else '')
-    sys.stdout.write('\n› Ask Codex to do anything\n\n  gpt-5 default · 100% context left\n')
+    sys.stdout.write('\n› \033[2mAsk Codex to do anything\033[22m\n\n  gpt-5 default · 100% context left\n')
     sys.stdout.flush()
 
 hook('SessionStart', {'source': 'startup'})

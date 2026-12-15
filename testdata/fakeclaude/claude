@@ -72,6 +72,9 @@ def mcp_call(tool, arguments):
 def draw(msg):
     sys.stdout.write('\033[2J\033[H╭────────────────────────────────╮\n│ ✻ Welcome to Claude Code!      │\n╰────────────────────────────────╯\n\n')
     sys.stdout.write(msg + '\n╭────────────────────────────────╮\n│ > \n╰────────────────────────────────╯\n  ? for shortcuts\n')
+    # The cursor waits on the prompt line, as Claude Code's does: what the
+    # human types shows there.
+    sys.stdout.write('\033[3A\033[5G')
     sys.stdout.flush()
 
 hook('SessionStart', {'source': 'startup'})
