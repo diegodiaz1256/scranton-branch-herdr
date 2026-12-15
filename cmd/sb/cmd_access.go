@@ -99,6 +99,32 @@ func cmdAccess(args []string) error {
 		}
 		fmt.Printf("SSH through the office signs for: %s\n", strings.Join(office.LoadAccess(h).Hosts(), ", "))
 		return nil
+	case "search":
+		if len(args) == 0 {
+			return errors.New("usage: sb access search brave|tavily|searxng|none [--secret NAME] [--url URL]")
+		}
+		a.Search = office.SearchConfig{Backend: args[0]}
+		if a.Search.Backend == "none" {
+			a.Search.Backend = ""
+		}
+		for i := 1; i < len(args); i += 2 {
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s needs a value", args[i])
+			}
+			switch args[i] {
+			case "--secret":
+				a.Search.Secret = args[i+1]
+			case "--url":
+				a.Search.URL = args[i+1]
+			default:
+				return fmt.Errorf("unknown flag %s", args[i])
+			}
+		}
+		if err := office.SaveAccess(h, a); err != nil {
+			return err
+		}
+		fmt.Println("web_search: " + connect.SearchStatus(h))
+		return nil
 	case "ssh", "web":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: sb access %s on|off <agent>", sub)
@@ -159,6 +185,7 @@ func accessText(h *hive.Hive) string {
 	if office.UserSSHAgent() == "" {
 		b.WriteString("  no ssh-agent here (SSH_AUTH_SOCK is not set): nothing can be signed\n")
 	}
+	fmt.Fprintf(&b, "web_search: %s\n", connect.SearchStatus(h))
 	b.WriteString("Agents:\n")
 	for _, n := range office.Order(h) {
 		e, err := office.CurrentEdit(h, n)

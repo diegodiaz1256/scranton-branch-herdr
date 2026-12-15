@@ -136,6 +136,16 @@ func (g *Gateway) handle(conn net.Conn) {
 		g.serveRunners(agent, r, conn)
 		return
 	}
+	if hi.Connector == office.WebID { // web.go
+		if !office.WebEnabled(g.H, agent) {
+			g.log(map[string]any{"agent": agent, "connector": hi.Connector, "allowed": false, "why": "not granted"})
+			refuse("the office web tools are not given to " + agent)
+			return
+		}
+		writeLine(conn, map[string]any{"ok": true})
+		g.serveWeb(agent, r, conn)
+		return
+	}
 	all, err := office.LoadConnectors(g.H)
 	if err != nil {
 		refuse("cannot read the office's connectors")
