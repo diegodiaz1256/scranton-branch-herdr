@@ -481,7 +481,10 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 	case navSetup:
 		b = []key.Binding{kb("⏎", "edit or install"), kb("R", "look again")}
 	case navSchedules:
-		b = []key.Binding{kb("n", "new"), kb("e", "edit"), kb("p", "pause"), kb("r", "run now"), kb("d", "remove"), kb("⏎", "details")}
+		b = []key.Binding{kb("n", "new"), kb("e", "edit"), kb("p", "pause"), kb("r", "run now"), kb("d", "remove"), kb("⏎", "details"), kb("v", "triggers")}
+		if m.trig.on {
+			b = []key.Binding{kb("n", "new"), kb("p", "on/off"), kb("t", "test"), kb("d", "remove"), kb("⏎", "details"), kb("v", "schedules")}
+		}
 	case navSecrets:
 		switch m.sv.tab {
 		case vtSecrets:
