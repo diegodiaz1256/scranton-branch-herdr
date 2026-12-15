@@ -230,6 +230,12 @@ func (m *tuiModel) openEdit(name string) {
 	if !god {
 		fs = append(fs, withHint(textField(fFolder, tilde(e.Cwd), ""), "another folder starts a new session"))
 	}
+	hasWT := office.Worktree(m.h, name) != ""
+	if hasWT {
+		aw := office.AgentWorktreeSettings(m.h, name)
+		fs = append(fs, withHint(textField(fWTSetup, aw.Setup, "the office's (sb worktree config)"), "run in its worktree before it starts (u in Changes reruns it)"),
+			withHint(textField(fWTTeardown, aw.Teardown, "the office's (sb worktree config)"), "run before its worktree is removed"))
+	}
 	m.modal = newForm("Edit "+hive.Clean(name, 32), fs, func(m *tuiModel, _ []string) tea.Cmd {
 		md, n := m.modal, e
 		n.Role, n.Goal, n.Instructions, n.Display = md.val("Role"), md.val("Goal"), md.val("Instructions"), md.val("Name shown")
@@ -265,6 +271,11 @@ func (m *tuiModel) openEdit(name string) {
 				if n.Cwd = expandPath(v, e.Cwd); !isDir(n.Cwd) {
 					return md.fail(fFolder, n.Cwd+" is not a folder")
 				}
+			}
+		}
+		if hasWT {
+			if err := office.SetAgentWorktreeSettings(m.h, name, md.val(fWTSetup), md.val(fWTTeardown)); err != nil {
+				return md.fail(fWTSetup, err.Error())
 			}
 		}
 		m.status = "saving " + name + "…"

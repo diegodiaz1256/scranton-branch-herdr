@@ -250,3 +250,42 @@ func TestTUIChangesOverlap(t *testing.T) {
 		t.Fatalf("no warning:\n%s", out)
 	}
 }
+
+// sb worktree config sets the office's setup; u in Changes reruns it and
+// shows its log; the edit form keeps the agent's own.
+func TestWorktreeSetupCmdAndRerun(t *testing.T) {
+	defer func(b string) { office.HireBin = b }(office.HireBin)
+	h, _, wt := changesHive(t)
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude", Cwd: wt, Sandbox: "none"})
+	t.Setenv("SB_HIVE", h.Root)
+	t.Setenv("SB_AGENT", "")
+	if err := cmdWorktree([]string{"config", "--setup", "echo set up on $PORT", "--ports", "4"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.Office().Worktree; s == nil || s.Setup != "echo set up on $PORT" || s.Ports != 4 {
+		t.Fatalf("settings %+v", s)
+	}
+	m := newTUIModel(nil, h, pluginCtx{}, true)
+	m.w, m.ht = 140, 40
+	m.Update(tkey("C"))
+	m.d.Rev.Changes = []office.BranchStatus{office.BranchStatusOf(h, "jim", "")}
+	m.Update(tkey("u"))
+	if m.modal == nil {
+		t.Fatal("u: no confirm")
+	}
+	cmd := m.submitModal()
+	m.Update(cmd())
+	if m.modal == nil || !strings.Contains(strings.Join(m.modal.text, "\n"), "set up on 20000") {
+		t.Fatalf("report %+v", m.modal)
+	}
+	m.modal = nil
+	m.openEdit("jim")
+	if m.modal == nil || m.modal.named(fWTSetup) == nil {
+		t.Fatal("the edit form has no worktree setup")
+	}
+	m.modal.named(fWTSetup).in.SetValue("make deps")
+	runCmd(m, m.submitModal())
+	if office.AgentWorktreeSettings(h, "jim").Setup != "make deps" {
+		t.Fatal("the agent's own setup was not saved")
+	}
+}

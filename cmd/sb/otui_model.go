@@ -1301,7 +1301,8 @@ var engineKinds = []string{"claude", "codex", "gemini", "opencode", "qwen", "kim
 func (m *tuiModel) openHire() {
 	fields := []field{textField("Name", "", "a-z, 0-9, _ - (up to 32)"), textField("Role", "", "what it does, e.g. backend dev"),
 		textField("Goal", "", "standing goal (optional)"), engineField("claude"), modelField("claude", ""), effortField(),
-		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>/work")}
+		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>/work"),
+		textField(fWTSetup, "", "own worktree: a command run in it first, e.g. npm ci (optional)"), textField(fWTTeardown, "", "own worktree: run before it is removed (optional)")}
 	m.modal = newForm("Hire an agent", fields, func(m *tuiModel, v []string) tea.Cmd {
 		if m.h == nil {
 			m.modal.err = "no office open"
@@ -1322,6 +1323,11 @@ func (m *tuiModel) openHire() {
 		}
 		o := office.HireOpts{Name: v[0], Role: v[1], Goal: v[2], Kind: v[3], Cwd: cwd, Workspace: m.ctx.WorkspaceID, SbBin: sbBin(), Timeout: 60 * time.Second, Model: md.val(fModel), Effort: md.val(fEffort),
 			Worktree: md.val("Own worktree") == "y" && office.IsGitRepo(cwd)}
+		if o.Worktree {
+			if err := office.SetAgentWorktreeSettings(m.h, o.Name, md.val(fWTSetup), md.val(fWTTeardown)); err != nil {
+				return md.fail(fWTSetup, err.Error())
+			}
+		}
 		m.status = "hiring " + o.Name + "…"
 		return m.run(func() statusMsg {
 			res, err := office.Hire(m.c, m.h, o)
@@ -1494,6 +1500,7 @@ func helpText() []string {
 		"  in a diff         ↑↓ line · space marks a range · c comment · R send all comments",
 		"                    s side by side or unified · n N next or previous file · [ ] hunk",
 		"  m p t X           merge (merge, squash or rebase; tests first) · pull request (gh) · test the merged result · decline god's request",
+		"  u                 run the agent's worktree setup again (sb worktree config sets it; ports: PORT, SB_PORT_BASE)",
 
 		"",
 		"Other views",

@@ -447,6 +447,8 @@ func (m *tuiModel) changesAction(k string, s office.BranchStatus) (tea.Cmd, bool
 		m.mergeForm(s, "")
 	case "p":
 		m.mergeForm(s, office.MergePR)
+	case "u":
+		m.rerunSetup(s.Agent)
 	case "t":
 		m.mergeForm(s, "test")
 	case "X":
@@ -600,7 +602,7 @@ func (m *tuiModel) changesBindings() []key.Binding {
 
 // changesActionKeys: the per-agent actions' keys (changesAction).
 func (m *tuiModel) changesActionKeys() []key.Binding {
-	return []key.Binding{kb("m", "merge"), kb("p", "pull request"), kb("t", "test merged"), kb("X", "decline request")}
+	return []key.Binding{kb("m", "merge"), kb("p", "pull request"), kb("t", "test merged"), kb("X", "decline request"), kb("u", "rerun setup")}
 }
 
 // reviewData is what the Changes view shows.
@@ -960,4 +962,39 @@ func (m *tuiModel) conflictsWith(agent string) []string {
 		}
 	}
 	return out
+}
+
+// The hire and edit forms' worktree fields.
+const (
+	fWTSetup    = "Worktree setup"
+	fWTTeardown = "Worktree teardown"
+)
+
+// rerunSetup: u, the agent's worktree setup again (its log in its folder).
+func (m *tuiModel) rerunSetup(agent string) {
+	h := m.h
+	cfg := office.WorktreeConfig(h, agent)
+	if cfg.Setup == "" && cfg.EnvTemplate == "" {
+		m.status = "no worktree setup: sb worktree config --setup CMD, or the agent's edit form (E)"
+		return
+	}
+	m.modal = newConfirm("Worktree setup", "Run "+agent+"'s setup again in its worktree?\n"+hive.Clean(cfg.Setup, 300), func(m *tuiModel) tea.Cmd {
+		m.status = "running " + agent + "'s setup…"
+		return m.jobs.track(func() tea.Msg {
+			msg, err := office.RunWorktreeHook(h, agent, "setup", true)
+			lines := []string{orNone(msg)}
+			if err != nil {
+				lines = []string{"✗ " + err.Error()}
+			}
+			if b, rerr := hive.ReadNoFollow(h.Root, office.HookLog(h, agent, "setup")); rerr == nil {
+				ls := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+				lines = append(lines, "")
+				for _, l := range ls[max(len(ls)-20, 0):] {
+					lines = append(lines, hive.Clean(l, 300))
+				}
+			}
+			return mergeDoneMsg{title: "Setup of " + agent, lines: lines, fail: err != nil}
+		})
+	})
+	m.modal.ok = "Run"
 }

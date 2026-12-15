@@ -151,7 +151,7 @@ func TestTUIKeys(t *testing.T) {
 	}
 	// The hire form: Tab moves, the engine select cycles, the toggle flips.
 	m.Update(tkey("a"))
-	if m.modal == nil || len(m.modal.fields) != 8 {
+	if m.modal == nil || len(m.modal.fields) != 10 {
 		t.Fatal("a: no hire form")
 	}
 	for _, r := range "jim" {

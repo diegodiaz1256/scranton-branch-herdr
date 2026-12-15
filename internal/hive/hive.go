@@ -132,6 +132,17 @@ type Office struct {
 	Caps
 	// Temps (automation.go).
 	Automation
+	// Worktree: the agents' worktrees' setup, teardown and ports
+	// (office/wtsetup.go; nil: the repository's .sb/worktree.json, if any).
+	Worktree *WorktreeSettings `json:"worktree,omitempty"`
+}
+
+// WorktreeSettings: what runs in a new agent worktree and what it gets.
+type WorktreeSettings struct {
+	Setup       string `json:"setup,omitempty"`        // run once in a new worktree, before the agent starts
+	Teardown    string `json:"teardown,omitempty"`     // run before the worktree is removed
+	EnvTemplate string `json:"env_template,omitempty"` // a file of the repository copied to .env, ports filled in
+	Ports       int    `json:"ports,omitempty"`        // ports per agent (0: 10; negative: none)
 }
 
 // GodPowers are the human's grants to the orchestrator. Its hires without
