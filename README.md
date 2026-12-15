@@ -430,12 +430,12 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 
 | View (1-9, 0, S, Tab) | Shows | Keys |
 |---|---|---|
-| 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `HALTED` by you, `breaker`, `limited`, `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons. `v` swaps the list for a graph: each agent a node (name, state, task; the orchestrator in the middle, you when you wrote), an edge for the mail between two of them with arrows and counts each way, and the selected agent's mail beside | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire · v graph (arrows or a click select, Esc back) |
+| 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `approval` (a permission request waits for you), `HALTED` by you, `breaker`, `limited`, `crashed` (its CLI keeps exiting), `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons. `v` swaps the list for a graph: each agent a node (name, state, task; the orchestrator in the middle, you when you wrote), an edge for the mail between two of them with arrows and counts each way, and the selected agent's mail beside | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire · v graph (arrows or a click select, Esc back) |
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
 | 3 Conversations | hive mail threads (waiting / answered / note, ● unread by you) and the selected thread as message bubbles, with a reply box. Opening one marks it read | Enter read · r reply as you · n new (to an agent or everyone) · u next unread · M mark all read · ← back |
 | 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · R replace · r answer its question · / search title, who, status · f filter by status · Esc clears |
 | 5 Deliverables | files under `research/`, newest first, with a preview: Markdown and HTML as formatted text, images as pixels | → scroll the preview · Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder · / search path · f filter by type · F by folder (an agent's, or research) · v order (newest, name, size) · Esc clears · H git history of the file (when its folder is in a git repository): commits with date, author and message, ↑↓ Enter shows that version in the preview |
-| 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
+| 6 Hires | **Approvals** on top: the workers' permission requests waiting for you (oldest first; the same requests the orchestrator's `human_permission` dialog asks, answered in the same file), then the waiting hire requests. The badge counts both; the Agents view shows a `⚑ N approval(s) waiting` line and the agent's pill reads `approval` | l allow the oldest once · L always allow (the rules Claude Code suggested, for that agent's session) · d deny (with a note for the agent) · v the whole request · y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | the plans' 5-hour and weekly usage windows; spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box. With the box empty it opens on **Top**: the concepts the office knows most about (names that recur across agents' `memory.md`, what they remembered and `research/`) and the memories that tie the most of them together, pinned ones first. **Map** is the same knowledge as a graph: concepts linked when they share a note (braille lines), agents (◆) and documents (▪) beside what they mention, the picked concept's links and who knows it in a card. **Newest** is the newest remembered items. A search lists its results; each shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why); on the map the concepts it names turn green | / search · Enter read · v Top / Map / Newest · on the map ←→↑↓ pick a concept (or click it), Enter its notes and related concepts · n remember something |
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
@@ -503,6 +503,10 @@ relative to the focused pane's folder.
 Each agent pane runs `sb run <name>`, a small supervisor. If the CLI exits
 (`/exit`, Ctrl-D, a crash) it starts it again resuming the same session
 (Claude: `--resume <id>`), at most 3 times in 5 minutes before it asks.
+While it asks, the agent is `crashed`: a toast says so, the dashboard's pill
+and the herdr sidebar line (`✖ crashed`) show it, and Enter in its pane, `r`
+in the dashboard, `sb restart` or a message to it starts it again (and
+clears the mark).
 Press `q` or Ctrl-C during the 2-second pause to really quit: the agent goes
 offline, and a message to it (or `r` in the manage view, or `sb restart`)
 brings it back, resumed. You talk to an agent in its own pane; hive mail is
@@ -516,8 +520,12 @@ What herdr shows natively:
   `limited→15:00`), and `$sb_doing` (what it is doing now, set while the
   dashboard runs). The plugin's agent view sorts agents with mail first.
 - Toasts: mail written to `human` or flagged `needs_human` (it also lands in
-  `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), and
-  a stalled office.
+  `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), a
+  stalled office, a worker's permission request (answer it in the dashboard's
+  Hires view, or through the orchestrator) and a crash loop.
+- The sidebar line says `⚑ waits for your approval` on a worker with a
+  permission request, `⚑ N approval(s) waiting` on the orchestrator, and
+  `✖ crashed` on an agent whose CLI keeps exiting.
 - herdr's own agent states (idle, working, blocked, done) and notifications.
 
 ### Direct shortcuts (no prefix)

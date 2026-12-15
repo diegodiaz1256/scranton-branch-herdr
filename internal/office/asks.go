@@ -138,6 +138,7 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 	defer os.Remove(askPath(h, r.ID, ".answer"))
 	defer os.Remove(askPath(h, r.ID, ".json"))
 	h.Log(map[string]any{"kind": "permission-asked", "agent": agent, "tool": tool, "id": r.ID})
+	notifyAsk(c, h, r) // the human can answer in the dashboard too (approvals.go)
 	// No word of the worker's goes in: the dialog shows the call, and only
 	// the human reads it there.
 	mail := h.Send(map[string]any{"to": god, "act": "request", "subject": "[permission] " + r.ID + ": " + agent + " waits for the human", "requires_reply": false,

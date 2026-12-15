@@ -122,6 +122,7 @@ func cmdRun(args []string) error {
 		}
 	}()
 	started := reexec
+	defer office.ClearCrashed(h, name) // a crash-loop mark ends with its supervisor
 	for {
 		if office.Stopped(h, name) {
 			return nil
@@ -249,16 +250,23 @@ func cmdRun(args []string) error {
 			if !tty {
 				return nil
 			}
+			// The dashboard and the sidebar show it as crashed, and a toast
+			// says so: nobody watches this pane.
+			office.MarkCrashed(h, name, len(exits))
+			office.NotifyCrashed(c, h, name, len(exits), restartWindow)
+			_, _ = office.RouteAndWake(c, h)
 			for {
 				// A message, r in Office: manage or sb restart (a start
 				// token) counts as Enter: the human asked for it.
 				if office.TakeGo(c, h, name) {
 					exits = nil
+					office.ClearCrashed(h, name)
 					break
 				}
 				k := waitKey(tty, time.Second)
 				if k == '\r' || k == '\n' {
 					exits = nil
+					office.ClearCrashed(h, name)
 					break
 				}
 				if k == 'q' || k == 3 || k == 4 {

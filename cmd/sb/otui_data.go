@@ -46,6 +46,7 @@ type tuiData struct {
 	Live        map[string][]string // what panes show now (the selected agent's; all on the wall)
 	Usage       []cost.RateLimits   // the plans' 5-hour and weekly windows, Claude first
 	Mail        []logMsg            // the routed mail, oldest first (the agents graph)
+	Asks        []office.PermAskReq // workers' permission requests waiting for the human
 }
 
 // todayUSD is the office's spend today.
@@ -61,11 +62,11 @@ func (d tuiData) todayUSD() float64 {
 func (d tuiData) counts() (working, idle, halted, offline int) {
 	for _, r := range d.Rows {
 		switch s := rowState(r); s {
-		case "working", "starting", "thinking":
+		case "working", "starting", "thinking", "approval":
 			working++
 		case "HALTED", "breaker", "limited", "paused":
 			halted++
-		case "offline":
+		case "offline", "crashed":
 			offline++
 		default:
 			idle++
@@ -111,6 +112,7 @@ func (l *loader) load(sel string) tuiData {
 	d := tuiData{Session: h.Name(), At: time.Now(), Icons: avatar.Resolve(h.Office().Icons)}
 	d.Costs = office.ManageCost(h, time.Now())
 	d.Hires, d.Rows = office.PendingHires(h), manageRowsCost(c, h, d.Costs)
+	d.Asks = office.WaitingAsks(h)
 	msgs := readLogMsgs(h)
 	d.HumanPend = map[string]bool{}
 	for _, p := range h.Pending("human") {

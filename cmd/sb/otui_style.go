@@ -91,7 +91,7 @@ func stateColor(state string) lipgloss.TerminalColor {
 		return colSuccess
 	case "blocked":
 		return colBlocked
-	case "HALTED", "breaker", "paused":
+	case "HALTED", "breaker", "paused", "crashed", "approval":
 		return colBlocked
 	case "limited":
 		return colLilac
