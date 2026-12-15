@@ -59,14 +59,16 @@ func RunnerSandbox(h *hive.Hive, agent string) (RunnerPlace, error) {
 	for _, other := range otherAgentDirs(h, agent) {
 		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
 	}
+	hiddenFiles = append(hiddenFiles, RealDockerSockets()...) // dockeraccess.go
 	hiddenFiles = append(hiddenFiles, legacyConnectorsPath(h))
 	prof := sandbox.Profile{
-		Writable:  writable,
-		ReadOnly:  []string{filepath.Join(h.Root, "agents")},
-		Controls:  append(controlsNow(h, cwd, agent), gitReadOnly...),
-		Home:      home,
-		Hide:      append([]string{filepath.Dir(SecretsDir(h))}, herdrDirs...),
-		HideFiles: existing(hiddenFiles),
+		Writable:    writable,
+		ReadOnly:    []string{filepath.Join(h.Root, "agents")},
+		Controls:    append(controlsNow(h, cwd, agent), gitReadOnly...),
+		Home:        home,
+		Hide:        append([]string{filepath.Dir(SecretsDir(h)), DockerDesktopWSLDir}, herdrDirs...),
+		HideFiles:   existing(hiddenFiles),
+		DenySockets: RealDockerSockets(),
 	}
 	switch k {
 	case sandbox.Bwrap:

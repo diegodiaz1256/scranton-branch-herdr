@@ -43,6 +43,7 @@ type HireOpts struct {
 	Instructions string   // the human's own words, added to the role prompt
 	SSH          bool     // SSH through the office (officeaccess.go): its supervisor serves it an ssh-agent relay
 	Web          string   // the office web tools: WebDefault (by engine), WebOn or WebOff
+	Docker       string   // Docker through the office (dockeraccess.go): DockerOff, DockerRead or DockerManage
 	Temp         bool     // a temp (rolemodels.go: the temps' default model and effort)
 	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>/work)
 }
@@ -523,6 +524,11 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	herdrDirs, herdrFiles := herdr.Hidden()
 	hiddenDirs = append(hiddenDirs, herdrDirs...)
 	hiddenFiles = append(hiddenFiles, herdrFiles...)
+	// The Docker daemon's socket is root on the host: hidden from every
+	// agent. One switched on gets its supervisor's filtering proxy instead
+	// (dockeraccess.go).
+	hiddenFiles = append(hiddenFiles, RealDockerSockets()...)
+	hiddenDirs = append(hiddenDirs, DockerDesktopWSLDir)
 	for _, other := range otherAgentDirs(h, o.Name) {
 		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
 	}
@@ -544,6 +550,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		})
 		if o.SSH && mode != "none" && mode != SandboxOff {
 			sandbox.AllowUnixSocket(settings, SSHAgentSocket(h, o.Name), runtime.GOOS == "linux")
+		}
+		if o.Docker != DockerOff && mode != "none" && mode != SandboxOff {
+			sandbox.AllowUnixSocket(settings, DockerSocket(h, o.Name), runtime.GOOS == "linux")
 		}
 		if mode == "none" || mode == SandboxOff {
 			settings["sandbox"] = map[string]any{"enabled": false}
@@ -604,9 +613,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Controls:      append(append(append([]string{}, controls...), ts.Controls...), gitReadOnly...),
 			Home:          home,
 			Expose:        o.Expose,
-			Hide:          append([]string{secrets}, herdrDirs...),
+			Hide:          append([]string{secrets, DockerDesktopWSLDir}, herdrDirs...),
 			HideFiles:     existing(append(hiddenFiles, realSSHAgent()...)),
 			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
+			DenySockets:   RealDockerSockets(),
 		}
 		// npx and uvx (most stdio connectors) write their caches under the
 		// home folder, read-only in here: they get the agent's own. Not the

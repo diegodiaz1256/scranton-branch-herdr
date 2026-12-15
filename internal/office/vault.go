@@ -411,7 +411,7 @@ func grantRun(h *hive.Hive, agent string, r Runner, fp string, always bool) erro
 // agent proposes.
 type RunnerAsk struct {
 	ID          string    `json:"id"`
-	Kind        string    `json:"kind"` // run | propose | ssh (officeaccess.go)
+	Kind        string    `json:"kind"` // run | propose | ssh (officeaccess.go) | docker (dockeraccess.go)
 	Agent       string    `json:"agent"`
 	Runner      Runner    `json:"runner"`
 	Fingerprint string    `json:"fingerprint,omitempty"`
@@ -419,8 +419,8 @@ type RunnerAsk struct {
 	Why         string    `json:"why,omitempty"`
 	Missing     []string  `json:"missing,omitempty"` // propose: secrets that do not exist yet
 	Cwd         string    `json:"cwd,omitempty"`
-	Host        string    `json:"host,omitempty"` // ssh: the host to sign in to
-	Key         string    `json:"key,omitempty"`  // ssh: the key's SHA256 fingerprint
+	Host        string    `json:"host,omitempty"` // ssh: the host to sign in to; docker: the image (or "build")
+	Key         string    `json:"key,omitempty"`  // ssh: the key's SHA256 fingerprint; docker: run or build
 	At          time.Time `json:"at"`
 }
 
@@ -563,6 +563,9 @@ func AnswerRun(h *hive.Hive, id string, allow, always bool) error {
 	a, ok := RunnerAskByID(h, id)
 	if ok && a.Kind == "ssh" {
 		return answerSSH(h, a, allow, always)
+	}
+	if ok && a.Kind == "docker" {
+		return answerDocker(h, a, allow, always)
 	}
 	if !ok || a.Kind != "run" {
 		return fmt.Errorf("no run waiting with id %s", hive.Clean(id, 40))

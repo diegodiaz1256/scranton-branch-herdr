@@ -772,7 +772,7 @@ never hold a value.
   environment (an agent could print it): use a plain variable (Setup →
   Variables) for what is not secret.
 
-## Office access: SSH, web tools, default models
+## Office access: SSH, Docker, web tools, default models
 
 **SSH through the office** (off by default; per agent: *SSH through the
 office* in its edit form, or `sb access ssh on jim`). The agent's supervisor
@@ -798,6 +798,77 @@ allowed or why not) is in the office log. Claude Code agents: on Linux its
 sandbox can only allow all unix sockets (`allowAllUnixSockets`), so that is
 set for an agent with SSH on; its network proxy may still keep plain `ssh`
 from reaching port 22 (then use HTTPS remotes or a bwrap engine).
+
+**Docker through the office** (off by default; per agent: *Docker through
+the office* in its edit form, or `sb access docker read|manage|off jim`).
+The Docker socket is root on the host, so no sandboxed agent ever sees it:
+`/var/run/docker.sock`, rootless, Podman, Colima, OrbStack and Docker
+Desktop sockets (and your own `DOCKER_HOST`) are hidden from every agent,
+whatever its switch. An agent switched on gets its own socket instead, served
+by its supervisor as `DOCKER_HOST` (with `DOCKER_BUILDKIT=0` and a
+`DOCKER_CONFIG` of its own): a filtering proxy of the Docker API that
+forwards to your daemon only what its mode allows.
+
+- **read**: ping, version, info, the image list and image inspect, events,
+  and list, inspect, logs, stats and top of its own containers, volumes and
+  networks.
+- **manage**: also create, start, stop, restart, kill, pause, rm, attach,
+  wait, exec, cp, build and pull, and volumes and networks of its own.
+- Every container, volume, network and built image gets the labels
+  `sb.office=<office>` and `sb.agent=<agent>`. Lists are filtered to them;
+  any call on an object without them is refused (names are resolved by an
+  inspect first, then the call goes on by id). A named volume a container
+  mounts that does not exist yet is made with its labels.
+- Refused at create, with the reason: `--privileged`, `--cap-add`,
+  `--device`, device cgroup rules, `--gpus` (unless
+  `sb access docker gpu on`), any security option but `no-new-privileges`
+  (so no `seccomp`/`apparmor=unconfined`), `--pid`/`--ipc`/`--uts`/
+  `--userns`/`--cgroupns host`, `--network host`, another agent's or your
+  containers' namespaces or networks, sysctls, a cgroup parent, unmasked
+  `/proc` paths, other runtimes, and binds or mounts of anything outside
+  the agent's folders (its working folder or worktree, the folders added to
+  it, its hive folder read-only). Symlinks are resolved and the real path
+  is what gets mounted; sockets, devices, `/`, `/proc`, `/sys`, `/dev`,
+  `/etc`, `/run`, the home folder, `~/.ssh` and the other key and cloud
+  login folders, the office's secret folder and sb's sockets are never
+  mounted. A read-write bind of a folder gets its `.claude` laid over
+  read-only. Binds are checked again at every start (a folder swapped for a
+  link since the create is refused). Volumes with driver options and
+  non-bridge networks are refused too (they reach the host).
+- Containers that set no limits get the office's defaults: 2 GB of memory,
+  2 CPUs, 512 processes (`sb access docker limits --memory 4g --cpus 4
+  --pids 1024`). `sb access docker images 'python:*,docker.io/library/*'`
+  keeps runs and pulls to an allow-list (`any` to lift it).
+- Builds: from the context the CLI sends (a tar of the agent's folder);
+  remote contexts, BuildKit sessions and builds on the host network are
+  refused; a tag may not move a name an image of someone else has.
+  `docker import`, `load`, `commit`, `update`, swarm, plugins, secrets and
+  every endpoint not named here are refused.
+- Approvals (`sb access docker approval none|first|every`, `first` by
+  default): the first run of each image and the first build ask you, as
+  runners and SSH do (a toast, the Secrets view's Requests: `y` once, `a`
+  always, `n` no); `every` asks for each create and each build. `sb access
+  grants` lists them (also in the Secrets view's Grants), `sb access docker
+  revoke jim [image|build]` takes them back.
+- Every call (agent, method, path, object, allowed or why not) is in the
+  office log; only the agent's own processes may use its socket.
+- `sb access docker prune jim` removes its labelled containers, networks,
+  volumes and images; firing an agent with Docker on offers it
+  (`sb fire jim --prune-docker` in the CLI).
+
+What stays risky: a container shares the host's kernel, so a kernel exploit
+from inside one is a way out (rootless Docker or gVisor narrow it); with a
+rootful daemon a container's root can leave set-uid files in a folder it
+mounts read-write (run rootless Docker, or mount read-only); there is a short
+race between the check of a bind's path and the daemon's mount if the agent
+swaps a folder under its own working folder for a link at that moment;
+restart policies start containers again without the proxy; images, `RUN`
+steps, `ADD` of a URL and published ports reach the network (`-p 8080:80`
+listens on every interface unless given `127.0.0.1:`); the limits are per
+container, so many containers can still exhaust memory, disk or the
+daemon; an image you allow can be malicious. A daemon over TCP (the Docker
+Desktop "expose on tcp://localhost:2375" setting) cannot be hidden by a
+file rule: leave it off.
 
 **Office web tools** (`web_fetch {url}`, `web_search {query}`): run by the
 office's gateway, outside the sandbox. On by default for engines without

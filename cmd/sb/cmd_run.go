@@ -129,6 +129,9 @@ func cmdRun(args []string) error {
 		return 0
 	}}
 	defer ssh.stop()
+	// Docker through the office (cmd_docker.go): its filtering proxy, likewise.
+	dock := &dockerProxyServer{h: h, name: name, cli: ssh.cli}
+	defer dock.stop()
 	started := reexec
 	for {
 		if office.Stopped(h, name) {
@@ -145,6 +148,7 @@ func cmdRun(args []string) error {
 				stopProxy = nil
 			}
 			ssh.stop()
+			dock.stop()
 			if err := self.exec(append(os.Environ(), "SB_REEXEC=1")); err != nil {
 				fmt.Printf("\r\n\x1b[33msb was updated but this supervisor could not reload (%v): press q, then start %s again to apply it.\x1b[0m\r\n", err, name)
 				h.Log(map[string]any{"kind": "supervisor-update-failed", "agent": name, "error": err.Error()})
@@ -224,6 +228,9 @@ func cmdRun(args []string) error {
 		}
 		if sock := ssh.ensure(spec.Opts.SSH); sock != "" {
 			cmd.Env = append(cmd.Env, "SSH_AUTH_SOCK="+sock)
+		}
+		if sock := dock.ensure(spec.Opts.Docker); sock != "" {
+			cmd.Env = append(cmd.Env, dockerEnv(h, name, sock)...)
 		}
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if tty {

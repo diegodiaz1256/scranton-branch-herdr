@@ -11,6 +11,8 @@ package office
 //     enter the sandbox, nor does the real agent socket.
 //   - The office web tools (connect/web.go): web_fetch and web_search, run
 //     by the gateway.
+//   - Docker through the office (dockeraccess.go, connect/docker.go): a
+//     per-agent filtering proxy of the Docker API, served by its supervisor.
 //
 // The settings (the SSH hosts, the search backend) and the SSH grants live
 // in the office's secret folder: no agent reads or writes them. The
@@ -49,8 +51,9 @@ type SearchConfig struct {
 
 // AccessSettings is secrets/<office>/access.json.
 type AccessSettings struct {
-	SSHHosts []string     `json:"ssh_hosts,omitempty"` // nil: DefaultSSHHosts
-	Search   SearchConfig `json:"search,omitempty"`
+	SSHHosts []string       `json:"ssh_hosts,omitempty"` // nil: DefaultSSHHosts
+	Search   SearchConfig   `json:"search,omitempty"`
+	Docker   DockerSettings `json:"docker,omitempty"` // dockeraccess.go
 }
 
 func accessPath(h *hive.Hive) string    { return filepath.Join(SecretsDir(h), "access.json") }
@@ -83,6 +86,9 @@ func SaveAccess(h *hive.Hive, a AccessSettings) error {
 	}
 	if a.Search.Secret != "" && !envNameRe.MatchString(a.Search.Secret) {
 		return fmt.Errorf("search secret %q: the name of a vault secret", a.Search.Secret)
+	}
+	if err := a.Docker.Check(); err != nil {
+		return err
 	}
 	return writeSecret(accessPath(h), a)
 }

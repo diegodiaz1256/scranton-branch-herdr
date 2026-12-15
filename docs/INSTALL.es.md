@@ -229,7 +229,7 @@ pregunta en *Requests* de la vista Secrets (`y` ejecutar, `a` siempre para ese a
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
-### SSH, herramientas web y modelos por defecto
+### SSH, Docker, herramientas web y modelos por defecto
 
 - **SSH a través de la oficina** (apagado por defecto). En el formulario de
   editar un agente, *SSH through the office*, o `sb access ssh on jim`. El
@@ -240,6 +240,40 @@ secretos que falten; el agente solo sabe si dijiste que sí o que no.
   (`y` una vez, `a` siempre, `n` no). `sb access grants` y
   `sb access revoke jim` las listan y las quitan. Hace falta OpenSSH 8.9 o
   posterior. Cada firma queda en el log de la oficina.
+- **Docker a través de la oficina** (apagado por defecto). En el formulario
+  de editar un agente, *Docker through the office*, o
+  `sb access docker read|manage|off jim`. El socket de Docker equivale a
+  root en el equipo, así que ningún agente lo ve (ni el tuyo, ni el de
+  Docker Desktop, rootless o Podman). El agente activado recibe su propio
+  socket (`DOCKER_HOST`), un proxy que filtra la API: en *read* solo mira
+  (listas, inspect, logs y stats de lo suyo); en *manage* también crea,
+  arranca, para, borra, hace exec, build y pull. Todo lo que crea lleva las
+  etiquetas `sb.office` y `sb.agent`, y nada sin ellas se toca. Se rechazan
+  `--privileged`, `--cap-add`, `--device`, `--gpus` (salvo
+  `sb access docker gpu on`), `seccomp`/`apparmor=unconfined`, los modos
+  `host` (red, pid, ipc, uts, userns), sysctls y montajes fuera de las
+  carpetas del agente (con los enlaces resueltos; nunca el socket, `/proc`,
+  `/etc`, `~/.ssh` ni la carpeta de secretos). Límites por defecto por
+  contenedor: 2 GB, 2 CPU, 512 procesos (`sb access docker limits …`).
+  Lista de imágenes permitidas: `sb access docker images 'python:*'`.
+  Aprobación (`sb access docker approval none|first|every`, `first` por
+  defecto): la primera ejecución de cada imagen y el primer build te
+  preguntan en *Requests* de Secrets. Cada llamada queda en el log.
+  `sb access docker prune jim` borra lo suyo; al despedir a un agente se
+  ofrece.
+
+  **Lo que sigue siendo arriesgado**: un contenedor comparte el kernel del
+  equipo (un exploit del kernel sale de él; Docker rootless o gVisor lo
+  reducen); con un daemon rootful, el root del contenedor puede dejar
+  archivos set-uid en una carpeta montada con escritura (mejor Docker
+  rootless, o montar con `:ro`); hay una carrera corta si el agente cambia
+  una carpeta por un enlace justo entre la comprobación y el montaje; las
+  políticas de reinicio arrancan contenedores sin pasar por el proxy; los
+  contenedores salen a la red y `-p 8080:80` escucha en todas las
+  interfaces; los límites son por contenedor, así que muchos contenedores
+  aún pueden agotar memoria o disco; y una imagen permitida puede ser
+  maliciosa. Un daemon expuesto por TCP (`tcp://localhost:2375` en Docker
+  Desktop) no se puede ocultar: déjalo apagado.
 - **Herramientas web** (`web_fetch`, `web_search`): las ejecuta la oficina
   fuera del sandbox. Por defecto activas para pi, opencode y crush, y
   apagadas para claude, codex y gemini (*Office web tools* en el formulario,

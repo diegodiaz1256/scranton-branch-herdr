@@ -351,6 +351,10 @@ func Grants(h *hive.Hive) []GrantInfo {
 		r, ok := RunnerByName(h, rn)
 		out = append(out, GrantInfo{Agent: a, Runner: rn, Always: g.Always, Once: g.Once, Current: ok && r.Def() == g.Def, Fingerprint: g.Fingerprint})
 	}
+	// Docker approvals (dockeraccess.go), as runner "docker:<image>" or "docker:build".
+	for _, d := range DockerGrants(h) {
+		out = append(out, GrantInfo{Agent: d.Agent, Runner: DockerAskPrefix + d.Object, Always: d.Always, Once: !d.Always, Current: true})
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Agent != out[j].Agent {
 			return out[i].Agent < out[j].Agent
@@ -377,6 +381,13 @@ func RevokeGrants(h *hive.Hive, agent, runner string) (int, error) {
 	if agent == "" && runner == "" {
 		return 0, errors.New("say whose or for which runner")
 	}
+	nd := 0
+	if runner == "" || strings.HasPrefix(runner, DockerAskPrefix) {
+		nd, _ = RevokeDocker(h, agent, strings.TrimPrefix(runner, DockerAskPrefix))
+		if runner != "" {
+			return nd, nil
+		}
+	}
 	g := loadGrants(h)
 	n := 0
 	for k := range g {
@@ -387,13 +398,13 @@ func RevokeGrants(h *hive.Hive, agent, runner string) (int, error) {
 		}
 	}
 	if n == 0 {
-		return 0, nil
+		return nd, nil
 	}
 	if err := writeSecret(grantsPath(h), g); err != nil {
 		return 0, err
 	}
 	h.Log(map[string]any{"kind": "runner-revoke", "agent": orStr(agent, "*"), "runner": orStr(runner, "*"), "count": n})
-	return n, nil
+	return n + nd, nil
 }
 
 func orStr(s, d string) string {

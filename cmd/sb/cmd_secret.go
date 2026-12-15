@@ -236,6 +236,9 @@ func askText(a office.RunnerAsk) []string {
 	if a.Kind == "ssh" {
 		return sshAskText(a)
 	}
+	if a.Kind == "docker" {
+		return dockerAskText(a)
+	}
 	r := a.Runner
 	var l []string
 	if a.Kind == "propose" {
