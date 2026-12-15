@@ -108,7 +108,8 @@ func markLimited(h *hive.Hive, name string, s *State, hit *Hit, source string, n
 		until, guessed = now.Add(limitWait(h, hit.Kind)), true
 	}
 	was := s.LimitedAt(now)
-	s.Limited = &LimitState{Kind: hit.Kind, Until: until, Text: hive.Clean(hit.Text, 160), Source: source, Since: now, Guessed: guessed}
+	s.Limited = &LimitState{Kind: hit.Kind, Until: until, Text: hive.Clean(hit.Text, 160), Source: source, Since: now, Guessed: guessed,
+		Account: CurrentAccount(ProviderOf(h, name))}
 	if was {
 		return
 	}

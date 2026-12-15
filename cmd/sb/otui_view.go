@@ -475,7 +475,7 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		}
 		b = append(b, kb("a", "hire"))
 	case navCost:
-		b = []key.Binding{kb("⏎", "go to agent"), kb("h", "halt")}
+		b = []key.Binding{kb("⏎", "go to agent"), kb("h", "halt"), kb("l", "clear limit"), kb("L", "clear all limits")}
 	case navMemory:
 		b = []key.Binding{kb("/", "search"), kb("⏎", "read"), kb("v", "top/map/newest"), kb("n", "remember")}
 		if m.memEffView() == memMap {

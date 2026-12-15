@@ -567,6 +567,7 @@ carpeta las elimina para siempre, con su correo y su memoria.
 | `Alt+1`…`9` no cambia de agente | Si tu `config.toml` tiene un `[keys.indexed]` tuyo, manda ese. Quítalo y repite `sb keys install`. |
 | `Alt+N` dice que la oficina está cerrada | Ábrela con `Alt+u`. |
 | Una acción falla | `herdr plugin log` muestra el error. |
+| Cambiaste de cuenta (`/login`, `codex login`) y los agentes siguen "limited" | Con Claude se levanta solo en segundos. Si no: `sb limits clear --all`, la acción *Office: clear usage limits* o `L` en Cost / Limits. |
 | Iconos como cuadros | Falta la Nerd Font del paso 0. |
 
 **Ubuntu 24.04 o posterior.** AppArmor impide a `bubblewrap` crear el

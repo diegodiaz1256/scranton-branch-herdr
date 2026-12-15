@@ -219,6 +219,12 @@ contexts = ["workspace"]
 command = ["./bin/sb", "action", "stop-all"]
 
 [[actions]]
+id = "limits-clear"
+title = "Office: clear usage limits (I switched account / the limit is over)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "limits-clear"]
+
+[[actions]]
 id = "schedules"
 title = "Office: schedules (tasks and messages to agents on a clock)"
 contexts = ["workspace", "pane"]

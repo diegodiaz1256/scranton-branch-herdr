@@ -50,6 +50,11 @@ type RateLimits struct {
 	At       time.Time `json:"at"`                    // when it was seen
 	Agent    string    `json:"agent,omitempty"`       // who reported it
 	Model    string    `json:"model,omitempty"`
+	// Account: the account they were seen under (account.go); "" unknown.
+	Account string `json:"account,omitempty"`
+	// Stale: seen under the account used before the last switch; no
+	// window is kept ("—" until new ones are seen).
+	Stale bool `json:"stale,omitempty"`
 }
 
 // Empty: no window at all.
@@ -164,6 +169,9 @@ const saveEvery = 30 * time.Second
 func SaveRateLimits(h *hive.Hive, r *RateLimits) error {
 	if r.Empty() {
 		return nil
+	}
+	if r.Account == "" {
+		r.Account = CurrentAccount(r.Provider)
 	}
 	if old := LoadRateLimits(h); old != nil && r.At.Sub(old.At) < saveEvery && r.At.After(old.At.Add(-time.Minute)) {
 		a, b := *old, *r
@@ -356,14 +364,20 @@ func readCodexTail(path string) *RateLimits {
 	return ParseCodexRateLimits(f)
 }
 
-// AllRateLimits are the office's known windows, Claude first.
+// AllRateLimits are the office's known windows, Claude first. Windows of
+// the account used before the last switch come back Stale, without
+// windows.
 func AllRateLimits(h *hive.Hive, agents []string) []RateLimits {
 	var out []RateLimits
-	if r := LoadRateLimits(h); r != nil {
-		out = append(out, *r)
-	}
-	if r := CodexRateLimits(h, agents); r != nil {
-		out = append(out, *r)
+	recs := loadAccounts(h)
+	for _, r := range []*RateLimits{LoadRateLimits(h), CodexRateLimits(h, agents)} {
+		switch {
+		case r == nil:
+		case windowsStale(r, recs):
+			out = append(out, staleWindows(r))
+		default:
+			out = append(out, *r)
+		}
 	}
 	return out
 }
