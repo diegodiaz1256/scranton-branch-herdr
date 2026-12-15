@@ -9,6 +9,7 @@ package main
 // Also here: what the human sees before there is an office or an agent.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -45,6 +46,14 @@ func envCtx() pluginCtx {
 	p := pluginCtx{FocusedPaneCwd: os.Getenv("SB_CWD"), WorkspaceID: os.Getenv("SB_WORKSPACE")}
 	if p.FocusedPaneCwd == "" {
 		p = readPluginCtx()
+	}
+	// The quick menu's popup also gets the action's whole context: the
+	// focused pane (a split goes beside it) and the selected text.
+	if s := os.Getenv("SB_CTX"); s != "" {
+		var q pluginCtx
+		if json.Unmarshal([]byte(s), &q) == nil {
+			p.FocusedPaneID, p.SelectedText = q.FocusedPaneID, q.SelectedText
+		}
 	}
 	return p
 }
@@ -107,6 +116,13 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		m.wantUnread = true // once the mail is read from disk
 		return m.setNav(navConvs)
 	case "memory":
+		if target != "" && hive.NameRe.MatchString(target) && m.h != nil {
+			// An agent's notes: the search starts with its name.
+			m.memIn.SetValue(target)
+			m.memLoaded, m.mg.asked = true, true
+			m.setNav(navMemory)
+			return tea.Batch(memCmd(m.h, target), memGraphCmd(m.h))
+		}
 		cmd := m.setNav(navMemory)
 		m.memFocus = true
 		m.memIn.Focus()
@@ -117,8 +133,21 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		return m.setNav(navHires)
 	case "schedules":
 		return m.setNav(navSchedules)
+	case "wall": // every agent's screen at once
+		m.wall, m.zoom = true, false
+		return tea.Batch(m.setNav(navAgents), m.reload())
 	case "agents", "activity", "conversations", "tasks", "deliverables", "hires", "cost", "skills", "secrets", "setup":
-		return m.setNav(viewNav[m.mode])
+		if target != "" && hive.NameRe.MatchString(target) {
+			// The quick menu's "its tasks", "its deliverables": the view
+			// narrowed to the agent.
+			switch mode {
+			case "tasks":
+				m.vf.taskIn.SetValue(target)
+			case "deliverables":
+				m.vf.delivAgent = target
+			}
+		}
+		return m.setNav(viewNav[mode])
 	case "deliverable": // sb open: a deliverable link was clicked
 		m.wantDeliv = target
 		return m.setNav(navDelivs)
@@ -129,11 +158,7 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 	case "launcher":
 		m.modal = newMenu("Office actions", launcherMenu())
 	case "quick":
-		title := "Quick actions"
-		if target != "" && m.h != nil {
-			title += ": " + hive.Clean(office.DisplayName(m.h, target), 32)
-		}
-		m.modal = newMenu(title, append(m.quickMenu(target), launcherMenu("quick")...))
+		m.openQuick(target)
 	}
 	return nil
 }

@@ -302,6 +302,10 @@ type modal struct {
 	items  []menuItem
 	filter textinput.Model
 	msel   int
+	// A menu in sections (the quick menu): each item's section and id
+	// (nil: one plain list); onPick hears which id ran.
+	secs, ids []string
+	onPick    func(id string)
 	// text reader: draw makes its lines for a width (nil: text, wrapped)
 	top  int
 	draw func(m *tuiModel, w int) []string
@@ -400,14 +404,36 @@ func fuzzy(s, q string) bool {
 // shown is the menu's filtered items: those that hold the text as typed
 // first, then the loose matches.
 func (md *modal) shown() []menuItem {
-	var out, loose []menuItem
+	var out []menuItem
+	for _, i := range md.shownIdx() {
+		out = append(out, md.items[i])
+	}
+	return out
+}
+
+// shownIdx is shown as indexes into md.items. Those that hold every word
+// typed (in the title, key, section or id) come first, then the loose
+// matches (the letters in order).
+func (md *modal) shownIdx() []int {
+	var out, loose []int
 	q := strings.ToLower(strings.TrimSpace(md.filter.Value()))
-	for _, it := range md.items {
-		switch hay := it.title + " " + it.key; {
-		case strings.Contains(strings.ToLower(hay), q):
-			out = append(out, it)
+	for i, it := range md.items {
+		hay := it.title + " " + it.key
+		if i < len(md.secs) {
+			hay += " " + md.secs[i]
+		}
+		if i < len(md.ids) {
+			hay += " " + md.ids[i]
+		}
+		low, all := strings.ToLower(hay), true
+		for _, w := range strings.Fields(q) {
+			all = all && strings.Contains(low, w)
+		}
+		switch {
+		case all:
+			out = append(out, i)
 		case fuzzy(hay, q):
-			loose = append(loose, it)
+			loose = append(loose, i)
 		}
 	}
 	return append(out, loose...)
@@ -419,10 +445,14 @@ func (m *tuiModel) submitModal() tea.Cmd {
 	md := m.modal
 	switch md.kind {
 	case mMenu:
-		items := md.shown()
-		if md.msel < len(items) {
+		idx := md.shownIdx()
+		if md.msel < len(idx) {
+			i := idx[md.msel]
 			m.modal = nil
-			return m.soloBusy(items[md.msel].run(m))
+			if md.onPick != nil && i < len(md.ids) {
+				md.onPick(md.ids[i])
+			}
+			return m.soloBusy(md.items[i].run(m))
 		}
 		return nil
 	case mText, mCustom:
@@ -493,6 +523,12 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 			return nil
 		case "down", "ctrl+n":
 			md.msel = min(md.msel+1, max(n-1, 0))
+			return nil
+		case "pgup":
+			md.msel = max(md.msel-10, 0)
+			return nil
+		case "pgdown":
+			md.msel = min(md.msel+10, max(n-1, 0))
 			return nil
 		case "enter":
 			return m.submitModal()
@@ -802,10 +838,47 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 		for _, it := range md.items {
 			kw = max(kw, vw(it.key))
 		}
-		top := manageTop(md.msel, len(items), n)
-		for i := top; i < min(top+n, len(items)); i++ {
+		// The rows: the items under their section's header while nothing
+		// is typed; with a filter, each says its section.
+		type mrow struct {
+			head string
+			i    int // the item (-1: a header)
+		}
+		var rows []mrow
+		idx, sel, last := md.shownIdx(), 0, ""
+		filtering := strings.TrimSpace(md.filter.Value()) != ""
+		secOf := func(i int) string {
+			if j := idx[i]; j < len(md.secs) {
+				return md.secs[j]
+			}
+			return ""
+		}
+		for i := range items {
+			if sec := secOf(i); !filtering && sec != "" && sec != last {
+				rows = append(rows, mrow{head: sec, i: -1})
+				last = sec
+			}
+			if i == md.msel {
+				sel = len(rows)
+			}
+			rows = append(rows, mrow{i: i})
+		}
+		top := manageTop(sel, len(rows), n)
+		if top > 0 && rows[top-1].i < 0 && sel-top < n-1 {
+			top-- // a section's header stays with its first item
+		}
+		for r := top; r < min(top+n, len(rows)); r++ {
+			if rows[r].i < 0 {
+				body = append(body, stGold.Render(clip("─ "+rows[r].head+" ", cw)))
+				continue
+			}
+			i := rows[r].i
 			it := items[i]
-			line := "  " + fit(it.title, cw-kw-4) + "  " + stGold.Render(fit(it.key, kw))
+			title := it.title
+			if sec := secOf(i); filtering && sec != "" {
+				title = fit(title, max(cw-kw-6-vw(sec)-3, 8)) + stFaint.Render(" · "+sec)
+			}
+			line := "  " + fit(title, cw-kw-4) + "  " + stGold.Render(fit(it.key, kw))
 			if i == md.msel {
 				line = selLine(line, cw)
 			}

@@ -128,6 +128,16 @@ func cmdAction(args []string) error {
 		}
 		return openPopup(herdr.New(), "quick", p, map[string]string{"SB_POPUP": "quick", "SB_TARGET": target, "SB_CTX": os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")})
 	}
+	if args[0] == "quick-do" {
+		// What a quick menu item left to do once its popup closed (a pane
+		// beside the human's, the viewer): SB_QUICK_DO.
+		c := herdr.New()
+		err := runQuickDo(c, p, os.Getenv("SB_QUICK_DO"))
+		if err != nil {
+			toast(c, "Scranton Branch: quick menu", err.Error())
+		}
+		return err
+	}
 	if args[0] == "open-link" {
 		// A Ctrl+clicked deliverable link (herdr link handler): the office
 		// comes from the link, not from this workspace.
@@ -160,8 +170,14 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return goToAgent(c, h, atoiSafe(d))
 	}
 	if v, ok := strings.CutPrefix(id, "view-"); ok {
-		// One of the dashboard's views in the manage popup (the quick menu).
-		return openPopup(c, "manage", p, map[string]string{"SB_VIEW": v})
+		// One of the dashboard's views in the manage popup (the quick menu);
+		// view-tasks@jim narrows it to jim.
+		v, agent, _ := strings.Cut(v, "@")
+		env := map[string]string{"SB_VIEW": v}
+		if agent != "" && hive.NameRe.MatchString(agent) {
+			env["SB_TARGET"] = agent
+		}
+		return openPopup(c, "manage", p, env)
 	}
 	switch id {
 	case "orchestrator":

@@ -537,7 +537,7 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+d | office dashboard (live tab) |
 | Alt+x | launcher: every office action, type to filter |
 | Alt+> | quick actions on a US keyboard (Alt+Shift+.) |
-| Alt+: | quick actions: the focused agent's, then every office action (Alt+Shift+. on a Spanish keyboard) |
+| Alt+: | quick menu: everything, the focused agent's first; configurable (quick.json; Alt+Shift+. on a Spanish keyboard) |
 | Alt+k | shortcuts cheatsheet |
 | Alt+1..9 | go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed) |
 | Alt+m | message the focused agent |
@@ -549,6 +549,78 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+e | edit the focused agent (or pick one) |
 | Alt+u | open / switch office |
 | Alt+q | manage popup (same views as the dashboard) |
+
+### The quick menu (Alt+: / Alt+>)
+
+One menu for everything sb does. Type to filter (every word must match the
+title, the section or the id; then loose matches), ↑↓ PgUp PgDn, Enter. It
+is in sections:
+
+- **Pinned** and **Recent**: your pins (quick.json), then the five items
+  you use most (counted per user, in `quick-usage.json`; a use this week
+  counts double).
+- **Focused agent** (the agent of the pane you are in): message, send the
+  selected text, steer, a new hive message, give it a task, schedule
+  something for it; interrupt its turn (Esc in its pane), halt/unhalt,
+  pause/resume its mail wakes, restart resumed, start fresh (a new
+  session); model (the engine's list, or any name), effort, permissions
+  (one step to each other mode, claude), sandbox off (typing its name) or
+  back on, rename (the name shown), role/goal/instructions, engine (a new
+  session), the whole edit form, connectors and skills, the secrets it
+  gets; its inbox, tasks, deliverables and memory notes (the dashboard
+  view narrowed to it), its cost and the caps, its screen now, its
+  transcript (claude), its session id; a shell in its folder (a herdr
+  split), its folder in the viewer, its folder path; its git worktree
+  (make one, see commits ahead/behind and how to merge, remove it: the
+  branch stays); move it up or down in the Alt order; fire it.
+- **Agents**: go to, message or edit every other agent.
+- **Office**: hire, orchestrator, message god, new conversation,
+  broadcast, your mail, approve all hires, new task, new schedule,
+  remember, search memory, add a connector, secrets and runners, house
+  rules, settings, spending caps, pause/resume the office, every agent's
+  screen, the dashboard, status, stop all, switch/create/rename/export/
+  import/close office, apply the sb update, open a file or link, the Alt
+  keys and `sb keys install`.
+- **Views**: every dashboard view. **Custom**: yours. **This menu**:
+  customize it, edit quick.json, show every id.
+
+`sb quick list [--agent NAME]` prints every item's id; `sb quick edit`
+opens the config in `$EDITOR` and checks it; `sb quick check`, `sb quick
+path`. In the menu, *Customize this menu* pins, hides and renames items
+without touching the file by hand.
+
+The config is `quick.json` in sb's state folder
+(`~/.local/state/scranton-branch-herdr/`, or `$SB_HOME`):
+
+```json
+{
+  "pin": ["agent.model", "agent.message"],
+  "hide": ["agent.fire", "office.import"],
+  "rename": {"agent.restart": "Reboot {agent} (resumed)"},
+  "recent": 5,
+  "custom": [
+    {"id": "review", "title": "Ask {agent} to review the selection",
+     "prompt": "Review this and say what is wrong with it:\n\n{selection}"},
+    {"id": "tests", "title": "Run the tests in its folder", "shell": "go test ./... 2>&1 | tail -n 40"},
+    {"id": "my-tasks", "title": "Its tasks", "view": "tasks", "filter": "{agent}"},
+    {"id": "update", "title": "Apply the sb update", "action": "apply-update", "section": "Mine"}
+  ]
+}
+```
+
+`hide` takes a prefix ending in `*` (`"office.*"`). A custom item has
+exactly one of `prompt` (typed into the focused agent's session, or `to`'s;
+with `{selection}` and nothing selected, the message form opens with it),
+`shell` (runs in a new pane beside yours, in the focused agent's folder,
+then leaves a shell there), `view` (a dashboard view; `"filter":
+"{agent}"` narrows it to the focused agent) or `action` (a plugin action
+id). Placeholders: `{agent}`, `{office}`, `{selection}` (the text selected
+in herdr), `{cwd}`. In `shell`, they become `"$SB_SELECTION"` and the like,
+and the values travel in the environment: a selection holding quotes,
+`$(...)` or backticks is never run. A broken file is shown as the menu's
+first item and ignored; it never stops the menu.
+
+### Prefix keys
 
 Suggested `~/.config/herdr/config.toml` (back it up first, then run `herdr
 config check` and reload with prefix+shift+r). These keys do not collide

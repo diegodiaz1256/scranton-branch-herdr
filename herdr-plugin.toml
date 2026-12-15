@@ -332,6 +332,14 @@ title = "Deliverable"
 placement = "split"
 command = ["./bin/sb", "view"]
 
+# The quick menu's shell items: their command in the agent's folder (its
+# values in the environment, never on the command line), then a shell.
+[[panes]]
+id = "shell"
+title = "Shell"
+placement = "split"
+command = ["./bin/sb", "shell"]
+
 # Office: launcher and Office: keys (Alt+X, Alt+K once `sb keys install`
 # bound them).
 [[panes]]
