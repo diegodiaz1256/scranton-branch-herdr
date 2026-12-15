@@ -1418,6 +1418,7 @@ func (m *tuiModel) paletteItems() []menuItem {
 		}},
 		menuItem{"Runs and proposals waiting for you", "V", func(m *tuiModel) tea.Cmd { m.setNav(navSecrets); m.setVaultTab(vtRequests); return nil }},
 		menuItem{"Stop every agent", "x", func(m *tuiModel) tea.Cmd { return m.globalKey("x") }},
+		menuItem{"Closing time: agents save their work, then the office closes", "", func(m *tuiModel) tea.Cmd { return m.closingTime() }},
 		menuItem{"Keys and help", "?", func(m *tuiModel) tea.Cmd { m.modal = newText("Keys", helpText()); return nil }},
 		menuItem{"Quit", "q", func(m *tuiModel) tea.Cmd { return tea.Quit }},
 	)

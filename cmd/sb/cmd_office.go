@@ -24,7 +24,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | rename <old> <new> [--close] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -87,7 +87,19 @@ func cmdOffice(args []string) error {
 		return nil
 	case "rename":
 		return cmdOfficeRename(c, args)
+	case "graceful":
+		_, h, err := openHive()
+		if err != nil {
+			return err
+		}
+		return cmdOfficeGraceful(h, args)
 	case "close":
+		cancel := slices.Contains(args, "--cancel")
+		args = slices.DeleteFunc(args, func(a string) bool { return a == "--cancel" })
+		mode, args, err := parseClose("office close", args)
+		if err != nil {
+			return err
+		}
 		var root string
 		if len(args) > 0 {
 			if !hive.OfficeExists(s, args[0]) {
@@ -102,6 +114,12 @@ func cmdOffice(args []string) error {
 			root = r
 		}
 		h := &hive.Hive{Root: root}
+		if cancel {
+			return cancelClosing(c, h)
+		}
+		if mode.gracefulFor(h) {
+			return gracefulClose(c, h, mode.timeout, false)
+		}
 		stopped, err := office.CloseOffice(c, h)
 		if err != nil {
 			return err

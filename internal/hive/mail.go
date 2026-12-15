@@ -200,6 +200,10 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 	}
 	var delivered []string
 	for _, t := range targets {
+		if t == ClosingTime {
+			delivered = append(delivered, t) // an ACK: sb reads it from .sent
+			continue
+		}
 		if h.Deliver(m, t) {
 			delivered = append(delivered, t)
 			continue
@@ -264,8 +268,8 @@ func (h *Hive) enforceReply(m *Message, god string) bool {
 		return true
 	}
 	want := orig.From
-	if want == Scheduler {
-		want = "god" // a scheduled run is answered to the orchestrator
+	if want == Scheduler || want == Trigger {
+		want = "god" // a scheduled run or a trigger is answered to the orchestrator
 	}
 	if m.To != want {
 		wrote := m.To
@@ -276,7 +280,7 @@ func (h *Hive) enforceReply(m *Message, god string) bool {
 		}
 	}
 	godish := func(s string) bool { return s == god || s == "god" || s == "human" }
-	if Terminal(m.Act) && !godish(m.From) && !godish(want) {
+	if Terminal(m.Act) && !godish(m.From) && !godish(want) && want != ClosingTime {
 		m.Cc = appendUniq(m.Cc, "god")
 	}
 	return true
