@@ -43,6 +43,7 @@ import (
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/mcp"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // hello is the bridge's first line.
@@ -158,6 +159,11 @@ func (g *Gateway) handle(conn net.Conn) {
 		return
 	}
 	c, ok := all[hi.Connector]
+	if why := policy.ConnectorOK(g.H, agent, hi.Connector); ok && why != "" {
+		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "allowed": false, "why": "policy"})
+		refuse(fmt.Sprintf("connector %q refused by the sensitivity policy: %s", hi.Connector, why))
+		return
+	}
 	if !ok || !c.Allowed(agent) || c.Kind() == "rest" {
 		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "allowed": false, "why": "not granted"})
 		refuse(fmt.Sprintf("connector %q is not granted to %s", hi.Connector, agent))
@@ -177,7 +183,7 @@ func (g *Gateway) handle(conn net.Conn) {
 		}
 		now, err := office.LoadConnectors(g.H)
 		c, ok := now[hi.Connector]
-		return err == nil && ok && c.Allowed(agent)
+		return err == nil && ok && c.Allowed(agent) && policy.ConnectorOK(g.H, agent, hi.Connector) == ""
 	}
 	g.log(map[string]any{"agent": agent, "connector": hi.Connector, "event": "open"})
 	writeLine(conn, map[string]any{"ok": true})

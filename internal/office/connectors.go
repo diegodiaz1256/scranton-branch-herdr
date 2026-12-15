@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // Connector is one external service the office offers to its agents: an
@@ -481,8 +482,8 @@ func ConnectorServers(h *hive.Hive, agent, sbBin string) map[string]any {
 	}
 	gateway, rest := false, false
 	for id, c := range m {
-		if !c.Allowed(agent) || id == "sb" {
-			continue
+		if !c.Allowed(agent) || id == "sb" || policy.ConnectorOK(h, agent, id) != "" {
+			continue // not granted, or above its clearance (policy)
 		}
 		switch {
 		case c.Kind() == "rest":

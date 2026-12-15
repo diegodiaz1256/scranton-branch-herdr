@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // SecretVar is one secret or 1Password variable. Never its value.
@@ -340,6 +341,11 @@ func RunnerUsable(h *hive.Hive, r Runner, agent string) error {
 	if r.Disabled {
 		return errors.New("the human switched it off")
 	}
+	if agent != "" {
+		if why := policy.RunnerOK(h, agent, r.Name); why != "" {
+			return errors.New(why + " (sensitivity policy)")
+		}
+	}
 	for _, s := range r.Secrets {
 		v, ok := SecretByName(h, s)
 		switch {
@@ -347,6 +353,8 @@ func RunnerUsable(h *hive.Hive, r Runner, agent string) error {
 			return fmt.Errorf("its secret %s is not set", s)
 		case agent != "" && !v.For(agent):
 			return fmt.Errorf("its secret %s is not for %s", s, agent)
+		case agent != "" && policy.SecretOK(h, agent, s) != "":
+			return fmt.Errorf("its secret %s: %s (sensitivity policy)", s, policy.SecretOK(h, agent, s))
 		case v.Kind == "secret" && !HasSecretValue(h, s):
 			return fmt.Errorf("its secret %s has no value", s)
 		}

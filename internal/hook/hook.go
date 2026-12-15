@@ -24,6 +24,7 @@ import (
 
 	"scranton-branch-herdr/internal/guard"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // Env is what the hook reads from its environment (set on the agent's pane).
@@ -146,6 +147,9 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		}
 		return reply(map[string]any{})
 	case "PostToolUse", "UserPromptSubmit", "SessionStart":
+		if event == "PostToolUse" {
+			recordDeliverables(h, env, p)
+		}
 		// The breaker (cost) adds its note or stops the turn; the human's notes
 		// and the mail come from the context providers.
 		s := spend(h, env, event, p)
@@ -257,6 +261,9 @@ func PreToolUse(h *hive.Hive, env Env, tool string, input map[string]any, cwd st
 	if r := hiveWrite(g, tool, input, cwd, env.Home); r != "" {
 		return r
 	}
+	// Sensitivity zones: what was labelled above this agent's clearance after
+	// its start (a new deliverable, a label added since) is denied now too.
+	g.Policy.Deny = append(g.Policy.Deny, policy.DeniedFor(h, env.Agent)...)
 	if v := guard.Check(tool, input, g.Policy, env.Home, cwd); v != nil && v.Deny {
 		return v.Reason
 	}
@@ -425,4 +432,23 @@ func HumanSteer(h *hive.Hive, agent, event string) string {
 		h.Log(map[string]any{"kind": "human-steer-delivered", "agent": agent, "n": len(s)})
 	}
 	return hive.SteerText(s)
+}
+
+// recordDeliverables labels the research/ folders a write touched with the
+// writer's clearance (policy deliverable labels).
+func recordDeliverables(h *hive.Hive, env Env, p map[string]any) {
+	tool, _ := p["tool_name"].(string)
+	input, _ := p["tool_input"].(map[string]any)
+	cwd, _ := p["cwd"].(string)
+	paths := guard.WrittenPathsOf(tool, input)
+	if shellTools[strings.ToLower(tool)] {
+		cmd, _ := input["command"].(string)
+		paths = append(paths, guard.ShellWrittenPaths(cmd)...)
+	}
+	for _, w := range paths {
+		abs := guard.ResolveFor(w, cwd, env.Home)
+		if guard.Within(abs, filepath.Join(h.Root, "research")) {
+			policy.RecordDeliverable(h, env.Agent, abs)
+		}
+	}
 }

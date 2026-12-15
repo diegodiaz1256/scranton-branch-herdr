@@ -208,6 +208,7 @@ func RecordDeliverable(h *hive.Hive, agent, path string) {
 	}
 	m[topic] = lv
 	_ = writeJSON(deliverablesPath(h), m)
+	WriteView(h)
 }
 
 // LabelDeliverable sets a deliverable folder's level by hand (the human).
@@ -222,7 +223,9 @@ func LabelDeliverable(h *hive.Hive, p *Policy, topic, level string) error {
 	defer h.Lock("policy-deliv")()
 	m := loadDeliverables(h)
 	m[topic] = level
-	return writeJSON(deliverablesPath(h), m)
+	err := writeJSON(deliverablesPath(h), m)
+	WriteView(h)
+	return err
 }
 
 // HiddenDeliverables lists the research folders above level.

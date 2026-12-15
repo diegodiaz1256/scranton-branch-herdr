@@ -470,3 +470,74 @@ func TestPromptBlock(t *testing.T) {
 		t.Fatal("no policy, no block")
 	}
 }
+
+func TestMemoryFilter(t *testing.T) {
+	h, _ := setup(t)
+	topic := filepath.Join(h.Root, "research", "plan")
+	_ = os.MkdirAll(topic, 0o755)
+	RecordDeliverable(h, "rest", filepath.Join(topic, "x.md"))
+	pub := MemoryFilter(h, "pub")
+	rest := MemoryFilter(h, "rest")
+	if pub == nil || rest == nil {
+		t.Fatal("no view written")
+	}
+	if pub("rest", "memory.db") || !pub("pub", "memory.db") || !rest("pub", "memory.db") {
+		t.Fatal("remembered items by author clearance")
+	}
+	if pub("", "research/plan/x.md") || !rest("", "research/plan/x.md") {
+		t.Fatal("deliverable by label")
+	}
+	if pub("", "agents/rest/memory.md") || !pub("", "agents/pub/memory.md") {
+		t.Fatal("memory.md by owner clearance")
+	}
+	if SeesEverything(h, "pub") || !SeesEverything(h, "rest") {
+		t.Fatal("digest rule")
+	}
+	if MemoryFilter(office(t, "q"), "q") != nil {
+		t.Fatal("no policy, no filter")
+	}
+}
+
+func TestPolicyChangeNotifiesOnlyWhatChangedForThem(t *testing.T) {
+	h, p := setup(t)
+	// pub was started (a launch spec and its prompt on record); conf never was.
+	_ = os.MkdirAll(filepath.Join(h.Root, ".launch"), 0o755)
+	_ = os.WriteFile(filepath.Join(h.Root, ".launch", "pub.json"), []byte("{}"), 0o644)
+	NoteStart(h, "pub", PromptBlock(h, "pub"))
+	count := func(a string) int {
+		n := 0
+		for _, m := range h.Pending(a) {
+			if strings.Contains(m.Subject, "sensitivity policy changed") {
+				n++
+			}
+		}
+		return n
+	}
+	before := count("pub")
+	// Somebody else's clearance changes: the roster line, not pub's policy.
+	_ = SetClearance(h, p, "conf", "restricted", "t")
+	if count("pub") != before {
+		t.Fatal("pub told about somebody else's clearance")
+	}
+	// Its own level's text changes: told, in full.
+	q, _ := Load(h)
+	q.Levels[0].Prompt = "Public means public."
+	if _, err := Save(h, q, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if count("pub") != before+1 {
+		t.Fatalf("pub not told: %d", count("pub"))
+	}
+	var body string
+	for _, m := range h.Pending("pub") {
+		if strings.Contains(m.Subject, "changed") {
+			body = m.Body
+		}
+	}
+	if !strings.Contains(body, "Public means public.") {
+		t.Fatal(body)
+	}
+	if count("conf") != 0 {
+		t.Fatal("an agent that never started was told")
+	}
+}

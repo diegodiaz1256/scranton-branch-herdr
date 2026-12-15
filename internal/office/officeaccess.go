@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // WebID is the gateway's web service (web_fetch, web_search).
@@ -146,7 +147,7 @@ func WebToolsOn(kind, setting string) bool {
 // WebEnabled: agent has the office web tools now (its launch spec).
 func WebEnabled(h *hive.Hive, agent string) bool {
 	s, err := LoadSpec(h, agent)
-	return err == nil && WebToolsOn(s.Kind, s.Opts.Web)
+	return err == nil && WebToolsOn(s.Kind, s.Opts.Web) && !policy.WebDenied(h, agent)
 }
 
 // SSHEnabled: SSH through the office is on for agent now.

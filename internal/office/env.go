@@ -26,6 +26,7 @@ import (
 	"syscall"
 
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // Backend is a model provider whose key the engines read from env vars.
@@ -201,7 +202,7 @@ func AgentEnv(h *hive.Hive, name, kind, model string) map[string]string {
 		secret[s.Name] = true
 	}
 	for _, v := range LoadEnv(h) {
-		if (len(v.Agents) == 0 || slices.Contains(v.Agents, name)) && !reservedEnv(v.Name) && !secret[v.Name] {
+		if (len(v.Agents) == 0 || slices.Contains(v.Agents, name)) && !reservedEnv(v.Name) && !secret[v.Name] && policy.SecretLabelledAbove(h, name, v.Name) == "" {
 			out[v.Name] = v.Value
 		}
 	}

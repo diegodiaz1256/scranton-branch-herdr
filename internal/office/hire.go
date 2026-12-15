@@ -16,6 +16,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 	"scranton-branch-herdr/internal/sandbox"
 )
 
@@ -447,6 +448,18 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "no-sandbox"})
 		return nil, err
 	}
+	// Sensitivity zones (internal/policy): the engine, model, endpoint, sandbox
+	// and folders must satisfy the agent's clearance, or it does not start.
+	if err := checkPolicyLaunch(h, o, cwd, mode); err != nil {
+		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "policy"})
+		return nil, err
+	}
+	if policy.WebDenied(h, o.Name) {
+		o.Web = WebOff
+		if o.Kind == "claude" {
+			o.Blocked = append(append([]string{}, o.Blocked...), "WebFetch", "WebSearch")
+		}
+	}
 	// Everything the CLI auto-loads from the agent's folder is rewritten
 	// from scratch on every start: nothing pre-staged there survives.
 	if err := WipeControls(h.AgentDir(o.Name)); err != nil {
@@ -487,7 +500,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			"contained": true,
 			"home":      home,
 			"controls":  append(append([]string{}, patterns...), gitReadOnly...),
-			"deny":      []string{SecretsDir(h)},
+			"deny":      append([]string{SecretsDir(h)}, policy.DeniedFor(h, o.Name)...),
 			"vars":      map[string]string{"TMPDIR": tmp, "TEMP": tmp, "TMP": tmp},
 		},
 		Sandboxed:    mode != "none",
@@ -505,6 +518,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		fence = fmt.Sprintf("FOLDERS: you may write only in %s, your hive folder and %s (god also board.md and tasks.json). Reading elsewhere is fine. The human let your shell run without an OS sandbox: it can reach the whole disk and network, so be careful with it and keep to your folders; a tool guard still fences your file tools and the office's control files.", strings.Join(append([]string{cwd}, extra...), ", "), filepath.Join(h.Root, "research"))
 	}
 	prompt := oneLine(h.SystemPrompt(role, fence))
+	if pb := policy.PromptBlock(h, o.Name); pb != "" {
+		prompt = oneLine(prompt + " " + pb)
+		policy.NoteStart(h, o.Name, pb)
+	}
 
 	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
 	// Skills (skills.go): synced on every start, placed per engine.
@@ -531,6 +548,14 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	hiddenDirs = append(hiddenDirs, DockerDesktopWSLDir)
 	for _, other := range otherAgentDirs(h, o.Name) {
 		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
+	}
+	// Folders, files and deliverables labelled above its clearance.
+	for _, d := range policy.DeniedFor(h, o.Name) {
+		if st, err := os.Stat(d); err == nil && !st.IsDir() {
+			hiddenFiles = append(hiddenFiles, d)
+		} else {
+			hiddenDirs = append(hiddenDirs, d)
+		}
 	}
 
 	switch o.Kind {

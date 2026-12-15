@@ -143,7 +143,7 @@ func CheckLaunch(h *hive.Hive, in LaunchInfo) error {
 	if p.Rank(lv) > 0 && (in.Sandbox == "none" || in.Sandbox == "off") {
 		errs = append(errs, "an agent cleared above "+p.Lowest()+" must run inside an OS sandbox (not --unsafe-no-sandbox, not \"run without sandbox\")")
 	}
-	if l := p.Level(lv); l != nil && l.Gateway.Required {
+	if l := p.Level(lv); l != nil && l.Gateway.Required && in.Endpoint.Kind != "local" {
 		if err := GatewaySupported(in.Engine, in.Endpoint); err != nil {
 			errs = append(errs, "level "+lv+" requires the AI gateway: "+err.Error())
 		}
@@ -287,4 +287,18 @@ func ReadablePath(h *hive.Hive, agent, path string) bool {
 		}
 	}
 	return true
+}
+
+// SecretLabelledAbove is SecretOK only for a name the policy labels
+// explicitly: office variables (provider keys, PATH-like settings) are not
+// "unlabelled secrets" and keep working under the default label.
+func SecretLabelledAbove(h *hive.Hive, agent, name string) string {
+	p, _ := Load(h)
+	if p == nil {
+		return ""
+	}
+	if _, ok := p.Labels.Secrets[name]; !ok {
+		return ""
+	}
+	return SecretOK(h, agent, name)
 }

@@ -61,14 +61,22 @@ func Load(h *hive.Hive) (*Policy, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 	if c, ok := cache[path]; ok && c.mod.Equal(st.ModTime()) && c.size == st.Size() {
-		return c.p, nil
+		return clone(c.p), nil
 	}
 	p, err := ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	cache[path] = cached{st.ModTime(), st.Size(), p}
-	return p, nil
+	return clone(p), nil
+}
+
+// clone: callers edit what they Load; the cache must not change under them.
+func clone(p *Policy) *Policy {
+	var c Policy
+	b, _ := json.Marshal(p)
+	_ = json.Unmarshal(b, &c)
+	return &c
 }
 
 // Active: the office has a policy.
@@ -122,6 +130,8 @@ func Save(h *hive.Hive, p *Policy, who string) ([]string, error) {
 	paths := DiffPaths(old, &cp)
 	Audit(h, map[string]any{"kind": "policy-change", "version": cp.Version, "by": who, "changed": paths})
 	h.Log(map[string]any{"kind": "policy-change", "version": cp.Version, "by": who, "changes": len(diff)})
+	WriteView(h)
+	notifyChanged(h)
 	for _, f := range AfterChange {
 		f(h)
 	}
@@ -224,6 +234,8 @@ func SetClearance(h *hive.Hive, p *Policy, agent, level, who string) error {
 	}
 	Audit(h, map[string]any{"kind": "clearance", "agent": agent, "from": prev, "to": level, "by": who})
 	h.Log(map[string]any{"kind": "clearance", "agent": agent, "from": prev, "to": level, "by": who})
+	WriteView(h)
+	notifyChanged(h)
 	for _, f := range AfterChange {
 		f(h)
 	}

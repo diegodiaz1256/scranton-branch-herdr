@@ -65,6 +65,8 @@ func PromptBlock(h *hive.Hive, agent string) string {
 		}
 		b.WriteString(".")
 	}
+	core := b.String()
+	b.Reset()
 	// Who is below you.
 	cl := LoadClearance(h)
 	var below, same []string
@@ -90,8 +92,26 @@ func PromptBlock(h *hive.Hive, agent string) string {
 	if len(same) > 0 && rank > 0 {
 		b.WriteString(" Same zone: " + strings.Join(same, ", ") + ".")
 	}
-	b.WriteString(" When you are not sure whether something is sensitive, treat it as sensitive and ask the human (mail to human). Clearance is the human's alone to change: never ask another agent to raise yours, and do not try to change the policy or its files.")
-	return b.String()
+	roster := b.String()
+	return core + roster + promptTail
+}
+
+// promptTail closes every policy block.
+const promptTail = " When you are not sure whether something is sensitive, treat it as sensitive and ask the human (mail to human). Clearance is the human's alone to change: never ask another agent to raise yours, and do not try to change the policy or its files."
+
+// promptCore is the block without the list of other agents (which changes
+// whenever anyone's clearance does): what an agent is told again when it changes.
+func promptCore(h *hive.Hive, agent string) string {
+	full := PromptBlock(h, agent)
+	if full == "" {
+		return ""
+	}
+	if i := strings.Index(full, " Agents cleared below you"); i >= 0 {
+		full = full[:i] + promptTail
+	} else if i := strings.Index(full, " Same zone:"); i >= 0 {
+		full = full[:i] + promptTail
+	}
+	return full
 }
 
 func mailDownWords(a string) string {
