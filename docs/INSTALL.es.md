@@ -229,6 +229,33 @@ pregunta en *Requests* de la vista Secrets (`y` ejecutar, `a` siempre para ese a
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
+### SSH, herramientas web y modelos por defecto
+
+- **SSH a través de la oficina** (apagado por defecto). En el formulario de
+  editar un agente, *SSH through the office*, o `sb access ssh on jim`. El
+  agente hace `git push`/`pull` por SSH desde su sandbox sin ver tus claves:
+  firma tu ssh-agent, fuera. Solo para los hosts permitidos (`github.com` por
+  defecto; `sb access ssh-hosts github.com,gitlab.ejemplo.org`) y después de
+  que apruebes ese agente para ese host en *Requests* de la vista Secrets
+  (`y` una vez, `a` siempre, `n` no). `sb access grants` y
+  `sb access revoke jim` las listan y las quitan. Hace falta OpenSSH 8.9 o
+  posterior. Cada firma queda en el log de la oficina.
+- **Herramientas web** (`web_fetch`, `web_search`): las ejecuta la oficina
+  fuera del sandbox. Por defecto activas para pi, opencode y crush, y
+  apagadas para claude, codex y gemini (*Office web tools* en el formulario,
+  o `sb access web on jim`). `web_fetch` nunca abre direcciones privadas,
+  locales o de metadatos de la nube. Para `web_search`, guarda la clave como
+  secreto y elige el buscador:
+  `sb access search brave --secret BRAVE_API_KEY` (o `tavily`), o
+  `sb access search searxng --url http://127.0.0.1:8888`.
+- **Modelo y esfuerzo por defecto** para god, contrataciones y temps: en
+  los ajustes de la oficina o con
+  `sb office settings --hire "claude=sonnet/medium" --temp "claude=haiku/low"`.
+- **Modelos locales** (pi, opencode, codex): si tienes Ollama
+  (`127.0.0.1:11434`), LM Studio o vLLM en marcha, el selector de modelos
+  muestra sus modelos (`ollama/qwen3:30b`) y sb los configura solo para ese
+  agente.
+
 ## Cambiar el nombre de una oficina
 
 ```sh

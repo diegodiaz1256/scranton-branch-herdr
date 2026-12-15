@@ -772,6 +772,61 @@ never hold a value.
   environment (an agent could print it): use a plain variable (Setup →
   Variables) for what is not secret.
 
+## Office access: SSH, web tools, default models
+
+**SSH through the office** (off by default; per agent: *SSH through the
+office* in its edit form, or `sb access ssh on jim`). The agent's supervisor
+serves it an ssh-agent socket as `SSH_AUTH_SOCK`; `git push`/`pull` over SSH
+work inside the sandbox, and the keys stay with your own ssh-agent outside
+it (the real socket is hidden from the agent). The relay lists your public
+keys and signs only:
+
+- a sign-in to an allowed host (`github.com` by default;
+  `sb access ssh-hosts github.com,gitlab.example.org`). The host comes from
+  OpenSSH's session binding (OpenSSH 8.9+), checked against the server's
+  signature and the host's known keys (your `~/.ssh/known_hosts`, plus
+  GitHub's published keys); an older ssh, agent forwarding, git commit
+  signing and any other use are refused;
+- after you approve that agent for that host: a herdr toast and a request
+  in the Secrets view (`y` once, `a` always, `n` no), or
+  `sb runner approve ID [--always]`. `sb access grants` lists them,
+  `sb access revoke jim [host]` takes them back.
+
+Adding, removing or locking keys is never relayed, and only the agent's own
+processes may use its socket. Every signature (agent, host, key fingerprint,
+allowed or why not) is in the office log. Claude Code agents: on Linux its
+sandbox can only allow all unix sockets (`allowAllUnixSockets`), so that is
+set for an agent with SSH on; its network proxy may still keep plain `ssh`
+from reaching port 22 (then use HTTPS remotes or a bwrap engine).
+
+**Office web tools** (`web_fetch {url}`, `web_search {query}`): run by the
+office's gateway, outside the sandbox. On by default for engines without
+web tools of their own (pi, opencode, crush), off for the others unless you
+turn them on (*Office web tools* in the edit form, or
+`sb access web on jim`). `web_fetch` reads one public page as text (http and
+https only, 4 MB read, 100 KB of text, 20 s); it never connects to a
+private, loopback, link-local or cloud metadata address, also not after a
+redirect or a DNS answer that changes, and uses no proxy. `web_search` needs
+a backend: `sb access search brave --secret BRAVE_API_KEY` (or `tavily`;
+the key is a vault secret, `sb secret set`), or
+`sb access search searxng --url http://127.0.0.1:8888`. Every fetch (URL
+without its query, status, size) and search is in the gateway log.
+`sb access` shows all of it per agent.
+
+**Default model and effort per kind of agent**: in Setup → office settings
+(*Default model, god / hires / temps*) or
+`sb office settings --hire "claude=sonnet/medium, codex=gpt-6-terra/high" --temp "claude=haiku/low"`.
+`engine=model/effort`, per engine; applied when an agent is created without
+its own model or effort, never to one that exists.
+
+**Local models** (pi, opencode, codex): the model picker lists what a local
+Ollama (`127.0.0.1:11434`), LM Studio (`:1234`) or vLLM (`:8000`) serves, as
+`ollama/qwen3:30b`. Picking one writes that server into the agent's own
+engine config only (pi `models.json`, opencode `OPENCODE_CONFIG`, codex
+`-c model_providers…`). The sandbox shares the machine's network, so it
+reaches the local server as is. Other ports: `SB_OLLAMA_URL`,
+`SB_LMSTUDIO_URL`, `SB_VLLM_URL`.
+
 ## Skills
 
 Agent skills (folders with a `SKILL.md`), as in Scranton Branch. The
