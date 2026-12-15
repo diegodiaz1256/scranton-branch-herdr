@@ -226,6 +226,19 @@ cuáles hay que volver a poner), las sesiones de los agentes (empiezan una
 nueva) ni el código del proyecto: clónalo aparte. El archivo contiene el
 correo y la memoria de la oficina; trátalo como privado.
 
+Si la oficina es muy grande, la importación no se para: deja fuera cada
+archivo de más de 32 MiB, y los que ya no caben en 256 MiB en total
+(primero entran agentes, correo, tablero y tareas, y la investigación
+al final). Al terminar lista lo que dejó fuera (ruta, tamaño y motivo).
+`--include-large` lo trae todo, sea cual sea su tamaño, y
+`--no-research` deja fuera toda la carpeta de investigación.
+
+Desde la app también se traen sus APIs REST (por ejemplo un Jira) como
+conectores REST, con su URL, su autenticación y qué agentes las usan. La
+app guarda sus claves cifradas con el almacén de claves del sistema, y
+solo ella puede leerlas. Por eso cada API llega como «necesita su clave»:
+ponla con `sb connectors edit <id> --token TOKEN`.
+
 ## Opcional: buscar en la memoria por significado
 
 Sin esto, la búsqueda es por palabras. Lo más fácil es hacerlo desde el

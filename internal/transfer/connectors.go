@@ -7,7 +7,9 @@ package transfer
 
 import (
 	"fmt"
+	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -156,6 +158,12 @@ func importConnectors(cs []Connector, rename func(string) string, warn func(stri
 		}
 		oc := office.Connector{Preset: c.Preset, Command: c.Command, Args: c.Args, URL: c.URL, Type: c.Type, Note: c.Note,
 			Secret: c.Secret, UVOverrides: c.UVOverrides}
+		if oc.URL == "" && oc.Command != "" {
+			if cmd, args, how := localCommand(oc.Command, oc.Args); how != "" {
+				warn("connector %s: %s (was: %s)", c.ID, how, strings.Join(append([]string{oc.Command}, oc.Args...), " "))
+				oc.Command, oc.Args = cmd, args
+			}
+		}
 		for _, a := range c.Agents {
 			oc.Agents = append(oc.Agents, rename(a))
 		}
@@ -201,9 +209,119 @@ func importConnectors(cs []Connector, rename func(string) string, warn func(stri
 			}
 		}
 		if len(missing) > 0 {
-			warn("connector %s needs secrets set here: %s (%s)", c.ID, strings.Join(missing, ", "), fmt.Sprintf("sb connectors edit %s --set KEY=VALUE", c.ID))
+			how := fmt.Sprintf("sb connectors edit %s --set KEY=VALUE", c.ID)
+			if len(missing) == 1 && missing[0] == "its key" {
+				how = fmt.Sprintf("sb connectors edit %s --token TOKEN", c.ID)
+			}
+			warn("connector %s needs secrets set here: %s (%s)", c.ID, strings.Join(missing, ", "), how)
 		}
 		out[c.ID] = oc
+	}
+	return out
+}
+
+// localCommand makes a stdio connector's command line one this machine
+// runs, and says what it changed ("" when nothing). The app may have kept
+// it in a shape only Windows (or a shell) reads:
+//
+//	cmd /c npx caveman-shrink npx server ...  the command is after the wrapper
+//	"npx caveman-shrink npx server", no args  one string: split it
+//	npx.cmd, C:\Users\me\dir                 Windows names and paths
+//
+// Every argument after the wrapper is kept, in order: a wrapper server
+// such as caveman-shrink takes the server it wraps as its arguments.
+func localCommand(cmd string, args []string) (string, []string, string) {
+	if runtime.GOOS == "windows" {
+		return cmd, args, ""
+	}
+	var how []string
+	if len(args) == 0 && strings.ContainsAny(strings.TrimSpace(cmd), " \t") {
+		if _, err := os.Stat(localPath(cmd)); err != nil {
+			if f := splitCommandLine(cmd); len(f) > 1 {
+				cmd, args = f[0], f[1:]
+				how = append(how, "its command line was one string, split")
+			}
+		}
+	}
+	base := strings.ToLower(cmd)
+	if i := strings.LastIndexAny(base, `\/`); i >= 0 {
+		base = base[i+1:]
+	}
+	if (base == "cmd" || base == "cmd.exe") && len(args) > 0 {
+		i := 0
+		for i < len(args) && strings.HasPrefix(args[i], "/") && len(args[i]) == 2 && strings.ContainsRune("cCkKsSqQdD", rune(args[i][1])) {
+			i++
+		}
+		if i > 0 && i < len(args) {
+			rest := args[i:]
+			if len(rest) == 1 {
+				rest = splitCommandLine(rest[0])
+			}
+			if len(rest) > 0 {
+				cmd, args = rest[0], append([]string{}, rest[1:]...)
+				how = append(how, "the Windows cmd /c wrapper was removed")
+			}
+		}
+	}
+	if IsWindowsPath(cmd) {
+		cmd = localPath(cmd)
+		how = append(how, "Windows paths mapped to this machine")
+	}
+	if !strings.ContainsAny(cmd, "/") { // a bare npx.cmd never runs here
+		low := strings.ToLower(cmd)
+		for _, ext := range []string{".cmd", ".exe", ".bat"} {
+			if strings.HasSuffix(low, ext) {
+				cmd = cmd[:len(cmd)-len(ext)]
+				how = append(how, "the Windows "+ext+" suffix was dropped")
+				break
+			}
+		}
+	}
+	mapped := false
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = a
+		if IsWindowsPath(a) {
+			out[i] = localPath(a)
+			mapped = true
+		}
+	}
+	if mapped && !strings.Contains(strings.Join(how, ","), "Windows paths") {
+		how = append(how, "Windows paths mapped to this machine")
+	}
+	return cmd, out, strings.Join(how, "; ")
+}
+
+// splitCommandLine splits a command line on blanks, honouring "double" and
+// 'single' quotes.
+func splitCommandLine(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	in := false
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote, in = r, true
+		case r == ' ' || r == '\t':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if in {
+		out = append(out, cur.String())
 	}
 	return out
 }

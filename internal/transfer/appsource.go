@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"scranton-branch-herdr/internal/office"
 )
 
 // AppNames are the folder names the app's userData has had.
@@ -112,7 +114,24 @@ type appConfig struct {
 		Enabled       bool              `json:"enabled"`
 		Agents        []string          `json:"agents"`
 	} `json:"customMcp"`
-	EnvVars []struct {
+	// REST APIs (Connections -> REST APIs, src/shared/integrations.ts):
+	// metadata only; the key is in integration-secrets.json, encrypted with
+	// the OS key store (Electron safeStorage), which only the app can read.
+	Integrations []struct {
+		ID         string `json:"id"`
+		Label      string `json:"label"`
+		Kind       string `json:"kind"` // github | custom-rest
+		BaseURL    string `json:"baseUrl"`
+		AuthType   string `json:"authType"` // none | bearer | header | github
+		AuthHeader string `json:"authHeader"`
+		SecretRef  string `json:"secretRef"`
+		Enabled    bool   `json:"enabled"`
+	} `json:"integrations"`
+	IntegrationScopes map[string][]string `json:"integrationScopes"` // id -> agent ids (absent: everyone)
+	IntegrationPolicy map[string]string   `json:"integrationPolicy"` // id -> none | read | readwrite (absent: read)
+	ConnectionScopes  map[string][]string `json:"connectionScopes"`
+	ConnectionPolicy  map[string]string   `json:"connectionPolicy"`
+	EnvVars           []struct {
 		Name  string `json:"name"`
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
@@ -241,6 +260,12 @@ func readRoster(p string) map[string]appCard {
 	return out
 }
 
+// notSecretKey: keys that sound like a secret but describe one (authType:
+// "github", authHeader: "X-Api-Token", secretRef: "int:jira"). Their
+// values are ordinary words: scrubbing them would cut them out of every
+// file (an id "github", a command, a note).
+var notSecretKey = regexp.MustCompile(`(?i)(type|kind|mode|header|ref|label|name|names|id|ids|url|policy|scopes?|caps?|provider|model)$`)
+
 // secretLooking collects string values under secret-sounding keys.
 func secretLooking(v any, key string, red *Redactor, depth int) {
 	if depth > 8 {
@@ -248,7 +273,7 @@ func secretLooking(v any, key string, red *Redactor, depth int) {
 	}
 	switch x := v.(type) {
 	case string:
-		if secretName.MatchString(key) {
+		if secretName.MatchString(key) && !notSecretKey.MatchString(key) {
 			red.Add(x)
 		}
 	case []any:
@@ -267,15 +292,23 @@ func secretLooking(v any, key string, red *Redactor, depth int) {
 // ExportAppOffice writes the app's office (as found on disk) to w, in the
 // same format the app's own export writes. Read only.
 func ExportAppOffice(o AppOffice, w io.Writer, version string) (*Manifest, []string, error) {
-	b := appBundle(o, version)
-	if err := b.write(w); err != nil {
+	b, err := exportApp(o, w, version, ImportOpts{})
+	for _, s := range b.skipped {
+		b.warn("left out for its size: %s", s)
+	}
+	if err != nil {
 		return nil, b.warnings, err
 	}
 	return &b.m, b.warnings, nil
 }
 
-func appBundle(o AppOffice, version string) *bundle {
-	b := &bundle{}
+func exportApp(o AppOffice, w io.Writer, version string, opts ImportOpts) (*bundle, error) {
+	b := appBundle(o, version, opts)
+	return b, b.write(w)
+}
+
+func appBundle(o AppOffice, version string, opts ImportOpts) *bundle {
+	b := &bundle{lim: opts.limits()}
 	c, generic, err := readAppConfig(o.Profile)
 	if err != nil {
 		c = &appConfig{}
@@ -340,53 +373,7 @@ func appBundle(o AppOffice, version string) *bundle {
 		b.addAgentFiles(id, filepath.Join(hiveDir, "agents", id))
 	}
 	need := map[string]bool{}
-	for _, m := range c.CustomMcp {
-		for _, v := range m.Env {
-			b.red.Add(v)
-		}
-		for _, v := range m.Headers {
-			b.red.Add(v)
-		}
-	}
-	for _, m := range c.CustomMcp {
-		if !m.Enabled {
-			continue
-		}
-		id := firstNonEmpty(Slug(m.Name), m.ID)
-		e := Connector{ID: id, Type: m.Transport.Kind, Command: m.Transport.Command, Args: SafeArgs(m.Transport.Args, &b.red), URL: SafeURL(m.Transport.URL), Agents: m.Agents}
-		names := map[string]bool{}
-		for k := range m.Env {
-			names[k] = true
-		}
-		for _, k := range m.SecretEnv {
-			names[k] = true
-		}
-		for k := range names {
-			e.EnvNames = append(e.EnvNames, k)
-			if v := m.Env[k]; strings.HasPrefix(v, "op://") {
-				if e.Refs == nil {
-					e.Refs = map[string]string{}
-				}
-				e.Refs[k] = v
-			} else {
-				need[k] = true
-			}
-		}
-		hn := map[string]bool{}
-		for k := range m.Headers {
-			hn[k] = true
-		}
-		for _, k := range m.SecretHeaders {
-			hn[k] = true
-		}
-		for k := range hn {
-			e.HeaderNames = append(e.HeaderNames, k)
-			need[k] = true
-		}
-		sort.Strings(e.EnvNames)
-		sort.Strings(e.HeaderNames)
-		b.m.Connectors = append(b.m.Connectors, e)
-	}
+	b.m.Connectors = appConnectors(c, &b.red, need, b.warn)
 	for _, v := range c.EnvVars {
 		if v.Kind == "secret" {
 			need[v.Name] = true
@@ -397,7 +384,11 @@ func appBundle(o AppOffice, version string) *bundle {
 	}
 	b.addFile("hive/board.md", filepath.Join(hiveDir, "board.md"))
 	b.addFile("hive/tasks.json", filepath.Join(hiveDir, "tasks.json"))
-	b.addTree("hive/research", filepath.Join(hiveDir, "research"))
+	if opts.NoResearch {
+		b.m.Notes = append(b.m.Notes, "hive/research was left out (--no-research).")
+	} else {
+		b.addTree("hive/research", filepath.Join(hiveDir, "research"))
+	}
 	b.m.Skills = readSkills(filepath.Join(hiveDir, "skills", "office.json"))
 	b.m.Cost = ledgerCost(filepath.Join(hiveDir, "cost-ledger.jsonl"))
 	b.m.Memory.Kind = "none"
@@ -478,13 +469,170 @@ func ImportAppOffice(o AppOffice, opts ImportOpts, version string) (*ImportResul
 		return nil, nil, err
 	}
 	defer os.Remove(tmp.Name())
-	_, warns, err := ExportAppOffice(o, tmp, version)
+	b, err := exportApp(o, tmp, version, opts)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return nil, warns, err
+		return nil, b.warnings, err
 	}
-	res, err := ImportFile(tmp.Name(), opts)
-	return res, warns, err
+	// The file is our own, written just now: only its members' limits
+	// apply, not the stored size a file from elsewhere may have.
+	lim := opts.limits()
+	lim.archive = max(lim.archive, lim.total+lim.total/8+(16<<20))
+	res, err := importFile(tmp.Name(), opts, lim)
+	if res != nil {
+		res.Skipped = append(b.skipped, res.Skipped...)
+	}
+	return res, b.warnings, err
+}
+
+// appConnectors turns the app's own MCP servers (customMcp) and REST APIs
+// (integrations) into the file's connectors. In customMcp, env and headers
+// hold the values that are NOT secret (kept); secretEnv and secretHeaders
+// name the ones in the app's encrypted store (set again here). A REST
+// API's key is in that store too: it comes as "needs its key".
+func appConnectors(c *appConfig, red *Redactor, need map[string]bool, warn func(string, ...any)) []Connector {
+	for _, m := range c.CustomMcp {
+		for k, v := range m.Env {
+			if office.LooksSecret(k, v) {
+				red.Add(v)
+			}
+		}
+		for k, v := range m.Headers {
+			if office.LooksSecret(k, v) || strings.EqualFold(k, "authorization") {
+				red.Add(v)
+			}
+		}
+	}
+	var out []Connector
+	used := map[string]bool{}
+	for _, m := range c.CustomMcp {
+		if !m.Enabled {
+			warn("connector %s left out: it is turned off in the app", m.Name)
+			continue
+		}
+		id := firstNonEmpty(Slug(m.Name), m.ID)
+		used[id] = true
+		e := Connector{ID: id, Type: m.Transport.Kind, Command: m.Transport.Command, Args: SafeArgs(m.Transport.Args, red), URL: SafeURL(m.Transport.URL)}
+		if e.Type == "" {
+			e.Type = "stdio"
+			if e.URL != "" {
+				e.Type = "http"
+			}
+		}
+		agents := m.Agents
+		if len(agents) == 0 {
+			agents = c.ConnectionScopes[m.ID]
+		}
+		e.Agents, e.Access = appAccess(agents, c.ConnectionPolicy[m.ID])
+		secret := map[string]bool{}
+		for _, k := range m.SecretEnv {
+			secret[k] = true
+		}
+		for k, v := range m.Env {
+			e.EnvNames = append(e.EnvNames, k)
+			switch {
+			case isRef(v):
+				e.Refs = setKV(e.Refs, k, v)
+			case secret[k] || office.LooksSecret(k, v):
+				need[k] = true
+				e.Secret = append(e.Secret, k)
+			default:
+				e.Values = setKV(e.Values, k, red.Text(v))
+			}
+		}
+		for k := range secret {
+			if _, ok := m.Env[k]; !ok {
+				e.EnvNames = append(e.EnvNames, k)
+				e.Secret = append(e.Secret, k)
+				need[k] = true
+			}
+		}
+		secretH := map[string]bool{}
+		for _, k := range m.SecretHeaders {
+			secretH[k] = true
+		}
+		for k, v := range m.Headers {
+			e.HeaderNames = append(e.HeaderNames, k)
+			switch {
+			case isRef(v):
+				e.HeaderRefs = setKV(e.HeaderRefs, k, v)
+			case secretH[k] || office.LooksSecret(k, v) || strings.EqualFold(k, "authorization"):
+				need[k] = true
+				e.Secret = append(e.Secret, k)
+			default:
+				e.HeaderValues = setKV(e.HeaderValues, k, red.Text(v))
+			}
+		}
+		for k := range secretH {
+			if _, ok := m.Headers[k]; !ok {
+				e.HeaderNames = append(e.HeaderNames, k)
+				e.Secret = append(e.Secret, k)
+				need[k] = true
+			}
+		}
+		sort.Strings(e.EnvNames)
+		sort.Strings(e.HeaderNames)
+		e.Secret = uniqSorted(e.Secret)
+		out = append(out, e)
+	}
+	for _, it := range c.Integrations {
+		label := firstNonEmpty(it.Label, it.ID)
+		if !it.Enabled {
+			warn("REST API %s left out: it is turned off in the app", label)
+			continue
+		}
+		if it.BaseURL == "" {
+			warn("REST API %s left out: it has no base URL", label)
+			continue
+		}
+		id := it.ID
+		if !connIDRe.MatchString(id) {
+			id = Slug(label)
+		}
+		if used[id] {
+			id += "-api"
+		}
+		used[id] = true
+		auth := it.AuthType
+		if auth == "" {
+			auth = "bearer"
+		}
+		e := Connector{ID: id, Type: "rest", Note: label + " (a REST API from the app)",
+			Rest: &Rest{BaseURL: SafeURL(it.BaseURL), Auth: auth, AuthHeader: it.AuthHeader}}
+		lvl := c.IntegrationPolicy[it.ID]
+		e.Agents, e.Access = appAccess(c.IntegrationScopes[it.ID], lvl)
+		if lvl == office.AccessFull { // the app let agents write through it
+			e.Rest.Methods = []string{"POST", "PUT", "PATCH", "DELETE"}
+		}
+		if auth != "none" {
+			// The app's key is encrypted with this machine's key store
+			// (safeStorage): nothing but the app can read it.
+			e.Rest.NeedsToken = true
+			need[tokenName(id)] = true
+			e.Note += "; its key stays in the app (encrypted): set it with sb connectors edit " + id + " --token TOKEN"
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// appAccess is a grant from the app: its agents (none: everyone) and its
+// level (absent or "read": read-only, set when imported; "none": nobody).
+func appAccess(agents []string, level string) ([]string, map[string]string) {
+	switch level {
+	case office.AccessNone:
+		return []string{"-"}, nil
+	case office.AccessFull:
+		if len(agents) == 0 {
+			return nil, map[string]string{"*": office.AccessFull}
+		}
+		acc := map[string]string{}
+		for _, a := range agents {
+			acc[a] = office.AccessFull
+		}
+		return agents, acc
+	}
+	return agents, nil
 }

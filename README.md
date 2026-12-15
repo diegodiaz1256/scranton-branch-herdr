@@ -201,8 +201,8 @@ project. Claude asks once to trust a project folder of yours, as usual.
 #### Moving an office to or from the app
 
 `sb office export <name> [-o FILE]` writes the office to one `.sboffice`
-file; `sb office import <file> [--name N] [--project DIR]` makes it a new
-office here. The original Scranton Branch app reads and writes the same
+file; `sb office import <file> [--name N] [--project DIR] [--include-large]
+[--no-research]` makes it a new office here. The original Scranton Branch app reads and writes the same
 file (Settings → General → Move this office). `sb office import` with no
 file lists the app's offices on this machine (from WSL it reads
 `/mnt/c/Users/*/AppData/Roaming/Scranton Branch`, on Linux
@@ -220,6 +220,27 @@ lists the ones to set again; `op://` references are kept), session ids
 become `/mnt/c/...`; engines sb lacks (antigravity, custom) run on claude
 with a warning. Imported agents start offline. The format is documented in
 `internal/transfer/format.go`.
+
+From the app, its own MCP servers (Connections → MCP) come with their
+command, every argument (a wrapper such as `caveman-shrink` keeps the
+server it wraps), their plain env values and who may use them. A command
+the app kept for Windows (`cmd /c npx ...`, `npx.cmd`, `C:\...` paths) is
+made one this machine runs, with a note. Its REST APIs (Connections → REST
+APIs, e.g. a Jira `custom-rest`) become REST connectors with their base
+URL, auth, agents and level (read-write lets agents send POST, PUT, PATCH
+and DELETE). The app keeps their keys encrypted with the OS key store,
+which only the app can read, so each one comes as "needs its key": set it
+with `sb connectors edit <id> --token TOKEN`. Turned-off servers and APIs
+stay behind, with a note.
+
+Big offices: a file over 32 MiB, or one past 256 MiB for the whole office,
+is left out instead of stopping the import. Agents, mail, board and tasks
+go first, research last, so research is what gets left out. The import
+ends with the list of what was left out (path, size, why), and the
+office's `hive/imported/manifest.json` notes it too. `--include-large`
+brings every file, whatever its size: files over 32 MiB are then copied as
+they are, without being scrubbed of secrets. `--no-research` leaves
+research out entirely. The TUI import dialog has the same two switches.
 
 
 ### Engines

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +26,7 @@ type member struct {
 	path string
 	data []byte
 	src  string
+	size int64 // src's size when it was listed
 }
 
 // bundle is what an export writes: the manifest, then the members.
@@ -34,6 +36,15 @@ type bundle struct {
 	memory   []MemoryRow
 	red      Redactor
 	warnings []string
+	lim      limits    // zero: the format's own
+	skipped  []Skipped // left out for their size
+}
+
+func (b *bundle) limits() limits {
+	if b.lim.file == 0 {
+		return defaultLimits
+	}
+	return b.lim
 }
 
 func (b *bundle) warn(format string, a ...any) {
@@ -54,11 +65,7 @@ func (b *bundle) addFile(archPath, src string) {
 		b.warn("%s skipped: a name another system cannot hold", archPath)
 		return
 	}
-	if st.Size() > MaxFileBytes {
-		b.warn("%s skipped: over %d MiB", archPath, MaxFileBytes>>20)
-		return
-	}
-	b.members = append(b.members, member{path: archPath, src: src})
+	b.members = append(b.members, member{path: archPath, src: src, size: st.Size()})
 }
 
 // addTree adds every regular file below dir under archDir.
@@ -127,11 +134,13 @@ func (b *bundle) write(w io.Writer) error {
 	if b.m.Memory.Kind == "" {
 		b.m.Memory.Kind = "none"
 	}
+	lim := b.limits()
+	keep := b.plan(lim)
 	mb, err := json.MarshalIndent(b.m, "", "  ")
 	if err != nil {
 		return err
 	}
-	aw := newWriter(w)
+	aw := newWriter(w, lim)
 	if err := aw.file("manifest.json", []byte(b.red.Text(string(mb))+"\n")); err != nil {
 		return err
 	}
@@ -146,8 +155,17 @@ func (b *bundle) write(w io.Writer) error {
 			return err
 		}
 	}
-	for _, m := range b.members {
+	for i, m := range b.members {
+		if !keep[i] {
+			continue
+		}
 		data := m.data
+		if data == nil && m.size > MaxFileBytes { // --include-large: as it is
+			if err := aw.stream(m.path, m.src, m.size); err != nil {
+				return err
+			}
+			continue
+		}
 		if data == nil {
 			d, err := readRegular(m.src)
 			if err != nil {
@@ -165,11 +183,59 @@ func (b *bundle) write(w io.Writer) error {
 			b.warn("%s skipped: it holds a secret value", m.path)
 			continue
 		}
+		if !aw.fits(int64(len(data))) { // grew when scrubbed, or changed
+			b.skipped = append(b.skipped, Skipped{Path: m.path, Size: int64(len(data)), Why: whyTotal(lim)})
+			continue
+		}
 		if err := aw.file(m.path, data); err != nil {
 			return err
 		}
 	}
 	return aw.close()
+}
+
+// plan picks the members that fit the limits, in the order they were
+// added (agents, board and tasks before research), and notes the rest in
+// the manifest: a big office still moves, without its biggest files.
+func (b *bundle) plan(lim limits) []bool {
+	keep := make([]bool, len(b.members))
+	total := int64(MaxManifestBytes) // room for manifest.json
+	for _, r := range b.memory {
+		total += int64(len(r.Text) + len(r.Tags) + 64)
+	}
+	n := 2
+	for i, m := range b.members {
+		size := m.size
+		if m.data != nil {
+			size = int64(len(m.data))
+		}
+		switch {
+		case size > lim.file:
+			b.skipped = append(b.skipped, Skipped{Path: m.path, Size: size, Why: whyFile(lim)})
+		case total+size > lim.total || n+1 > lim.entries:
+			b.skipped = append(b.skipped, Skipped{Path: m.path, Size: size, Why: whyTotal(lim)})
+		default:
+			keep[i] = true
+			total += size
+			n++
+		}
+	}
+	if len(b.skipped) > 0 {
+		var sum int64
+		for _, s := range b.skipped {
+			sum += s.Size
+		}
+		note := fmt.Sprintf("%d file(s) (%s) were left out for their size:", len(b.skipped), HumanSize(sum))
+		for i, s := range b.skipped {
+			if i == 20 {
+				note += fmt.Sprintf(" and %d more", len(b.skipped)-20)
+				break
+			}
+			note += " " + s.Path + " (" + HumanSize(s.Size) + ");"
+		}
+		b.m.Notes = append(b.m.Notes, strings.TrimSuffix(note, ";"))
+	}
+	return keep
 }
 
 // osName is the source OS in the app's words.
@@ -186,7 +252,11 @@ func ExportPlugin(h *hive.Hive, w io.Writer, version string) (*Manifest, []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := b.write(w); err != nil {
+	err = b.write(w)
+	for _, s := range b.skipped {
+		b.warn("left out for its size: %s", s)
+	}
+	if err != nil {
 		return nil, b.warnings, err
 	}
 	return &b.m, b.warnings, nil

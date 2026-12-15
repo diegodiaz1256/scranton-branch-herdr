@@ -509,7 +509,9 @@ func (m *tuiModel) openImportForm(app *transfer.AppOffice) {
 		title, from, hint = "Import "+hive.Clean(app.Name, 32)+" from the app", app.Local, "Read only: the app's office stays as it is."
 	}
 	fields := []field{textField("From", from, "~/office"+transfer.Ext), textField("Name", "", "empty: the name it has"),
-		textField("Project folder", "", "empty: the one it has, mapped to this machine")}
+		textField("Project folder", "", "empty: the one it has, mapped to this machine"),
+		toggleField("Include large files", false, "files over 32 MiB, or past 256 MiB in all, are left out and listed unless this is on"),
+		toggleField("Leave research out", false, "the office's research folder stays behind")}
 	fields[0].hint = hint
 	m.modal = newForm(title, fields, func(m *tuiModel, v []string) tea.Cmd {
 		bad := func(i int, s string) tea.Cmd { m.modal.err = s; m.modal.focusField(i); return nil }
@@ -534,7 +536,7 @@ func (m *tuiModel) openImportForm(app *transfer.AppOffice) {
 			src = nil // another folder was typed
 		}
 		m.status = "importing…"
-		opts := transfer.ImportOpts{Session: s, Name: v[1], Project: v[2]}
+		opts := transfer.ImportOpts{Session: s, Name: v[1], Project: v[2], IncludeLarge: v[3] == "y", NoResearch: v[4] == "y"}
 		return m.run(func() statusMsg {
 			res, warns, err := importOffice(src, from, opts)
 			if err != nil {
@@ -548,6 +550,12 @@ func (m *tuiModel) openImportForm(app *transfer.AppOffice) {
 			}
 			if len(res.RequiredSecrets) > 0 {
 				lines = append(lines, "", "## Secrets to set here", strings.Join(res.RequiredSecrets, ", "), "", "In Connectors, `e` on each one.")
+			}
+			if len(res.Skipped) > 0 {
+				lines = append(lines, "", "## Left out for their size", "Import again with **Include large files** on to bring them.", "")
+				for _, l := range skippedLines(res.Skipped, 30) {
+					lines = append(lines, "- "+l)
+				}
 			}
 			md := newReport("Imported "+res.Office, lines, append(warns, res.Warnings...))
 			md.btns = []modalBtn{{"o", "Open it", true, func(m *tuiModel) tea.Cmd { return m.askOpenOffice(res.Office, "", true) }}}
