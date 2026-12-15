@@ -41,6 +41,8 @@ type HireOpts struct {
 	Blocked      []string // claude: tools it may not use
 	Folders      []string // folders it may write in besides Cwd
 	Instructions string   // the human's own words, added to the role prompt
+	SSH          bool     // SSH through the office (officeaccess.go): its supervisor serves it an ssh-agent relay
+	Web          string   // the office web tools: WebDefault (by engine), WebOn or WebOff
 	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>/work)
 }
 
@@ -525,6 +527,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	switch o.Kind {
 	case "claude":
 		others := otherAgentDirs(h, o.Name)
+		if o.SSH {
+			hiddenFiles = append(hiddenFiles, realSSHAgent()...)
+		}
 		settings := sandbox.ClaudeSettings(sandbox.ClaudeOpts{
 			HookCommand:     shellQuote(o.SbBin) + " hook claude",
 			Writable:        append(append([]string{}, writable...), writableFiles...),
@@ -534,6 +539,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			DenyReadFiles:   existing(hiddenFiles),
 			RequireSandbox:  mode != "none" && mode != SandboxOff,
 		})
+		if o.SSH && mode != "none" && mode != SandboxOff {
+			sandbox.AllowUnixSocket(settings, SSHAgentSocket(h, o.Name), runtime.GOOS == "linux")
+		}
 		if mode == "none" || mode == SandboxOff {
 			settings["sandbox"] = map[string]any{"enabled": false}
 		}
@@ -591,7 +599,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Home:          home,
 			Expose:        o.Expose,
 			Hide:          append([]string{secrets}, herdrDirs...),
-			HideFiles:     existing(hiddenFiles),
+			HideFiles:     existing(append(hiddenFiles, realSSHAgent()...)),
 			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
 		}
 		// npx and uvx (most stdio connectors) write their caches under the

@@ -227,6 +227,7 @@ func (m *tuiModel) openEdit(name string) {
 		withHint(textField(fBlock, e.Blocked, "e.g. WebFetch, Bash(git push:*)"), "Claude Code tool names or rules, comma separated"),
 		withHint(textField(fAlso, also, "no other folder"), "whole paths, comma separated: they open its sandbox there"),
 		sandField(e.NoSandbox), withHint(textField(fSure, "", "only to turn the sandbox off"), "turning it off: its shell can read and change all you can, keys and logins included"))
+	fs = append(fs, accessFields(e)...) // otui_access.go
 	if !god {
 		fs = append(fs, withHint(textField(fFolder, tilde(e.Cwd), ""), "another folder starts a new session"))
 	}
@@ -253,6 +254,7 @@ func (m *tuiModel) openEdit(name string) {
 			}
 		}
 		n.NoSandbox = md.val(fSand) == "off" && md.named(fSand).na == ""
+		n.SSH, n.Web = accessValues(md, e)
 		if n.NoSandbox && !e.NoSandbox && md.val(fSure) != name {
 			return md.fail(fSure, "type "+name+" to run it without its sandbox: its shell can then read and change every file you can (SSH keys, cloud and git logins), reach any server, and change the other agents' work. Only the guard on its file tools and the office's control files stay")
 		}

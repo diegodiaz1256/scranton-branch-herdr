@@ -82,3 +82,30 @@ func ClaudeSettings(o ClaudeOpts) map[string]any {
 		},
 	}
 }
+
+// AllowUnixSocket lets the sandboxed shell of a Claude Code agent connect
+// to one unix socket (SSH through the office: its relay). macOS takes the
+// path (sandbox.network.allowUnixSockets). Linux and WSL2 cannot filter by
+// path: their seccomp filter blocks every AF_UNIX socket unless
+// allowAllUnixSockets is set, so linux sets that too; what else the shell
+// could reach that way is hidden from it (denyRead: herdr's sockets, the
+// human's real ssh-agent socket) or asks for a token (the gateway).
+func AllowUnixSocket(settings map[string]any, sock string, linux bool) {
+	sb, ok := settings["sandbox"].(map[string]any)
+	if !ok {
+		return
+	}
+	net, _ := sb["network"].(map[string]any)
+	if net == nil {
+		net = map[string]any{}
+	}
+	var socks []string
+	if s, ok := net["allowUnixSockets"].([]string); ok {
+		socks = s
+	}
+	net["allowUnixSockets"] = append(socks, sock)
+	if linux {
+		net["allowAllUnixSockets"] = true
+	}
+	sb["network"] = net
+}

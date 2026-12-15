@@ -228,6 +228,9 @@ func (m *tuiModel) openRunnerAsk(a office.RunnerAsk) {
 		lines = append(append(lines, "", "The code it runs:"), code...)
 	}
 	title := "Approve a run"
+	if a.Kind == "ssh" {
+		title = "Approve SSH"
+	}
 	if a.Kind == "propose" {
 		title = "A proposed runner"
 	}
@@ -259,7 +262,7 @@ func (m *tuiModel) openRunnerAsk(a office.RunnerAsk) {
 		return
 	}
 	m.modal.btns = []modalBtn{
-		{"y", "Run it", true, answer(true, false)},
+		{"y", map[bool]string{true: "Allow once", false: "Run it"}[a.Kind == "ssh"], true, answer(true, false)},
 		{"a", "Always for " + a.Agent, false, answer(true, true)},
 		{"n", "Decline", false, answer(false, false)},
 	}
