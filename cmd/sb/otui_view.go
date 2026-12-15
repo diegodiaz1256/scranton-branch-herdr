@@ -480,6 +480,8 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		b = []key.Binding{kb("⏎", "edit or install"), kb("R", "look again")}
 	case navSchedules:
 		b = []key.Binding{kb("n", "new"), kb("e", "edit"), kb("p", "pause"), kb("r", "run now"), kb("d", "remove"), kb("⏎", "details")}
+	case navChanges:
+		b = m.changesBindings()
 	}
 	return b, []key.Binding{kb(":", "actions"), kb("?", "help"), kb("q", "close")}
 }
@@ -499,6 +501,8 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 		out = m.viewConvs(x0, y0, w, h)
 	case navSchedules:
 		out = m.viewSchedules(x0, y0, w, h)
+	case navChanges:
+		out = m.viewChanges(x0, y0, w, h)
 	case navTasks:
 		out = m.viewTasks(x0, y0, w, h)
 	case navDelivs:

@@ -44,13 +44,14 @@ const (
 	navSkills
 	navSchedules
 	navSetup
+	navChanges
 	nNav
 )
 
 var navItems = [nNav]struct{ icon, name string }{
 	{"◉", "Agents"}, {"≋", "Activity"}, {"✉", "Conversations"}, {"≡", "Tasks"}, {"▤", "Deliverables"},
 	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"}, {"✦", "Skills"},
-	{"◷", "Schedules"}, {"◫", "Setup"},
+	{"◷", "Schedules"}, {"◫", "Setup"}, {"±", "Changes"},
 }
 
 // navGroups is the sidebar's order: what belongs together is together. Tab
@@ -60,7 +61,7 @@ var navGroups = []struct {
 	navs []int
 }{
 	{"Team", []int{navAgents, navActivity, navConvs}},
-	{"Work", []int{navTasks, navDelivs, navSchedules}},
+	{"Work", []int{navTasks, navDelivs, navSchedules, navChanges}},
 	{"Staff and money", []int{navHires, navCost}},
 	{"Know-how", []int{navMemory, navConns, navSkills}},
 	{"This office", []int{navSetup}},
@@ -200,6 +201,9 @@ type tuiModel struct {
 
 	// Searches, filters, the graph and file history (otui_filters.go).
 	vf viewFilters
+
+	// Changes: branches, files, diffs and review comments (otui_changes.go).
+	ch changesView
 }
 
 func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiModel {
@@ -268,6 +272,7 @@ func (m *tuiModel) reload() tea.Cmd {
 	}
 	m.ld.wall.Store(m.nav == navAgents && m.wall)
 	m.ld.screen.Store(m.nav == navAgents)
+	m.ld.changes.Store(m.nav == navChanges)
 	return m.ld.loadCmd(m.gen, sel)
 }
 
@@ -312,6 +317,8 @@ func (m *tuiModel) listLen(nav int) int {
 		return len(m.d.Schedules)
 	case navSetup:
 		return len(m.setupItems())
+	case navChanges:
+		return len(m.d.Changes)
 	}
 	return 0
 }
@@ -332,6 +339,9 @@ func (m *tuiModel) moveSel(d int) {
 	switch m.nav {
 	case navTasks:
 		m.taskRow[m.taskCol] += d
+	case navChanges:
+		m.changesMove(d)
+		return
 	case navConvs:
 		if m.convOpen {
 			m.scrollConv(d)
@@ -384,6 +394,10 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 	if m.nav == navSkills {
 		m.loadSkills()
 	}
+	if m.nav == navChanges && m.ld != nil {
+		m.ld.changes.Store(true)
+		return m.reload()
+	}
 	if m.nav == navSetup {
 		return m.checkSetup()
 	}
@@ -422,6 +436,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	if m.filterMsg(msg) {
+		return nil
+	}
+	if m.changesMsg(msg) {
 		return nil
 	}
 	switch msg := msg.(type) {
@@ -742,6 +759,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 			m.convOpen, m.prevOpen = false, false
 			return nil
 		}
+		if m.nav == navChanges && m.changesBack() {
+			return nil
+		}
 		if m.escFilters() {
 			return nil
 		}
@@ -773,6 +793,8 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return m.setNav(navSkills)
 	case "S":
 		return m.setNav(navSchedules)
+	case "C":
+		return m.setNav(navChanges)
 	case "P":
 		return m.globalKey(k)
 	case "up", "k":
@@ -1013,6 +1035,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		return m.setupKey(k)
 	case navSchedules:
 		return m.schedKey(k)
+	case navChanges:
+		return m.changesKey(k)
 	}
 	return nil, false
 }
@@ -1422,7 +1446,7 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 func helpText() []string {
 	return []string{
 		"In the office view",
-		"  1-9 0, Tab        views; S for Schedules (or click the sidebar)",
+		"  1-9 0, Tab        views; S for Schedules, C for Changes (or click the sidebar)",
 		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
 		"  :                 every action, type to filter",
 		"  a                 hire an agent",
@@ -1464,6 +1488,11 @@ func helpText() []string {
 		"  → Space           scroll the preview · ← back to the list",
 		"  / f F v           search path · filter by type · by folder · order (Esc clears)",
 		"  H                 its git history: ↑↓ a commit, Enter shows that version",
+		"",
+		"Changes (C): agents working in a worktree",
+		"  Enter → ←         an agent's files · a file's diff · back",
+		"  in a diff         ↑↓ line · space marks a range · c comment · R send all comments",
+		"                    s side by side or unified · n N next or previous file · [ ] hunk",
 
 		"",
 		"Other views",
@@ -1486,6 +1515,8 @@ func navKey(i int) string {
 	switch i {
 	case navSchedules:
 		return "S"
+	case navChanges:
+		return "C"
 	case navSetup:
 		return ","
 	}
