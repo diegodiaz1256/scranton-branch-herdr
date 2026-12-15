@@ -205,6 +205,60 @@ pregunta en *Secrets & runners* (`y` ejecutar, `a` siempre para ese agente,
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
+### Revisar y fusionar el trabajo de los agentes
+
+Un agente contratado con worktree (`sb hire kim --worktree`, o el
+interruptor *Own worktree* del formulario) trabaja en su propia rama
+`sb/kim/work`. Como corre en un sandbox, no puede fusionar ni hacer push:
+eso lo haces tú.
+
+En el panel, la vista **Changes** (`C`) muestra cada agente con worktree:
+commits por delante y por detrás de su base, líneas, archivos, lo que aún no
+ha confirmado, la petición de merge de god, el estado de CI de su pull
+request y los conflictos con otros agentes. Enter abre sus archivos y otra
+vez Enter el diff (lado a lado con 140 columnas o más; `s` cambia). En el
+diff: ↑↓ se mueven, espacio marca un rango, `c` escribe un comentario y `R`
+envía todos los comentarios al agente en un solo mensaje (archivo:línea, las
+líneas citadas y tu comentario), o como nota en su turno si está trabajando.
+`m` fusiona, `p` abre un pull request, `t` solo prueba el resultado, `X`
+rechaza la petición de god, `u` repite la preparación del worktree y `K`
+muestra los checkpoints de cada turno.
+
+```sh
+sb merge kim --squash --test "go test ./..."   # o --rebase, o --pr (gh)
+sb merge kim --test mis-tests --cleanup        # un runner por su nombre; luego borra worktree y rama
+sb merge kim --ask-description                 # pide a kim que escriba PR.md en su carpeta
+sb merge requests | reject kim | overlaps | pr-checks kim
+```
+
+El merge se prueba primero en un worktree temporal: si hay conflictos se
+listan y no se mueve nada; si no, se ejecutan los tests ahí y, si fallan,
+se detiene (salvo `--force`). Solo entonces avanza la base (fast-forward).
+Con `--pr` se hace push de la rama y `gh pr create`; sb consulta
+`gh pr checks` cada minuto. Tras un merge, las tarjetas de esa rama quedan
+hechas y god recibe el aviso. god solo puede *pedir* un merge
+(`merge_request`); lo apruebas tú en Changes.
+
+Cada minuto se comparan las ramas de los agentes: si dos tocan los mismos
+archivos y chocarían al fusionarse, Changes lo avisa y god recibe un correo
+(una vez por conflicto) con un orden de merge sugerido.
+
+Preparación por worktree: `sb worktree config --setup "npm ci" --teardown
+"docker compose down" --env-template .env.example --ports 10` (o
+`.sb/worktree.json` en el repositorio, o los campos del formulario de
+contratar/editar). La preparación se ejecuta una vez, en el sandbox del
+agente, antes de que arranque (registro en `agents/<nombre>/worktree-setup.log`).
+Cada agente recibe `SB_AGENT` y su propio bloque de puertos (`PORT`,
+`SB_PORT_BASE`, `SB_PORT_COUNT`, desde 20000) para que dos servidores de
+desarrollo no choquen; `sb worktree env kim` los muestra.
+
+Checkpoints: al final de cada turno se guarda una instantánea de los
+archivos del worktree en `refs/sb/<agente>/turn-N` (sin tocar el árbol, el
+índice ni la rama; se guardan los últimos 20). `K` en Changes, o
+`sb worktree rollback kim N`, devuelve los archivos a ese turno (el estado
+anterior queda como otro checkpoint y el agente recibe un aviso). Detén
+antes al agente si está trabajando.
+
 ## Cambiar el nombre de una oficina
 
 ```sh
