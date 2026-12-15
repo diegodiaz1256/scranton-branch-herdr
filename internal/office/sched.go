@@ -409,8 +409,8 @@ func actionableMail(h *hive.Hive) int {
 
 // lastEvent is the newest thing people or agents did on the floor.
 func lastEvent(h *hive.Hive) time.Time {
-	b, err := hive.ReadNoFollow(h.Root, filepath.Join(h.Root, "log.jsonl"))
-	if err != nil {
+	b := h.LogTail(512 << 10)
+	if len(b) == 0 {
 		return time.Time{}
 	}
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")

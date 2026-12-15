@@ -296,19 +296,14 @@ func identityMD(r Role) string {
 	return b.String()
 }
 
-// Log appends one event to log.jsonl.
+// Log appends one event to log.jsonl (rotated past LogMaxBytes, logfile.go).
 func (h *Hive) Log(ev map[string]any) {
 	ev["ts"] = time.Now().UTC().Format(time.RFC3339Nano)
 	b, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
-	f, err := os.OpenFile(filepath.Join(h.Root, "log.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.Write(append(b, '\n'))
+	h.appendLog(append(b, '\n'))
 }
 
 // WriteJSONAtomic writes v as indented JSON via temp file + rename.

@@ -13,9 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,12 +58,17 @@ type manageNote struct {
 }
 
 func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
+	return manageRowsCost(c, h, office.ManageCost(h, time.Now()))
+}
+
+// manageRowsCost is manageRows with the costs already read (the dashboard
+// reads them once per tick).
+func manageRowsCost(c *herdr.Client, h *hive.Hive, costs map[string]office.CostInfo) []manageRow {
 	live, _ := office.LiveAgents(c, h)
 	if live == nil {
 		live = map[string]herdr.Agent{}
 	}
 	tasks := office.CurrentTasks(h)
-	costs := office.ManageCost(h, time.Now())
 	god := h.Office().Orchestrator
 	var rows []manageRow
 	for _, n := range office.Order(h) {
@@ -94,16 +97,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 // manageNotes reads the newest messages addressed to the human from the
 // tail of log.jsonl.
 func manageNotes(h *hive.Hive, max int) []manageNote {
-	f, err := os.Open(filepath.Join(h.Root, "log.jsonl"))
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	const tail = 256 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > tail {
-		_, _ = f.Seek(st.Size()-tail, io.SeekStart)
-	}
-	b, _ := io.ReadAll(f)
+	b := logTail(h)
 	var notes []manageNote
 	for _, line := range bytes.Split(b, []byte{'\n'}) {
 		var e struct {

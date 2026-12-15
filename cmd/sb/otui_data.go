@@ -109,7 +109,8 @@ func (l *loader) loadCmd(gen int, sel string) tea.Cmd {
 func (l *loader) load(sel string) tuiData {
 	h, c := l.h, l.c
 	d := tuiData{Session: h.Name(), At: time.Now(), Icons: avatar.Resolve(h.Office().Icons)}
-	d.Hires, d.Rows = office.PendingHires(h), manageRows(c, h)
+	d.Costs = office.ManageCost(h, time.Now())
+	d.Hires, d.Rows = office.PendingHires(h), manageRowsCost(c, h, d.Costs)
 	msgs := readLogMsgs(h)
 	d.HumanPend = map[string]bool{}
 	for _, p := range h.Pending("human") {
@@ -127,7 +128,6 @@ func (l *loader) load(sel string) tuiData {
 	}
 	d.Tasks, d.Delivs = l.last.Tasks, l.last.Delivs
 	d.Schedules, d.Temps, d.TempMax, d.Paused = office.Schedules(h), office.Temps(h), h.Office().TempsAtOnce(), h.OfficePaused()
-	d.Costs = office.ManageCost(h, time.Now())
 	if time.Since(l.usageAt) >= 10*time.Second {
 		l.last.Usage, l.usageAt = cost.AllRateLimits(h, members), time.Now()
 	}

@@ -92,7 +92,8 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
 		}
 		role, free := "", false
-		if r, err := h.Role(name); err == nil {
+		r, rerr := h.Role(name)
+		if rerr == nil {
 			role, free = ShortRole(r.Role), r.Sandbox == SandboxOff
 			tok["sb_role"] = role
 		}
@@ -114,7 +115,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			tok[k] = v
 		}
 		meta := map[string]any{"tokens": tok}
-		if r, err := h.Role(name); err == nil {
+		if rerr == nil {
 			meta["display_agent"] = KeyPrefix(h, name) + AvatarOf(h, name).Prefix() + SidebarName(orDefault(r.Display, name), r.Orchestrator)
 		}
 		_ = c.ReportMetadata(a.PaneID, meta)

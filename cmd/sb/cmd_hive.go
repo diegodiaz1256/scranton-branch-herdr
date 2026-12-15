@@ -49,8 +49,14 @@ func cmdRoute(args []string) error {
 	}
 	var first error
 	for i, h := range hives {
-		rep, err := office.RouteAndWake(c, h)
-		_, _ = phone.Sync(c, h, sbBin())
+		// A burst of route events: one pass runs, the others queue one
+		// more pass for it and return (office.Coalesced).
+		var rep office.RouteReport
+		var err error
+		office.Coalesced(h, func() {
+			rep, err = office.RouteAndWake(c, h)
+			_, _ = phone.Sync(c, h, sbBin())
+		})
 		if i == 0 && len(args) > 0 && args[0] == "--json" {
 			_ = json.NewEncoder(os.Stdout).Encode(rep)
 		}

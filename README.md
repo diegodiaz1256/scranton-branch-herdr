@@ -486,6 +486,13 @@ mail folders with each message parsed once, `tasks.json`, a shallow walk of
 `research/`). While it runs it also sets a `$sb_doing` sidebar token on
 each working agent (its current tool and target).
 
+`log.jsonl` is bounded: past 8 MB the writer rotates it to `log.1.jsonl`
+(three old files are kept: `log.1` newest to `log.3`) and the new file starts
+with a checkpoint of the open requests, so the router and the stall check
+read only the current file, and a long-running dashboard reads only the
+bytes added since its last tick. The views that show recent mail reach into
+`log.1.jsonl` right after a rotation.
+
 Messages from you (`m`, the message actions, `sb send`) are one chat turn:
 newlines become spaces and text past 4000 characters is cut, with a
 warning. In every popup Esc cancels at once; folders accept `~` and paths
@@ -978,7 +985,7 @@ An API-key account has no windows: the block then says none was seen yet.
 | OS sandbox | Claude Code uses its own sandbox, configured in `settings.json` (`failIfUnavailable`, no unsandboxed commands, `denyWrite` on control files, keys hidden). Other CLIs run inside bubblewrap on Linux or sandbox-exec on macOS; their supervisor (`sb run`) stays outside. Without a sandbox, sb fails closed. herdr's own socket and folder are hidden from every agent: whoever can talk to herdr can type into any pane. A wrapped CLI gets a socket that only lists agents, shows toasts and reports on its own pane. |
 | `sb hook claude`, `codex`, `gemini` | PreToolUse runs the tool guard: path containment, control files, other agents' folders, and git. It fails closed when the policy is unreadable, and refuses the shell when there is no OS sandbox. PostToolUse, UserPromptSubmit and SessionStart steer new mail into the running turn. Stop never blocks. It also feeds the activity and the cost ledger. |
 | Hive mail | Uses Scranton Branch's on-disk layout and message format. Ids come from a monotonic sequence, and outboxes are routed oldest first. |
-| Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
+| Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. A burst of events runs one pass at a time: a pass that finds another running leaves a mark and exits, and the running one makes one more pass for all of them (`hive/.route.lock`). `sb watch` does the same job without the plugin. |
 | `sb mcp` | Gives each agent the tools `hive_reply`, `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_wakeup`, `memory_search`, `memory_remember` and `task_cancel`. God also gets `hire_request`, `temp_request`, `archive_request` and `schedule`; an agent with a temp quota gets the two for temps. |
 | Shared memory | `memory.db`, SQLite with an FTS5 index in the hive (pure Go), always there; and, when MemPalace is installed, a semantic palace per office (`hive/palace`). See [Semantic memory](#semantic-memory-mempalace). |
 | Connectors | The office's MCP servers and REST APIs, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). Keyed ones run behind the office's MCP gateway (`sb mcp-gateway`); agents reach them through `sb connector-exec <id>` with a per-agent token and never hold a key. See Connectors. |

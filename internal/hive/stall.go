@@ -1,12 +1,6 @@
 package hive
 
-import (
-	"bufio"
-	"encoding/json"
-	"os"
-	"path/filepath"
-	"time"
-)
+import "time"
 
 // What the stall check reads from log.jsonl: which requests nobody has
 // answered yet, what each agent sent last, and when the floor last moved.
@@ -43,61 +37,7 @@ type logEntry struct {
 	Ts        string   `json:"ts"`
 }
 
-// ReadFloor scans log.jsonl.
-func (h *Hive) ReadFloor() Floor {
-	f := Floor{LastSent: map[string]Sent{}}
-	fh, err := os.Open(filepath.Join(h.Root, "log.jsonl"))
-	if err != nil {
-		return f
-	}
-	defer fh.Close()
-	type key struct{ id, owner string }
-	open := map[key]OpenRequest{}
-	var order []key
-	sc := bufio.NewScanner(fh)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	for sc.Scan() {
-		var e logEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil {
-			continue
-		}
-		at, _ := time.Parse(time.RFC3339Nano, e.Ts)
-		switch e.Kind {
-		case "msg":
-		case "cancelled": // a request taken back (tasks.go)
-			delete(open, key{e.ID, e.To})
-			continue
-		case "wake", "hire", "stall":
-			if at.After(f.LastActivity) {
-				f.LastActivity = at
-			}
-			continue
-		default:
-			continue
-		}
-		if at.After(f.LastActivity) {
-			f.LastActivity = at
-		}
-		f.LastSent[e.From] = Sent{ID: e.ID, To: e.To, Act: e.Act, Subject: e.Subject, At: at}
-		if e.InReplyTo != "" {
-			delete(open, key{e.InReplyTo, e.From})
-		}
-		if e.Act == "request" || e.Act == "query" || e.Act == "propose" {
-			for _, d := range e.Delivered {
-				if d == e.From {
-					continue
-				}
-				k := key{e.ID, d}
-				open[k] = OpenRequest{ID: e.ID, From: e.From, Owner: d, Act: e.Act, Subject: e.Subject, At: at}
-				order = append(order, k)
-			}
-		}
-	}
-	for _, k := range order {
-		if r, ok := open[k]; ok {
-			f.Open = append(f.Open, r)
-			delete(open, k) // once
-		}
-	}
-	return f
-}
+// ReadFloor is the floor as of the end of log.jsonl. The file starts at
+// the last rotation's checkpoint, and within one process only the bytes
+// appended since the previous call are read (logfile.go).
+func (h *Hive) ReadFloor() Floor { return h.readFloorCached() }
