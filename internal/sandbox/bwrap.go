@@ -268,9 +268,12 @@ func Probe() error {
 // since bwrap cannot mount over a symlink; hiding the target hides the link
 // too. A broken link hides nothing: "". (A path not here is left to the
 // existence check.)
+//
+// The whole path is resolved, not only its last part: /var/run/docker.sock
+// is no link itself, but /var/run is one (to /run, on Ubuntu and WSL), and
+// bwrap cannot make a mount point through a linked folder.
 func mountPoint(p string) string {
-	st, err := os.Lstat(p)
-	if err != nil || st.Mode()&os.ModeSymlink == 0 {
+	if _, err := os.Lstat(p); err != nil {
 		return p
 	}
 	t, err := filepath.EvalSymlinks(p)
