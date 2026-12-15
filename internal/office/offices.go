@@ -1,6 +1,6 @@
 package office
 
-// Offices in the herdr server: which office is open (hive/offices.go keeps
+// Offices in the herdr server: which offices are open (hive/offices.go keeps
 // the on-disk state), the one-shot start token a supervisor needs before it
 // launches its CLI, the folders agents start in, and Claude's trust for the
 // folders sb owns.
@@ -23,7 +23,7 @@ import (
 func Session(c *herdr.Client) string { return herdr.SessionName(c.Socket) }
 
 // Activate marks h's office as opened by the human in this herdr server
-// and records when it was last used.
+// (other open offices stay open) and records when it was last used.
 func Activate(c *herdr.Client, h *hive.Hive) {
 	_ = hive.SetActive(Session(c), h.Name(), c.ServerID())
 	_ = h.UpdateOffice(func(o *hive.Office) {
@@ -32,9 +32,10 @@ func Activate(c *herdr.Client, h *hive.Hive) {
 	})
 }
 
-// IsActive: was h's office opened in this herdr server?
+// IsActive: is h's office open in this herdr server (one of the open
+// offices, not only the last one opened)?
 func IsActive(c *herdr.Client, h *hive.Hive) bool {
-	return hive.ActiveOffice(Session(c), c.ServerID()) == h.Name()
+	return hive.IsOpen(Session(c), h.Name(), c.ServerID())
 }
 
 // BindOffice binds a herdr workspace to h's office.
@@ -48,7 +49,8 @@ func BindOffice(c *herdr.Client, h *hive.Hive, ws string) {
 
 // officeWorkspace picks the workspace a new agent pane opens in: the one
 // asked for, else the office's own (if herdr still has it), else the
-// caller's, else the first one. "" when herdr has none.
+// caller's, else the first one; never one another open office lives in.
+// "" when there is none.
 func officeWorkspace(c *herdr.Client, h *hive.Hive, want string) string {
 	list, err := c.Workspaces()
 	// A workspace remembered from before a herdr restart may be gone: only
@@ -56,16 +58,50 @@ func officeWorkspace(c *herdr.Client, h *hive.Hive, want string) string {
 	if want != "" && (err != nil || slices.Contains(list, want)) {
 		return want
 	}
-	if ws := h.Office().Workspace; ws != "" && slices.Contains(list, ws) {
+	if ws := h.Office().Workspace; ws != "" && slices.Contains(list, ws) && !otherOfficeIn(c, h, ws) {
 		return ws
 	}
-	if ws := os.Getenv("HERDR_WORKSPACE_ID"); ws != "" && slices.Contains(list, ws) {
-		return ws
-	}
-	if len(list) > 0 {
-		return list[0]
+	// Not a workspace another open office lives in: the hire makes one.
+	for _, ws := range append([]string{os.Getenv("HERDR_WORKSPACE_ID")}, list...) {
+		if ws != "" && slices.Contains(list, ws) && !otherOfficeIn(c, h, ws) {
+			return ws
+		}
 	}
 	return ""
+}
+
+// otherOfficeIn: is ws bound to another office open in this herdr server?
+func otherOfficeIn(c *herdr.Client, h *hive.Hive, ws string) bool {
+	s := Session(c)
+	n := hive.OfficeForWorkspace(s, ws)
+	return n != "" && n != h.Name() && hive.IsOpen(s, n, c.ServerID())
+}
+
+// OpenWorkspace is the workspace h's office opens in: the caller's, unless
+// another open office lives there (offices run side by side, each in
+// workspaces of its own); then the office's own, if herdr still has it and
+// no other open office took it; else a new workspace named after it.
+func OpenWorkspace(c *herdr.Client, h *hive.Hive, caller string) (string, error) {
+	s, srv := Session(c), c.ServerID()
+	taken := func(ws string) bool { return otherOfficeIn(c, h, ws) }
+	if caller != "" && !taken(caller) {
+		return caller, nil
+	}
+	if caller == "" && !slices.ContainsFunc(hive.OpenOffices(s, srv), func(n string) bool { return n != h.Name() }) {
+		return "", nil // alone: the hire picks one as before
+	}
+	list, err := c.Workspaces()
+	if err != nil {
+		return "", err
+	}
+	if own := h.Office().Workspace; own != "" && own != caller && slices.Contains(list, own) && !taken(own) {
+		return own, nil
+	}
+	cwd := h.Office().Project
+	if st, err := os.Stat(cwd); cwd == "" || err != nil || !st.IsDir() {
+		cwd = h.Root
+	}
+	return c.WorkspaceCreate(cwd, h.Name())
 }
 
 // GoPath is the one-shot start token for name's supervisor. sb writes it
@@ -230,8 +266,9 @@ func trustOnce(p, dir string) (bool, error) {
 }
 
 // CloseOffice stops every agent of h's office (folders, mail and memory
-// stay) and forgets that it is open: nothing of it runs until it is opened
-// again. Supervisors waiting on restored panes are closed too.
+// stay) and marks it closed: nothing of it runs until it is opened again.
+// Other open offices keep running. Supervisors waiting on restored panes
+// are closed too.
 func CloseOffice(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	stopped, err := StopAll(c, h)
 	if err != nil {
@@ -260,50 +297,84 @@ func CloseOffice(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	return stopped, nil
 }
 
-// LiveOffice is the office that has an agent running in this herdr
-// server (one runs at a time), or "". It adopts an office whose agents
-// were started before offices existed.
-func LiveOffice(c *herdr.Client) string {
+// LiveOffices are the offices that have an agent running in this herdr
+// server, in ListOffices order. It finds offices whose agents were
+// started before offices were tracked as open.
+func LiveOffices(c *herdr.Client) []string {
 	agents, err := c.Agents()
 	if err != nil {
-		return ""
+		return nil
 	}
-	byPane := map[string]string{}
-	for _, a := range agents {
-		if a.Name != "" {
-			byPane[a.PaneID] = a.Name
-		}
-	}
+	var out []string
 	for _, off := range hive.ListOffices(Session(c)) {
 		h := &hive.Hive{Root: off.Root}
-		for _, n := range h.Members() {
-			if s, err := LoadSpec(h, n); err == nil && s.Pane != "" && byPane[s.Pane] == n {
-				return off.Name
+		for _, a := range agents {
+			if a.Name != "" && Ours(h, a) {
+				out = append(out, off.Name)
+				break
 			}
 		}
 	}
+	return out
+}
+
+// LiveOffice is the first office with an agent running in this herdr
+// server, or "".
+func LiveOffice(c *herdr.Client) string {
+	if l := LiveOffices(c); len(l) > 0 {
+		return l[0]
+	}
 	return ""
+}
+
+// RunningOffices are the offices open or with agents running in this
+// herdr server, open ones first.
+func RunningOffices(c *herdr.Client) []string {
+	out := hive.OpenOffices(Session(c), c.ServerID())
+	for _, n := range LiveOffices(c) {
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // ErrOtherOffice: a herdr agent with this name runs, but it belongs to
 // another office (herdr agent names are global to the server).
 var ErrOtherOffice = errors.New("an agent with this name runs in another office")
 
+// HerdrName is the herdr agent name of h's agent name (hive.HerdrName):
+// "<office>_<name>" outside the default office.
+func HerdrName(h *hive.Hive, name string) string { return hive.HerdrName(h.Name(), name) }
+
+// AgentName is the agent of h that a live herdr agent name stands for (its
+// HerdrName, or its bare name when it started before offices ran side by
+// side), or "". The pane is not checked: Ours does that.
+func AgentName(h *hive.Hive, herdrName string) string {
+	return hive.AgentFromHerdr(h.Name(), herdrName, func(n string) bool { _, err := h.Role(n); return err == nil }, h.Members)
+}
+
 // Ours: is the live herdr agent a this office's agent? Its pane must be
 // the one this hive started it in (launch spec or running supervisor).
 // An agent with no launch spec (hired before supervision) counts as ours.
 func Ours(h *hive.Hive, a herdr.Agent) bool {
-	if a.Name == "" || !hive.NameRe.MatchString(a.Name) {
-		return false
+	_, ok := Local(h, a)
+	return ok
+}
+
+// Local is the live herdr agent as h's agent: Name is its name in the
+// office (not its herdr name). false when it is not h's.
+func Local(h *hive.Hive, a herdr.Agent) (herdr.Agent, bool) {
+	n := AgentName(h, a.Name)
+	if n == "" {
+		return a, false
 	}
-	if _, err := h.Role(a.Name); err != nil {
-		return false
-	}
-	s, err := LoadSpec(h, a.Name)
+	a.Name = n
+	s, err := LoadSpec(h, n)
 	if err != nil {
-		return true
+		return a, true
 	}
-	return a.PaneID != "" && (a.PaneID == s.Pane || a.PaneID == SupervisorPane(h, a.Name))
+	return a, a.PaneID != "" && (a.PaneID == s.Pane || a.PaneID == SupervisorPane(h, n))
 }
 
 // LiveAgents is this office's running agents by name.
@@ -312,24 +383,52 @@ func LiveAgents(c *herdr.Client, h *hive.Hive) (map[string]herdr.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]herdr.Agent{}
-	for _, a := range as {
-		if Ours(h, a) {
-			out[a.Name] = a
-		}
-	}
-	return out, nil
+	return localAgents(h, as), nil
 }
 
-// LiveAgent is this office's agent name if it runs; ErrOtherOffice when
-// the name runs for another office; nil, nil when it does not run.
-func LiveAgent(c *herdr.Client, h *hive.Hive, name string) (*herdr.Agent, error) {
-	a, err := c.AgentGet(name)
-	if err != nil || a == nil || a.Name != name {
-		return nil, nil
+// localAgents keeps h's agents of a herdr list, by their office names.
+func localAgents(h *hive.Hive, as []herdr.Agent) map[string]herdr.Agent {
+	out := map[string]herdr.Agent{}
+	for _, a := range as {
+		if l, ok := Local(h, a); ok {
+			out[l.Name] = l
+		}
 	}
-	if !Ours(h, *a) {
+	return out
+}
+
+// LiveAgent is this office's agent name if it runs (Name is its office
+// name); ErrOtherOffice when its herdr name runs for another office;
+// nil, nil when it does not run. An agent started under its bare name
+// before offices ran side by side is found too.
+func LiveAgent(c *herdr.Client, h *hive.Hive, name string) (*herdr.Agent, error) {
+	hn := HerdrName(h, name)
+	a, err := c.AgentGet(hn)
+	if err == nil && a != nil && a.Name == hn {
+		if l, ok := Local(h, *a); ok && l.Name == name {
+			return &l, nil
+		}
+		if hn != name {
+			if l := legacyAgent(c, h, name); l != nil {
+				return l, nil
+			}
+		}
 		return nil, fmt.Errorf("%s: %w", name, ErrOtherOffice)
 	}
-	return a, nil
+	if hn != name {
+		return legacyAgent(c, h, name), nil
+	}
+	return nil, nil
+}
+
+// legacyAgent: h's agent running under its bare herdr name, or nil.
+func legacyAgent(c *herdr.Client, h *hive.Hive, name string) *herdr.Agent {
+	a, err := c.AgentGet(name)
+	if err != nil || a == nil || a.Name != name {
+		return nil
+	}
+	if l, ok := Local(h, *a); ok && l.Name == name {
+		return &l
+	}
+	return nil
 }

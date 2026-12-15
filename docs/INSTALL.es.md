@@ -144,6 +144,15 @@ La primera vez, Claude pregunta si confías en la carpeta del proyecto.
 | `Alt+:` (teclado español) o `Alt+>` (americano) | acciones rápidas: las del agente en el que estás y todas las demás |
 | `Alt+k` | todos los atajos |
 
+Puedes tener varias oficinas abiertas a la vez, cada una en su propio
+espacio de trabajo. Al abrir otra mientras una está encendida, sb pregunta
+antes: **mantenerla encendida y abrir la nueva** (Enter, lo normal),
+**cerrarla y abrir la nueva** (`c`) o cancelar (Esc). En la lista, las que
+están encendidas llevan `● running`, y `c` cierra la elegida. En herdr, los
+agentes de una oficina que no sea `default` se llaman `<oficina>_<nombre>`
+(por ejemplo `miempresa_god`); en sb, en el correo y entre ellos siguen
+usando su nombre de siempre.
+
 Dentro del panel: `w` muestra la pantalla de todos los agentes a la vez, `e`
 edita el agente elegido, `,` abre los ajustes y lo que falta por instalar, y
 `?` la ayuda.

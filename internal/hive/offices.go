@@ -7,21 +7,77 @@ package hive
 //	<state>/scranton-branch-herdr/<session>/
 //	  hive/                    the office "default" (the layout before offices)
 //	  offices/<name>/hive/     every other office
-//	  offices.json             workspace bindings and the active office
+//	  offices.json             workspace bindings and the open offices
 //
 // Nothing starts by itself: an office runs only after the human opens it
-// (Office: open, a hire, a message...) in this herdr server. herdr agent
-// names are unique per server, so one office runs at a time; the others
-// stay on disk until opened.
+// (Office: open, a hire, a message...) in this herdr server. Several
+// offices may run side by side, each in its own workspace(s): herdr agent
+// names are unique per server, so an agent of an office other than
+// "default" runs under a herdr name with its office in front (HerdrName);
+// the human and the agents still call it by its own name.
 
 import (
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// HerdrNameMax is herdr's limit on an agent name ([a-z][a-z0-9_-]{0,31}).
+const HerdrNameMax = 32
+
+// HerdrName is the herdr agent name of agent name in office: the name
+// itself in the default office (as before offices ran side by side), else
+// "<office>_<name>". One longer than herdr allows keeps its start and ends
+// in a short hash of the whole, so it stays unique.
+func HerdrName(office, name string) string {
+	if office == "" || office == DefaultOffice || name == "" {
+		return name
+	}
+	full := office + "_" + name
+	if len(full) <= HerdrNameMax {
+		return full
+	}
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(full))
+	sum := strconv.FormatUint(uint64(f.Sum32()), 36)
+	for len(sum) < 7 {
+		sum = "0" + sum
+	}
+	return full[:HerdrNameMax-len(sum)-1] + "-" + sum
+}
+
+// AgentFromHerdr is the agent name a herdr name stands for in office, given
+// the office's members (isMember asks about one; members lists them, for
+// a name cut to herdr's length): its HerdrName, or (an agent started
+// before offices ran side by side) its bare name. "" when it is none.
+func AgentFromHerdr(office, herdrName string, isMember func(string) bool, members func() []string) string {
+	if herdrName == "" {
+		return ""
+	}
+	if office != "" && office != DefaultOffice {
+		if rest, ok := strings.CutPrefix(herdrName, office+"_"); ok && HerdrName(office, rest) == herdrName && NameRe.MatchString(rest) && isMember(rest) {
+			return rest
+		}
+		if len(herdrName) == HerdrNameMax && strings.HasPrefix(office+"_", herdrName[:min(len(office)+1, HerdrNameMax-8)]) {
+			for _, n := range members() {
+				if HerdrName(office, n) == herdrName {
+					return n
+				}
+			}
+		}
+	}
+	if NameRe.MatchString(herdrName) && isMember(herdrName) {
+		return herdrName
+	}
+	return ""
+}
 
 // DefaultOffice is the name of the hive that predates offices.
 const DefaultOffice = "default"
@@ -108,11 +164,22 @@ func OfficeExists(session, name string) bool {
 type officesState struct {
 	// Bindings: herdr workspace id -> office.
 	Bindings map[string]string `json:"bindings,omitempty"`
-	// Active is the office the human opened in the herdr server Server
+	// Open are the offices the human opened in the herdr server Server
 	// (the socket's identity); a restarted server has a new one, so a
-	// restored pane never counts as opened.
-	Active string `json:"active,omitempty"`
-	Server string `json:"server,omitempty"`
+	// restored pane never counts as opened. Active is the last one opened:
+	// the office of a command that says nothing else.
+	Active string   `json:"active,omitempty"`
+	Open   []string `json:"open,omitempty"`
+	Server string   `json:"server,omitempty"`
+}
+
+// open is the open offices; a file from before offices ran side by side
+// has only Active.
+func (s officesState) open() []string {
+	if len(s.Open) == 0 && s.Active != "" {
+		return []string{s.Active}
+	}
+	return s.Open
 }
 
 func statePath(session string) string { return filepath.Join(SessionBase(session), "offices.json") }
@@ -169,12 +236,23 @@ func BindWorkspace(session, ws, name string) error {
 	return updateState(session, func(s *officesState) { s.Bindings[ws] = name })
 }
 
-// SetActive marks the office the human opened in this herdr server.
+// SetActive marks an office as opened by the human in this herdr server
+// (the others it opened stay open) and makes it the active one.
 func SetActive(session, name, server string) error {
-	return updateState(session, func(s *officesState) { s.Active, s.Server = name, server })
+	return updateState(session, func(s *officesState) {
+		open := s.open()
+		if s.Server != server {
+			open = nil // offices opened in an earlier server are not open
+		}
+		if !slices.Contains(open, name) {
+			open = append(slices.Clip(open), name)
+		}
+		s.Active, s.Open, s.Server = name, open, server
+	})
 }
 
-// ActiveOffice is the office opened in this herdr server, or "".
+// ActiveOffice is the office opened last in this herdr server (still
+// open), or "".
 func ActiveOffice(session, server string) string {
 	s := loadState(session)
 	if s.Active == "" || server == "" || s.Server != server || !OfficeExists(session, s.Active) {
@@ -183,10 +261,40 @@ func ActiveOffice(session, server string) string {
 	return s.Active
 }
 
-// ClearActive forgets the active office if it is name.
+// OpenOffices are the offices open in this herdr server, in the order
+// they were opened.
+func OpenOffices(session, server string) []string {
+	s := loadState(session)
+	if server == "" || s.Server != server {
+		return nil
+	}
+	var out []string
+	for _, n := range s.open() {
+		if OfficeExists(session, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// IsOpen: was the office opened in this herdr server (and not closed)?
+func IsOpen(session, name, server string) bool {
+	return slices.Contains(OpenOffices(session, server), name)
+}
+
+// ClearActive marks the office closed; when it was the active one, the
+// office opened before it becomes active.
 func ClearActive(session, name string) error {
 	return updateState(session, func(s *officesState) {
+		open := slices.DeleteFunc(slices.Clone(s.open()), func(n string) bool { return n == name })
+		s.Open = open
 		if s.Active == name {
+			s.Active = ""
+			if len(open) > 0 {
+				s.Active = open[len(open)-1]
+			}
+		}
+		if len(open) == 0 {
 			s.Active, s.Server = "", ""
 		}
 	})
