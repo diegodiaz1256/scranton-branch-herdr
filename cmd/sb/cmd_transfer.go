@@ -122,6 +122,8 @@ func officeImport(s string, args []string) error {
 	name := fs.String("name", "", "the new office's name (default: the file's)")
 	project := fs.String("project", "", "its project folder on this machine (default: the file's, mapped)")
 	fromApp := fs.Bool("app", false, "pick one of the Scranton Branch app's offices on this machine")
+	large := fs.Bool("include-large", false, "bring every file, whatever its size (default: files over 32 MiB, or past 256 MiB in all, are left out and listed)")
+	noResearch := fs.Bool("no-research", false, "leave the office's research folder out")
 	pos, err := splitArgs(fs, args)
 	if err != nil {
 		return err
@@ -129,9 +131,9 @@ func officeImport(s string, args []string) error {
 	if *project != "" {
 		*project = expandPath(*project, "")
 	}
-	opts := transfer.ImportOpts{Session: s, Name: *name, Project: *project}
+	opts := transfer.ImportOpts{Session: s, Name: *name, Project: *project, IncludeLarge: *large, NoResearch: *noResearch}
 	if len(pos) > 1 {
-		return errors.New("usage: sb office import <file.sboffice | app-office-folder> [--name N] [--project DIR] | sb office import --app")
+		return errors.New("usage: sb office import <file.sboffice | app-office-folder> [--name N] [--project DIR] [--include-large] [--no-research] | sb office import --app")
 	}
 	var app *transfer.AppOffice
 	src := ""
@@ -158,8 +160,32 @@ func officeImport(s string, args []string) error {
 	if len(res.RequiredSecrets) > 0 {
 		fmt.Printf("  secrets to set here: %s\n", strings.Join(res.RequiredSecrets, ", "))
 	}
+	if len(res.Skipped) > 0 {
+		fmt.Printf("  left out for their size (sb office import --include-large brings them):\n")
+		for _, l := range skippedLines(res.Skipped, 50) {
+			fmt.Println("   ", l)
+		}
+	}
 	fmt.Printf("open it with: sb office open %s\n", res.Office)
 	return nil
+}
+
+// skippedLines lists files left out (path, size, why), at most n, then a
+// total for the rest.
+func skippedLines(sk []transfer.Skipped, n int) []string {
+	var out []string
+	var rest int64
+	for i, s := range sk {
+		if i < n {
+			out = append(out, s.String())
+		} else {
+			rest += s.Size
+		}
+	}
+	if len(sk) > n {
+		out = append(out, fmt.Sprintf("… and %d more (%s)", len(sk)-n, transfer.HumanSize(rest)))
+	}
+	return out
 }
 
 // appOfficeAt: the app office in dir (its folder, or its hive folder).

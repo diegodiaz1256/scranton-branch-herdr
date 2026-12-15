@@ -340,15 +340,16 @@ func TestUnpackRefusesUnsafeArchives(t *testing.T) {
 }
 
 func TestUnpackSizeLimits(t *testing.T) {
-	// A header that claims more than one member may hold is refused before
-	// its body is read.
+	// A header that claims more than one member may hold is left out
+	// without its body being read; the body is missing, so the archive is
+	// still refused as cut short.
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	tw.WriteHeader(&tar.Header{Name: "hive/research/big.bin", Typeflag: tar.TypeReg, Mode: 0o644, Size: MaxFileBytes + 1})
 	gz.Close()
-	if _, err := Unpack(bytes.NewReader(buf.Bytes()), filepath.Join(t.TempDir(), "o")); err == nil || !strings.Contains(err.Error(), "MiB") {
-		t.Fatalf("oversize member: %v", err)
+	if _, err := Unpack(bytes.NewReader(buf.Bytes()), filepath.Join(t.TempDir(), "o")); err == nil {
+		t.Fatal("a cut-short archive was accepted")
 	}
 	// Too many members.
 	ms := make([]tarMember, 0, MaxEntries+1)

@@ -62,6 +62,49 @@ const (
 	maxPathLen       = 400
 )
 
+// limits are the size limits one transfer runs with: the format's own
+// (defaultLimits) or, when the human asks for everything (--include-large),
+// practically none.
+type limits struct {
+	file    int64 // one member
+	total   int64 // every member, unpacked
+	archive int64 // the stored file
+	entries int
+}
+
+var (
+	defaultLimits = limits{file: MaxFileBytes, total: MaxTotalBytes, archive: MaxArchiveBytes, entries: MaxEntries}
+	largeLimits   = limits{file: 1 << 40, total: 1 << 40, archive: 1 << 40, entries: 1 << 22}
+)
+
+// Skipped is a file left out of a transfer for its size.
+type Skipped struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	Why  string `json:"why"`
+}
+
+// String: "hive/research/x.bin (300.0 MiB, over 32 MiB for one file)".
+func (s Skipped) String() string { return fmt.Sprintf("%s (%s, %s)", s.Path, HumanSize(s.Size), s.Why) }
+
+// HumanSize spells n bytes for people.
+func HumanSize(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+func whyFile(l limits) string { return fmt.Sprintf("over %s for one file", HumanSize(l.file)) }
+func whyTotal(l limits) string {
+	return fmt.Sprintf("the office would pass %s in all", HumanSize(l.total))
+}
+
 // Placeholders for folders in agent cwds.
 const (
 	PhProject = "{{PROJECT}}"

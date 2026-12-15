@@ -27,6 +27,19 @@ type ImportOpts struct {
 	Session string // herdr session whose offices it joins
 	Name    string // office name (default: the file's, made a valid name)
 	Project string // project folder here (default: the file's, mapped to this machine)
+	// IncludeLarge brings every file, whatever its size (default: a file
+	// over MaxFileBytes, or past MaxTotalBytes in all, is left out and
+	// reported in ImportResult.Skipped).
+	IncludeLarge bool
+	// NoResearch leaves hive/research out.
+	NoResearch bool
+}
+
+func (o ImportOpts) limits() limits {
+	if o.IncludeLarge {
+		return largeLimits
+	}
+	return defaultLimits
 }
 
 // ImportResult says what was made.
@@ -38,6 +51,7 @@ type ImportResult struct {
 	Warnings        []string
 	RequiredSecrets []string
 	Skills          []Skill
+	Skipped         []Skipped // files left out for their size
 }
 
 // ReadManifest reads and checks manifest.json of an unpacked file.
@@ -126,24 +140,32 @@ func agentNames(m *Manifest) map[string]string {
 
 // ImportFile imports a .sboffice file.
 func ImportFile(file string, o ImportOpts) (*ImportResult, error) {
+	return importFile(file, o, o.limits())
+}
+
+func importFile(file string, o ImportOpts, lim limits) (*ImportResult, error) {
 	st, err := os.Stat(file)
 	if err != nil {
 		return nil, err
 	}
-	if st.Size() > MaxArchiveBytes {
-		return nil, fmt.Errorf("%s is over %d MiB", file, MaxArchiveBytes>>20)
+	if st.Size() > lim.archive {
+		return nil, fmt.Errorf("%s is over %s (--include-large reads it anyway)", file, HumanSize(lim.archive))
 	}
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return ImportReader(f, o)
+	return importReader(f, o, lim)
 }
 
 // ImportReader imports a .sboffice stream as a new office of the session.
 // Nothing starts: every agent is offline until the human opens the office.
 func ImportReader(r io.Reader, o ImportOpts) (*ImportResult, error) {
+	return importReader(r, o, o.limits())
+}
+
+func importReader(r io.Reader, o ImportOpts, lim limits) (*ImportResult, error) {
 	base := filepath.Join(hive.SessionBase(o.Session), "offices")
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		return nil, err
@@ -152,7 +174,11 @@ func ImportReader(r io.Reader, o ImportOpts) (*ImportResult, error) {
 	_, _ = rand.Read(rb)
 	stage := filepath.Join(base, ".import-"+hex.EncodeToString(rb))
 	defer os.RemoveAll(stage)
-	skipped, err := Unpack(r, stage)
+	var leave func(string) bool
+	if o.NoResearch {
+		leave = func(name string) bool { return name == "hive/research" || strings.HasPrefix(name, "hive/research/") }
+	}
+	skipped, large, err := unpack(r, stage, lim, leave)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +186,7 @@ func ImportReader(r io.Reader, o ImportOpts) (*ImportResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &ImportResult{Agents: agentNames(m), Skills: m.Skills, RequiredSecrets: m.RequiredSecrets}
+	res := &ImportResult{Agents: agentNames(m), Skills: m.Skills, RequiredSecrets: m.RequiredSecrets, Skipped: large}
 	for _, s := range skipped {
 		res.Warnings = append(res.Warnings, "skipped "+s)
 	}
@@ -200,7 +226,7 @@ func ImportReader(r io.Reader, o ImportOpts) (*ImportResult, error) {
 		}
 	}()
 	res.Office, res.Root, res.Project = name, h.Root, project
-	if err := fillOffice(h, stage, m, res); err != nil {
+	if err := fillOffice(h, stage, m, res, lim); err != nil {
 		return nil, err
 	}
 	h.Log(map[string]any{"kind": "office-import", "office": name, "source": m.Source.App, "agents": len(m.Agents)})
@@ -208,7 +234,7 @@ func ImportReader(r io.Reader, o ImportOpts) (*ImportResult, error) {
 	return res, nil
 }
 
-func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) error {
+func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult, lim limits) error {
 	names := res.Agents
 	god := ""
 	for _, a := range m.Agents {
@@ -247,7 +273,7 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 		}
 		src := filepath.Join(stage, "hive", "agents", a.ID)
 		for f := range agentFiles {
-			if b, err := readRegular(filepath.Join(src, f)); err == nil {
+			if b, err := readRegularMax(filepath.Join(src, f), lim.file); err == nil {
 				if err := hive.WriteNoFollow(h.Root, filepath.Join(h.AgentDir(n), f), b, 0o644); err != nil {
 					return err
 				}
@@ -259,7 +285,7 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 				if !e.Type().IsRegular() || !msgFileRe.MatchString(e.Name()) {
 					continue
 				}
-				b, err := readRegular(filepath.Join(src, "mail", box, e.Name()))
+				b, err := readRegularMax(filepath.Join(src, "mail", box, e.Name()), lim.file)
 				if err != nil {
 					continue
 				}
@@ -290,12 +316,12 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 	}); err != nil {
 		return err
 	}
-	if b, err := readRegular(filepath.Join(stage, "hive", "board.md")); err == nil {
+	if b, err := readRegularMax(filepath.Join(stage, "hive", "board.md"), lim.file); err == nil {
 		if err := hive.WriteNoFollow(h.Root, filepath.Join(h.Root, "board.md"), b, 0o644); err != nil {
 			return err
 		}
 	}
-	if b, err := readRegular(filepath.Join(stage, "hive", "tasks.json")); err == nil {
+	if b, err := readRegularMax(filepath.Join(stage, "hive", "tasks.json"), lim.file); err == nil {
 		if err := hive.WriteNoFollow(h.Root, filepath.Join(h.Root, "tasks.json"), tasksForPlugin(b, rename), 0o644); err != nil {
 			return err
 		}
@@ -303,11 +329,7 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 	rs := filepath.Join(stage, "hive", "research")
 	files, _ := walkFiles(rs)
 	for _, f := range files {
-		b, err := readRegular(filepath.Join(rs, filepath.FromSlash(f)))
-		if err != nil {
-			continue
-		}
-		if err := hive.WriteNoFollow(h.Root, filepath.Join(h.Root, "research", filepath.FromSlash(f)), b, 0o644); err != nil {
+		if err := moveIn(h.Root, filepath.Join(rs, filepath.FromSlash(f)), filepath.Join(h.Root, "research", filepath.FromSlash(f))); err != nil {
 			return err
 		}
 	}
@@ -349,6 +371,38 @@ func fillOffice(h *hive.Hive, stage string, m *Manifest, res *ImportResult) erro
 		warn("skills to install again (by name): %s", strings.Join(ns, ", "))
 	}
 	return nil
+}
+
+// moveIn moves a staged file (the stage is beside the office, on the same
+// disk) to dst below root, so a big deliverable is never held in memory.
+func moveIn(root, src, dst string) error {
+	st, err := os.Lstat(src)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	if err := hive.SafeDir(root, filepath.Dir(dst), true); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return fmt.Errorf("%s exists", dst)
+	}
+	if os.Rename(src, dst) == nil {
+		return os.Chmod(dst, 0o644)
+	}
+	in, err := openRegular(src) // another disk after all: copy it
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, cerr := io.Copy(out, in)
+	if err := out.Close(); cerr == nil {
+		cerr = err
+	}
+	return cerr
 }
 
 // rewriteMessage renames the agents a hive message names.
