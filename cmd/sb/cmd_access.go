@@ -1,7 +1,8 @@
 package main
 
-// Office access (office/officeaccess.go): SSH through the office and the
-// office web tools. `sb access` shows and changes the office's settings
+// Office access (office/officeaccess.go): SSH through the office, the
+// office web tools and Docker through the office (cmd_docker.go).
+// `sb access` shows and changes the office's settings
 // and each agent's switches; the supervisor serves SSH (sshRelayServer).
 
 import (
@@ -19,7 +20,7 @@ import (
 )
 
 func init() {
-	register("access", "SSH through the office and the office web tools: sb access [show] | ssh-hosts H1,H2 | search brave|tavily|searxng|none [--secret NAME] [--url URL] | ssh on|off <agent> | web on|off|default <agent> | grants | revoke <agent> [host]", cmdAccess)
+	register("access", "SSH, web tools and Docker through the office: sb access [show] | ssh-hosts H1,H2 | search brave|tavily|searxng|none [--secret NAME] [--url URL] | ssh on|off <agent> | web on|off|default <agent> | grants | revoke <agent> [host] | docker …: "+dockerUsage, cmdAccess)
 }
 
 // sshRelayServer is an agent's ssh-agent relay, served by its supervisor
@@ -158,7 +159,16 @@ func cmdAccess(args []string) error {
 		for _, g := range gs {
 			fmt.Printf("%-16s %-24s %s\n", g.Agent, g.Host, map[bool]string{true: "always", false: "once (unused)"}[g.Always])
 		}
+		ds := office.DockerGrants(h)
+		if len(ds) == 0 {
+			fmt.Println("no Docker approvals")
+		}
+		for _, g := range ds {
+			fmt.Printf("%-16s docker %-40s %s\n", g.Agent, g.Object, map[bool]string{true: "always", false: "once (unused)"}[g.Always])
+		}
 		return nil
+	case "docker":
+		return cmdAccessDocker(h, args)
 	case "revoke":
 		if len(args) < 1 || len(args) > 2 {
 			return errors.New("usage: sb access revoke <agent> [host]")
@@ -186,13 +196,14 @@ func accessText(h *hive.Hive) string {
 		b.WriteString("  no ssh-agent here (SSH_AUTH_SOCK is not set): nothing can be signed\n")
 	}
 	fmt.Fprintf(&b, "web_search: %s\n", connect.SearchStatus(h))
+	b.WriteString(dockerText(h))
 	b.WriteString("Agents:\n")
 	for _, n := range office.Order(h) {
 		e, err := office.CurrentEdit(h, n)
 		if err != nil {
 			continue
 		}
-		fmt.Fprintf(&b, "  %-16s %-9s ssh %-3s web %s\n", n, e.Kind, map[bool]string{true: "on", false: "off"}[e.SSH], webText(e.Kind, e.Web))
+		fmt.Fprintf(&b, "  %-16s %-9s ssh %-3s docker %-6s web %s\n", n, e.Kind, map[bool]string{true: "on", false: "off"}[e.SSH], dockerModeText(e.Docker), webText(e.Kind, e.Web))
 	}
 	return b.String()
 }

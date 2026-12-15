@@ -363,23 +363,33 @@ func sandboxRun(name string, rest []string) error {
 }
 
 func cmdFire(args []string) error {
-	rmWT, force := false, false
-	for len(args) > 1 && (args[len(args)-1] == "--remove-worktree" || args[len(args)-1] == "--force") {
+	rmWT, force, prune := false, false, false
+	for len(args) > 1 && (args[len(args)-1] == "--remove-worktree" || args[len(args)-1] == "--force" || args[len(args)-1] == "--prune-docker") {
 		rmWT, force = rmWT || args[len(args)-1] == "--remove-worktree", force || args[len(args)-1] == "--force"
+		prune = prune || args[len(args)-1] == "--prune-docker"
 		args = args[:len(args)-1]
 	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: sb fire <name> [--remove-worktree [--force]]")
+		return errors.New("usage: sb fire <name> [--remove-worktree [--force]] [--prune-docker]")
 	}
 	c, h, err := openHive()
 	if err != nil {
 		return err
 	}
+	docker := office.DockerMode(h, args[0]) != office.DockerOff
 	dst, err := office.Fire(c, h, args[0])
 	if err != nil {
 		return err
 	}
 	fmt.Printf("%s fired, archived in %s\n", args[0], dst)
+	switch {
+	case prune:
+		if err := dockerPrune(h, args[0], os.Stdout); err != nil {
+			fmt.Println("Docker clean-up: " + err.Error())
+		}
+	case docker:
+		fmt.Printf("its Docker containers, volumes, networks and images stay; to remove them: sb access docker prune %s\n", args[0])
+	}
 	if wt := office.Worktree(h, args[0]); wt != "" {
 		if !rmWT {
 			fmt.Printf("its worktree stays: %s (branch sb/%s); to remove it: git worktree remove %s\n", wt, args[0], wt)

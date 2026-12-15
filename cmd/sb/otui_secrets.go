@@ -984,7 +984,7 @@ func runnerDiff(a, b office.Runner) []string {
 // askDiff: what changed since the human last said yes (a run), or how a
 // proposal compares with the runners there are.
 func askDiff(h *hive.Hive, a office.RunnerAsk) []string {
-	if a.Kind == "ssh" {
+	if a.Kind == "ssh" || a.Kind == "docker" {
 		return nil
 	}
 	out := []string{""}
@@ -1082,6 +1082,9 @@ func (m *tuiModel) vaultLine(r vaultRow) string {
 		what := a.Agent + " wants to run " + a.Runner.Name
 		if a.Kind == "ssh" {
 			what = a.Agent + " wants to sign in to " + a.Host + " over SSH"
+		}
+		if a.Kind == "docker" {
+			what = a.Agent + " wants to docker " + a.Key + " " + a.Host
 		}
 		if a.Kind == "propose" {
 			what = a.Agent + " proposes runner " + a.Runner.Name

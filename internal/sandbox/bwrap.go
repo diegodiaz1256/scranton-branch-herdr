@@ -37,6 +37,7 @@ type Profile struct {
 	Home          string
 	Expose        []string // cloud credential set ids this agent may read
 	Network       string   // "host" (default) | "none"
+	DenySockets   []string // unix sockets it may not connect to (macOS: a file rule does not stop a connect; Linux: hide them in HideFiles)
 }
 
 // KeyHomeDirs: the human's own keys and agent sockets, hidden from every agent.

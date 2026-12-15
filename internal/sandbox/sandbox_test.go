@@ -198,3 +198,17 @@ func TestAllowUnixSocket(t *testing.T) {
 		t.Fatalf("linux: %v", n)
 	}
 }
+
+// A unix socket hidden as a file is still reachable by connect on macOS:
+// the profile denies connecting to the Docker daemon's sockets.
+func TestSeatbeltDenySockets(t *testing.T) {
+	s := SeatbeltProfile(Profile{Home: "/Users/u", DenySockets: []string{"/var/run/docker.sock", "/Users/u/.docker/run/docker.sock"}})
+	for _, want := range []string{
+		`(deny network-outbound (remote unix-socket (path-literal "/var/run/docker.sock")))`,
+		`(deny network-outbound (remote unix-socket (path-literal "/Users/u/.docker/run/docker.sock")))`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in\n%s", want, s)
+		}
+	}
+}

@@ -254,7 +254,7 @@ func (m *tuiModel) openEdit(name string) {
 			}
 		}
 		n.NoSandbox = md.val(fSand) == "off" && md.named(fSand).na == ""
-		n.SSH, n.Web = accessValues(md, e)
+		n.SSH, n.Web, n.Docker = accessValues(md, e)
 		if n.NoSandbox && !e.NoSandbox && md.val(fSure) != name {
 			return md.fail(fSure, "type "+name+" to run it without its sandbox: its shell can then read and change every file you can (SSH keys, cloud and git logins), reach any server, and change the other agents' work. Only the guard on its file tools and the office's control files stay")
 		}

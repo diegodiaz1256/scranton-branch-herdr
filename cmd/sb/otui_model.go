@@ -240,6 +240,7 @@ type statusMsg struct {
 // fireMsg: an agent was fired; its worktree may be removed next.
 type fireMsg struct {
 	name, branch, text string
+	docker             bool // it had Docker through the office: offer to remove what it made
 }
 
 func tick() tea.Cmd { return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }) }
@@ -511,21 +512,37 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		}
 	case fireMsg:
 		m.status, m.bad, m.busy = msg.text, false, false
+		if msg.docker {
+			next := msg
+			next.docker = false
+			name := msg.name
+			m.modal = newConfirm("Docker clean-up", name+" is fired. Remove its Docker containers, volumes, networks and images (those labelled for it)?", func(m *tuiModel) tea.Cmd {
+				m.busy = true
+				return func() tea.Msg {
+					var b strings.Builder
+					if err := dockerPrune(m.h, name, &b); err != nil {
+						next.text += "; Docker clean-up: " + err.Error()
+					} else {
+						next.text += "; " + strings.TrimSpace(b.String())
+					}
+					return next
+				}
+			})
+			m.modal.ok = "Remove"
+			m.modal.back = func(m *tuiModel) {
+				if next.branch != "" {
+					m.modal = m.worktreeAsk(next.name, next.branch)
+				}
+			}
+			return m.reload()
+		}
 		if msg.branch == "" {
 			if m.solo {
 				return m.soloDone(statusMsg{text: msg.text})
 			}
 			return m.reload()
 		}
-		name := msg.name
-		m.modal = newConfirm("Remove worktree", msg.name+" is fired. Remove its worktree "+hive.Clean(msg.branch, 80)+" too? The branch stays.", func(m *tuiModel) tea.Cmd {
-			return m.run(func() statusMsg {
-				if err := office.RemoveWorktree(m.h, name, false); err != nil {
-					return failed("worktree kept: " + err.Error())
-				}
-				return statusMsg{text: name + " fired; worktree removed (branch kept)", reload: true}
-			})
-		})
+		m.modal = m.worktreeAsk(msg.name, msg.branch)
 		return m.reload()
 	case officesMsg:
 		sel := ""
@@ -1186,11 +1203,12 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 				if office.Worktree(m.h, name) != "" {
 					branch = office.WorktreeBranch(m.h, name)
 				}
+				docker := office.DockerMode(m.h, name) != office.DockerOff
 				text, err := job{Do: "fire", Root: m.h.Root, Agent: name}.detached()
 				if err != nil {
 					return failed(err.Error())
 				}
-				return fireMsg{name: name, branch: branch, text: text}
+				return fireMsg{name: name, branch: branch, text: text, docker: docker}
 			})
 		})
 		m.modal.ok = "Fire"
@@ -1585,4 +1603,16 @@ func (m *tuiModel) followWorkspace() tea.Cmd {
 		return nil
 	}
 	return m.opened(officeMsg{h: h, text: "this workspace shows office " + n + " now"})
+}
+
+// worktreeAsk: remove a fired agent's worktree too?
+func (m *tuiModel) worktreeAsk(name, branch string) *modal {
+	return newConfirm("Remove worktree", name+" is fired. Remove its worktree "+hive.Clean(branch, 80)+" too? The branch stays.", func(m *tuiModel) tea.Cmd {
+		return m.run(func() statusMsg {
+			if err := office.RemoveWorktree(m.h, name, false); err != nil {
+				return failed("worktree kept: " + err.Error())
+			}
+			return statusMsg{text: name + " fired; worktree removed (branch kept)", reload: true}
+		})
+	})
 }

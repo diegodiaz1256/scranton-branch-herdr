@@ -404,6 +404,7 @@ func cmdPopup(args []string) error {
 		if !ok || !strings.EqualFold(line, "y") {
 			return nil
 		}
+		docker := office.DockerMode(h, target) != office.DockerOff
 		dst, err := office.Fire(c, h, target)
 		if err != nil {
 			toast(c, "Fire "+target, err.Error())
@@ -417,6 +418,17 @@ func cmdPopup(args []string) error {
 					toast(c, "worktree kept", err.Error())
 				} else {
 					toast(c, "worktree removed", "branch "+br+" kept")
+				}
+			}
+		}
+		if docker {
+			fmt.Print("\nRemove its Docker containers, volumes, networks and images (labelled for it)? y/N: ")
+			if line, ok := readLine(in); ok && strings.EqualFold(line, "y") {
+				var b strings.Builder
+				if err := dockerPrune(h, target, &b); err != nil {
+					toast(c, "Docker clean-up", err.Error())
+				} else {
+					toast(c, "Docker clean-up", strings.TrimSpace(b.String()))
 				}
 			}
 		}

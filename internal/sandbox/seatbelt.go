@@ -57,5 +57,8 @@ func SeatbeltProfile(p Profile) string {
 	for _, f := range clean(p.ReadFiles) {
 		b.WriteString("(allow file-read* (literal " + q(f) + "))\n")
 	}
+	for _, s := range clean(p.DenySockets) {
+		b.WriteString("(deny network-outbound (remote unix-socket (path-literal " + q(s) + ")))\n")
+	}
 	return b.String()
 }
