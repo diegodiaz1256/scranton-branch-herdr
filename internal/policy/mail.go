@@ -298,3 +298,23 @@ func Reject(h *hive.Hive, id, reason, who string) error {
 	h.Log(map[string]any{"kind": "policy-signoff", "item": it.ID, "decision": "rejected"})
 	return saveItem(h, it)
 }
+
+// RedactOutbound takes the sensitive values out of text an agent's words
+// carry outside the office (a trigger's reply to Slack, GitHub, Linear): an
+// agent at the lowest level is not touched, the others get their level's
+// rules turned irreversible.
+func RedactOutbound(h *hive.Hive, agent, text string) string {
+	p, err := Load(h)
+	if err != nil || p == nil {
+		return text
+	}
+	lv := ClearanceOf(h, p, agent)
+	if p.Rank(lv) <= 0 {
+		return text
+	}
+	out, _, err := Redact(h, p, lv, text)
+	if err != nil {
+		return "[withheld: the sensitivity rules could not be applied]"
+	}
+	return out
+}

@@ -26,6 +26,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // GH is the gh binary (tests put a fake one on PATH).
@@ -306,6 +307,16 @@ func Sweep(h *hive.Hive, now time.Time, slack func(Trigger) (SlackAPI, error)) {
 		if err != nil {
 			sent[u.i] = append(sent[u.i], u) // the trigger is gone: nothing to tell
 			continue
+		}
+		if u.posted != "" {
+			// An agent's words going to Slack, GitHub or Linear leave the office:
+			// sensitivity zones may forbid it, or take the sensitive values out.
+			if policy.TriggersDenied(h, fd.Agent) {
+				Record(h, Entry{At: now, ID: t.ID, Kind: t.Kind, Source: fd.Ref, Result: "reply of " + fd.Agent + " withheld: its sensitivity level may not post outside"})
+				sent[u.i] = append(sent[u.i], u)
+				continue
+			}
+			u.text = policy.RedactOutbound(h, fd.Agent, u.text)
 		}
 		switch fd.Kind {
 		case KindSlack:

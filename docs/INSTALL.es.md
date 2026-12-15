@@ -372,6 +372,61 @@ Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
   muestra sus modelos (`ollama/qwen3:30b`) y sb los configura solo para ese
   agente.
 
+### Zonas de sensibilidad (política de IA de la empresa)
+
+Una política define niveles de confidencialidad ordenados
+(`public < internal < confidential < restricted`, con los nombres que quieras),
+qué permite cada nivel y la **habilitación** (clearance) de cada agente. Las
+carpetas, conectores, secretos, runners y entregables llevan una **etiqueta**.
+Sin política la oficina funciona como siempre. La política, su diccionario y el
+mapa del gateway viven en la carpeta de secretos de la oficina, que ningún
+agente puede leer; solo tú los cambias (`sb policy` se niega a ejecutarse con
+`SB_AGENT` puesto, tampoco god puede).
+
+```sh
+sb policy init                                  # plantilla (o --from empresa.yaml)
+sb policy import empresa.yaml --dry-run         # primero el diff
+sb policy import empresa.yaml                   # versionada, con diff y registro
+sb policy clear ana confidential                # habilitación (o sb edit ana --clearance confidential)
+sb policy label path '~/trabajo/finanzas/**' restricted
+sb policy label connector crm confidential
+sb policy check                                 # ¿arrancaría cada agente con esta política?
+sb policy signoff                               # correo retenido para tu aprobación
+sb policy gateway                               # estado del gateway de IA
+```
+
+El formato del fichero (YAML o JSON), los puntos donde se aplica (arranque,
+sandbox, conectores, secretos, runners, correo, entregables, memoria, web,
+disparadores) y los límites están en la sección «Sensitivity zones» del
+README. En resumen:
+
+- Un agente **no arranca** si su motor, modelo o endpoint no cumple su nivel
+  (por ejemplo `restricted` solo con modelos locales o endpoints de empresa con
+  retención cero), si va sin sandbox del SO por encima del nivel más bajo, o
+  si una carpeta de trabajo está etiquetada por encima de su habilitación.
+- Lo etiquetado por encima de su nivel **se oculta** (bwrap/seatbelt/Claude
+  `denyRead` y la guarda de herramientas, que relee las etiquetas en cada
+  llamada); conectores, secretos y runners por encima de su nivel no se le
+  conceden.
+- El correo de un nivel alto a un agente de nivel bajo se **bloquea**, se
+  **redacta** o queda **retenido** en la cola de aprobación
+  (`sb policy signoff approve|reject`, o *Setup → Sensitivity zones*).
+- Con `gateway.required` el supervisor arranca un proxy local (gateway de IA)
+  entre el CLI y la API del modelo: detecta correos, teléfonos, IBAN, tarjetas
+  (Luhn), DNI/NIE, IP, claves, valores de la bóveda y tu diccionario, y los
+  sustituye por marcadores estables (`«PERSON_3»`), o los enmascara,
+  generaliza o bloquea según la política. Las respuestas, también en
+  streaming, recuperan los valores reales. Si el gateway no arranca, el agente
+  no arranca. Motores admitidos: claude (`ANTHROPIC_BASE_URL`) y, con clave de
+  API compatible con OpenAI, codex, opencode y pi; el resto se rechaza en esos
+  niveles.
+- El prompt del agente lleva un bloque generado con su habilitación, lo que no
+  puede ver, tu texto de zona y las reglas de manejo de datos sensibles.
+
+Límites: el gateway protege el canal con el modelo, no la red del shell ni los
+conectores; la detección no inventa nombres que no estén en el diccionario;
+`tasks.json` y `board.md` son compartidos y no se filtran.
+
 ## Cambiar el nombre de una oficina
 
 ```sh

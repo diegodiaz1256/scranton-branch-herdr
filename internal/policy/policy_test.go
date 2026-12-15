@@ -541,3 +541,17 @@ func TestPolicyChangeNotifiesOnlyWhatChangedForThem(t *testing.T) {
 		t.Fatal("an agent that never started was told")
 	}
 }
+
+func TestRedactOutbound(t *testing.T) {
+	h, _ := setup(t)
+	in := "reach ana@corp.es about Acme Corp"
+	if got := RedactOutbound(h, "pub", in); got != in {
+		t.Fatalf("lowest level changed: %s", got)
+	}
+	if got := RedactOutbound(h, "conf", in); strings.Contains(got, "ana@") || strings.Contains(got, "Acme") {
+		t.Fatalf("leak: %s", got)
+	}
+	if !TriggersDenied(h, "rest") && TriggersDenied(h, "pub") {
+		t.Fatal("unexpected")
+	}
+}
