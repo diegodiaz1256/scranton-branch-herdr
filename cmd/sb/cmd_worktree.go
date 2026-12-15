@@ -18,7 +18,9 @@ import (
 const worktreeUsage = `usage: sb worktree config [--setup CMD] [--teardown CMD] [--env-template FILE] [--ports N]
        sb worktree setup <agent>      run its setup again (in its sandbox; log in its folder)
        sb worktree teardown <agent>   run its teardown now
-       sb worktree env <agent>        what its worktree adds to its environment (ports)`
+       sb worktree env <agent>        what its worktree adds to its environment (ports)
+       sb worktree checkpoints <agent>   its turn checkpoints (refs/sb/<agent>/turn-N)
+       sb worktree rollback <agent> N    put its files back as they were at the end of turn N`
 
 func cmdWorktree(args []string) error {
 	if os.Getenv("SB_AGENT") != "" {
@@ -93,6 +95,8 @@ func cmdWorktree(args []string) error {
 		}
 		fmt.Println(orNone(msg))
 		return nil
+	case "checkpoints", "rollback":
+		return worktreeCheckpoints(h, args)
 	case "env":
 		n, err := agent()
 		if err != nil {
@@ -112,4 +116,38 @@ func orNone(s string) string {
 		return "(none)"
 	}
 	return s
+}
+
+// worktreeCheckpoints: sb worktree checkpoints|rollback.
+func worktreeCheckpoints(h *hive.Hive, args []string) error {
+	if len(args) < 2 {
+		return errors.New(worktreeUsage)
+	}
+	name := args[1]
+	if _, err := h.Role(name); err != nil {
+		return fmt.Errorf("no agent %s in this office", hive.Clean(name, 40))
+	}
+	if args[0] == "checkpoints" {
+		cs := office.Checkpoints(h, name)
+		if len(cs) == 0 {
+			fmt.Println("No checkpoints: one is taken at the end of each turn of an agent in a worktree.")
+		}
+		for _, c := range cs {
+			fmt.Printf("turn %-4d %s  %s\n", c.Turn, c.At.Local().Format("2006-01-02 15:04:05"), c.SHA[:min(len(c.SHA), 10)])
+		}
+		return nil
+	}
+	if len(args) != 3 {
+		return errors.New(worktreeUsage)
+	}
+	n, err := strconv.Atoi(args[2])
+	if err != nil {
+		return errors.New("the turn is a number (sb worktree checkpoints " + name + ")")
+	}
+	kept, err := office.Rollback(h, name, n)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s's files are back at turn %d; the state before is turn %d (sb worktree rollback %s %d undoes it)\n", name, n, kept, name, kept)
+	return nil
 }

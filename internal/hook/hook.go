@@ -73,6 +73,10 @@ var shellTools = map[string]bool{"bash": true, "powershell": true, "shell": true
 // process may; nil in tests.
 var Router func(h *hive.Hive)
 
+// Checkpoint is called at the end of each turn (Stop): it snapshots an
+// agent's worktree (office.CheckpointTurn); nil in tests.
+var Checkpoint func(h *hive.Hive, agent string)
+
 // Run handles one hook event: payload in, JSON answer out.
 func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 	raw, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
@@ -162,6 +166,9 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		return reply(map[string]any{}) // the CLI asks in its own pane
 	case "Stop", "SubagentStop":
 		spend(h, env, event, p)
+		if event == "Stop" && Checkpoint != nil {
+			Checkpoint(h, env.Agent)
+		}
 		if event == "Stop" && Router != nil {
 			Router(h)
 		}

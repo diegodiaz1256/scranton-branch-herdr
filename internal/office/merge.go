@@ -591,6 +591,7 @@ func DeleteAgentBranch(h *hive.Hive, name string, force bool) error {
 	if err := RemoveWorktree(h, name, force); err != nil {
 		return err
 	}
+	DropCheckpoints(m.Repo, name)
 	_, err = git(m.Repo, "branch", "-D", m.Branch)
 	_ = os.Remove(prPath(h, name))
 	return err

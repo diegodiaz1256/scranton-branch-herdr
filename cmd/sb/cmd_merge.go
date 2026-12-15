@@ -28,7 +28,7 @@ const mergeUsage = `usage: sb merge <agent> [--squash|--rebase|--pr] [--base BRA
 
 func registerReviewCmds() {
 	register("merge", "land an agent's worktree branch: try it, test it, merge, squash, rebase or open a PR (sb merge <agent> --help)", cmdMerge)
-	register("worktree", "agent worktrees: config (setup, teardown, .env template, ports) | setup | teardown | env <agent>", cmdWorktree)
+	register("worktree", "agent worktrees: config (setup, teardown, .env template, ports) | setup | teardown | env | checkpoints | rollback <agent>", cmdWorktree)
 }
 
 // mergeTester is the --test: a runner the human defined (its secrets set),

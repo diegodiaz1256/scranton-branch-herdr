@@ -162,9 +162,12 @@ func TestStopNeverBlocks(t *testing.T) {
 	routed := false
 	Router = func(*hive.Hive) { routed = true }
 	defer func() { Router = nil }()
+	snap := ""
+	Checkpoint = func(_ *hive.Hive, a string) { snap = a }
+	defer func() { Checkpoint = nil }()
 	r := run(t, f.env, map[string]any{"hook_event_name": "Stop"})
-	if len(r) != 0 || !routed {
-		t.Fatal(r, routed)
+	if len(r) != 0 || !routed || snap != "jim" {
+		t.Fatal(r, routed, snap)
 	}
 }
 

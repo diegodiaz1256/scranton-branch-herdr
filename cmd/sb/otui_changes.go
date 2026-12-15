@@ -449,6 +449,8 @@ func (m *tuiModel) changesAction(k string, s office.BranchStatus) (tea.Cmd, bool
 		m.mergeForm(s, office.MergePR)
 	case "u":
 		m.rerunSetup(s.Agent)
+	case "K":
+		m.openCheckpoints(s.Agent)
 	case "t":
 		m.mergeForm(s, "test")
 	case "X":
@@ -602,15 +604,16 @@ func (m *tuiModel) changesBindings() []key.Binding {
 
 // changesActionKeys: the per-agent actions' keys (changesAction).
 func (m *tuiModel) changesActionKeys() []key.Binding {
-	return []key.Binding{kb("m", "merge"), kb("p", "pull request"), kb("t", "test merged"), kb("X", "decline request"), kb("u", "rerun setup")}
+	return []key.Binding{kb("m", "merge"), kb("p", "pull request"), kb("t", "test merged"), kb("X", "decline request"), kb("u", "rerun setup"), kb("K", "checkpoints")}
 }
 
 // reviewData is what the Changes view shows.
 type reviewData struct {
 	Changes  []office.BranchStatus
-	Requests []office.MergeRequest       // the orchestrator's merge requests
-	PRs      map[string]*office.PRRecord // the agents' pull requests and their checks
-	Overlaps []office.Overlap            // files two agents both changed, and their conflicts
+	Requests []office.MergeRequest          // the orchestrator's merge requests
+	PRs      map[string]*office.PRRecord    // the agents' pull requests and their checks
+	Overlaps []office.Overlap               // files two agents both changed, and their conflicts
+	Ckpts    map[string][]office.Checkpoint // the agents' turn checkpoints, newest first
 }
 
 // prPolling: a gh call for the pull requests' checks is under way.
@@ -645,12 +648,15 @@ const prEvery = 60 * time.Second
 func (l *loader) loadChanges(d *tuiData) {
 	if l.changes.Load() && time.Since(l.changesAt) >= changesEvery {
 		var list []office.BranchStatus
+		ck := map[string][]office.Checkpoint{}
 		for _, n := range office.AgentBranches(l.h) {
 			list = append(list, office.BranchStatusOf(l.h, n, ""))
+			ck[n] = office.Checkpoints(l.h, n)
 		}
-		l.last.Rev.Changes, l.changesAt = list, time.Now()
+		l.last.Rev.Changes, l.last.Rev.Ckpts, l.changesAt = list, ck, time.Now()
 	}
 	d.Rev.Changes = l.last.Rev.Changes
+	d.Rev.Ckpts = l.last.Rev.Ckpts
 	if agents := office.AgentBranches(l.h); len(agents) > 1 && time.Since(time.Unix(overlapAt.Load(), 0)) >= overlapEvery && overlapRunning.CompareAndSwap(false, true) {
 		overlapAt.Store(time.Now().Unix())
 		h := l.h
@@ -764,6 +770,9 @@ func (m *tuiModel) changeDetail(s office.BranchStatus, w int) []string {
 	}
 	if p := m.d.Rev.PRs[s.Agent]; p != nil {
 		out = append(out, clip("PR      "+hive.Clean(p.URL, 200)+" · "+prBadge(p)+" "+stDim.Render(hive.Clean(p.Detail, 120)), w))
+	}
+	if cs := m.d.Rev.Ckpts[s.Agent]; len(cs) > 0 {
+		out = append(out, stDim.Render(clip(fmt.Sprintf("Turns   %d checkpoint(s), the last turn %d at %s: K lists them, to roll back", len(cs), cs[0].Turn, cs[0].At.Local().Format("15:04")), w)))
 	}
 	for _, o := range m.d.Rev.Overlaps {
 		if o.A != s.Agent && o.B != s.Agent {
@@ -997,4 +1006,45 @@ func (m *tuiModel) rerunSetup(agent string) {
 		})
 	})
 	m.modal.ok = "Run"
+}
+
+// openCheckpoints: K, the agent's turn checkpoints; picking one rolls its
+// worktree's files back to the end of that turn (after a confirm).
+func (m *tuiModel) openCheckpoints(agent string) {
+	cs := m.d.Rev.Ckpts[agent]
+	if len(cs) == 0 {
+		cs = office.Checkpoints(m.h, agent)
+	}
+	if len(cs) == 0 {
+		m.status = agent + " has no checkpoints yet: one is taken at the end of each of its turns"
+		return
+	}
+	var items []menuItem
+	for _, c := range cs {
+		c := c
+		items = append(items, menuItem{fmt.Sprintf("turn %d · %s · %s", c.Turn, c.At.Local().Format("01-02 15:04:05"), c.SHA[:min(len(c.SHA), 8)]), "",
+			func(m *tuiModel) tea.Cmd { m.confirmRollback(agent, c.Turn); return nil }})
+	}
+	m.modal = newMenu("Roll "+hive.Clean(agent, 32)+" back to…", items)
+}
+
+func (m *tuiModel) confirmRollback(agent string, turn int) {
+	if r := m.rowByName(agent); r != nil {
+		if st := rowState(*r); st == "working" || st == "thinking" || st == "starting" {
+			m.status, m.bad = agent+" is working: halt it first (h in Agents), then roll back", true
+			return
+		}
+	}
+	h := m.h
+	m.modal = newConfirm("Roll back", fmt.Sprintf("Put %s's worktree files back as they were at the end of turn %d? What changed since goes (kept as a new checkpoint, so this can be undone); its branch and commits stay. %s is told.", agent, turn, agent), func(m *tuiModel) tea.Cmd {
+		return m.run(func() statusMsg {
+			kept, err := office.Rollback(h, agent, turn)
+			if err != nil {
+				return failed("rollback: " + err.Error())
+			}
+			m.ld.changes.Store(true)
+			return statusMsg{text: fmt.Sprintf("%s's files are back at turn %d (the state before is turn %d)", agent, turn, kept), reload: true}
+		})
+	})
+	m.modal.ok = "Roll back"
 }

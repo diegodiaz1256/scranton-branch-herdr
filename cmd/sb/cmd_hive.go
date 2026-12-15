@@ -231,6 +231,11 @@ func cmdHook(args []string) error {
 			_, _ = office.RouteAndWake(herdr.New(), h)
 		}
 	}
+	hook.Checkpoint = func(h *hive.Hive, agent string) {
+		if _, err := office.CheckpointTurn(h, agent); err != nil {
+			h.Log(map[string]any{"kind": "checkpoint-failed", "agent": agent, "error": err.Error()})
+		}
+	}
 	hook.Asker = func(h *hive.Hive, agent string, p map[string]any) map[string]any {
 		stop := make(chan os.Signal, 1)
 		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)

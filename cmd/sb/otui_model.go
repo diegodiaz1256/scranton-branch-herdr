@@ -1500,6 +1500,7 @@ func helpText() []string {
 		"  in a diff         ↑↓ line · space marks a range · c comment · R send all comments",
 		"                    s side by side or unified · n N next or previous file · [ ] hunk",
 		"  m p t X           merge (merge, squash or rebase; tests first) · pull request (gh) · test the merged result · decline god's request",
+		"  K                 its turn checkpoints (one per turn, the last 20): pick one to roll its files back",
 		"  u                 run the agent's worktree setup again (sb worktree config sets it; ports: PORT, SB_PORT_BASE)",
 
 		"",

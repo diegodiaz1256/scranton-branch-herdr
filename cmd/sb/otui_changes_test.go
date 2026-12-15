@@ -289,3 +289,41 @@ func TestWorktreeSetupCmdAndRerun(t *testing.T) {
 		t.Fatal("the agent's own setup was not saved")
 	}
 }
+
+// K lists the turns; picking one, then confirming, rolls the files back.
+func TestTUIChangesRollback(t *testing.T) {
+	h, _, wt := changesHive(t)
+	_ = os.WriteFile(filepath.Join(wt, "a.txt"), []byte("turn one\n"), 0o644)
+	if n, err := office.CheckpointTurn(h, "jim"); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	_ = os.WriteFile(filepath.Join(wt, "a.txt"), []byte("turn two\n"), 0o644)
+	if n, _ := office.CheckpointTurn(h, "jim"); n != 2 {
+		t.Fatal("no turn 2")
+	}
+	m := newTUIModel(nil, h, pluginCtx{}, true)
+	m.w, m.ht = 140, 40
+	m.d.Rows = []manageRow{{Name: "god", God: true}, {Name: "jim", State: "idle"}}
+	m.Update(tkey("C"))
+	m.ld.changes.Store(true)
+	m.ld.loadChanges(&m.d)
+	if out := checkFits(t, m, "turns"); !strings.Contains(out, "2 checkpoint(s), the last turn 2") {
+		t.Fatalf("no checkpoints line:\n%s", out)
+	}
+	m.Update(tkey("K"))
+	if m.modal == nil || len(m.modal.items) != 2 {
+		t.Fatal("K: no list of turns")
+	}
+	m.Update(tkey("down"))
+	m.Update(tkey("enter"))
+	if m.modal == nil || m.modal.kind != mConfirm {
+		t.Fatal("no confirm")
+	}
+	runCmd(m, m.submitModal())
+	if b, _ := os.ReadFile(filepath.Join(wt, "a.txt")); string(b) != "turn one\n" {
+		t.Fatalf("a.txt %q (%s)", b, m.status)
+	}
+	if len(office.Checkpoints(h, "jim")) != 3 {
+		t.Fatal("the state before was not kept")
+	}
+}
