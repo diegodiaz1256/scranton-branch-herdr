@@ -123,7 +123,8 @@ func costOffices(day string, asJSON bool) error {
 }
 
 // capKeys are the office.json keys `sb limits set` edits.
-var capKeys = []string{"cost_cap_usd", "office_cap_usd", "token_cap", "cap_warn_pct", "runaway_repeat", "runaway_tool_calls", "limit_wait_secs"}
+var capKeys = []string{"cost_cap_usd", "office_cap_usd", "token_cap", "cap_warn_pct", "runaway_repeat", "runaway_tool_calls", "limit_wait_secs",
+	"error_storm", "error_window_secs", "token_velocity_per_min", "no_progress_mins", "breaker_ladder", "ladder_step_secs"}
 
 func cmdLimits(args []string) error {
 	sub := "list"
@@ -143,6 +144,9 @@ func cmdLimits(args []string) error {
 		}
 		fmt.Printf("caps (office.json; 0 = off): cost_cap_usd=%g office_cap_usd=%g token_cap=%d cap_warn_pct=%d runaway_repeat=%d runaway_tool_calls=%d limit_wait_secs=%d\n\n",
 			caps.CostCapUSD, caps.OfficeCapUSD, caps.TokenCap, caps.CapWarnPct, caps.RunawayRepeat, caps.RunawayToolCalls, caps.LimitWaitSecs)
+		sc := cost.Signals(caps)
+		fmt.Printf("signals: error_storm=%d in %s, token_velocity_per_min=%d (0 = off), no_progress_mins=%d (0 = off), breaker_ladder=%s, ladder_step_secs=%d\n\n",
+			sc.ErrorStorm, sc.ErrorWindow, sc.Velocity, int(sc.NoProgress.Minutes()), map[int]string{2: "steer", 3: "halt", 4: "stop"}[sc.Top], int(sc.Step.Seconds()))
 		info := office.ManageCost(h, now)
 		names := make([]string, 0, len(info))
 		for n := range info {
@@ -159,7 +163,23 @@ func cmdLimits(args []string) error {
 			case "limited":
 				state = "limited until " + ci.Until.Local().Format("Jan 2 15:04") + ": " + hive.Clean(ci.Reason, 80)
 			}
+			if ci.Trip != "" {
+				state += " · breaker " + hive.Clean(ci.Trip, 120)
+			}
 			fmt.Printf("%-14s %10s %10s  %s\n", n, fmt.Sprintf("$%.2f", ci.Today), fmt.Sprintf("$%.2f", ci.Total), state)
+		}
+		var trips []string
+		for _, n := range names {
+			for _, t := range info[n].Trips {
+				trips = append(trips, t.At.Local().Format("Jan 2 15:04")+"  "+fmt.Sprintf("%-14s %-6s %s", n, t.Action, hive.Clean(t.Why, 120)))
+			}
+		}
+		if len(trips) > 0 {
+			sort.Strings(trips)
+			fmt.Println("\nbreaker trips (last 20 per agent):")
+			for _, l := range trips[max(0, len(trips)-30):] {
+				fmt.Println("  " + l)
+			}
 		}
 		return nil
 	case "reset":
@@ -192,6 +212,18 @@ func cmdLimits(args []string) error {
 }
 
 func setCap(h *hive.Hive, key, val string) error {
+	if key == "breaker_ladder" {
+		switch val {
+		case "steer", "halt", "stop":
+		default:
+			return fmt.Errorf("breaker_ladder: steer (warn, then a note), halt (then halt) or stop (then close its pane)")
+		}
+		err := h.UpdateOffice(func(o *hive.Office) { o.BreakerLadder = val })
+		if err == nil {
+			fmt.Printf("%s = %s\n", key, val)
+		}
+		return err
+	}
 	f, err := strconv.ParseFloat(val, 64)
 	if err != nil {
 		return fmt.Errorf("%s: %q is not a number", key, val)
@@ -214,6 +246,16 @@ func setCap(h *hive.Hive, key, val string) error {
 			o.RunawayToolCalls = i
 		case "limit_wait_secs":
 			o.LimitWaitSecs = i
+		case "error_storm":
+			o.ErrorStorm = i
+		case "error_window_secs":
+			o.ErrorWindowSecs = i
+		case "token_velocity_per_min":
+			o.TokenVelocity = int64(f)
+		case "no_progress_mins":
+			o.NoProgressMins = i
+		case "ladder_step_secs":
+			o.LadderStepSecs = i
 		default:
 			bad = fmt.Errorf("unknown key %q; keys: %s", key, strings.Join(capKeys, ", "))
 		}

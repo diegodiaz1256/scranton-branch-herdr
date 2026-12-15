@@ -160,6 +160,9 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 			}
 		}
 		return reply(map[string]any{}) // the CLI asks in its own pane
+	case "StopFailure":
+		spend(h, env, event, p) // an API error ended the turn: the breaker counts it
+		return reply(map[string]any{})
 	case "Stop", "SubagentStop":
 		spend(h, env, event, p)
 		if event == "Stop" && Router != nil {

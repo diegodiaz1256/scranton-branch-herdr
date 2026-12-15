@@ -51,13 +51,16 @@ func ingest(h *hive.Hive, name, path string, s *State, now time.Time) error {
 			if when.IsZero() {
 				when = now
 			}
-			if hit := FindLimit(r.ErrText, when); hit != nil {
-				hit.Text = hive.Clean(hit.Text, 160)
-				if hit.Reset.IsZero() {
-					hit.Reset = when.Add(limitWait(h, hit.Kind))
-				}
-				hits = append(hits, hit)
+			hit := FindLimit(r.ErrText, when)
+			if hit == nil {
+				s.NoteError(when) // an API error that is not a limit: the storm arm
+				continue
 			}
+			hit.Text = hive.Clean(hit.Text, 160)
+			if hit.Reset.IsZero() {
+				hit.Reset = when.Add(limitWait(h, hit.Kind))
+			}
+			hits = append(hits, hit)
 		}
 		cur.Off, cur.Ino = off, ino
 		if _, _, err := st.Apply(name, path, cur, recs, t, now); err != nil {
@@ -74,6 +77,7 @@ func ingest(h *hive.Hive, name, path string, s *State, now time.Time) error {
 	s.USD, s.Work, s.OfficeUSD = usd, u.Work(), st.Office(day)
 	_, s.TotalUSD = st.Agent(name, "")
 	s.Transcript, s.Off, s.LastIngest = path, cur.Off, now
+	s.noteSample(now)
 	// Only a limit that still holds counts (an old one in a resumed
 	// session's history does not).
 	for i := len(hits) - 1; i >= 0; i-- {

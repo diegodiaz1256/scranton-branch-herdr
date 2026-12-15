@@ -1225,7 +1225,8 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 	body = append(body, "",
 		stFaint.Render("  "+fit("AGENT", nameW+2)+fit("TODAY", 10)+fit("TOTAL", 10)+fit("", barW+2)+"STATE"))
 	sel := m.sel[navCost]
-	room := h - 2 - len(body)
+	trips := m.tripLines(cw, min(7, max(0, h-2-len(body)-len(m.d.Rows))))
+	room := h - 2 - len(body) - len(trips)
 	t0 := listTop(sel, len(m.d.Rows), room)
 	for i := t0; i < min(t0+room, len(m.d.Rows)); i++ {
 		r := m.d.Rows[i]
@@ -1240,6 +1241,8 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 			st += stDim.Render(" until " + ci.Until.Local().Format("15:04"))
 		} else if ci.Reason != "" {
 			st += stDim.Render(" " + hive.Clean(ci.Reason, 80))
+		} else if ci.Trip != "" {
+			st += fg(colBlocked).Render(" breaker " + hive.Clean(ci.Trip, 80))
 		}
 		a := m.av(r.Name, r.Role, r.Engine)
 		line := "  " + m.glyph(r.Name, r.Role, r.Engine) + avatarFg(a.Color).Render(fit(hive.Clean(r.Name, 32), nameW)) +
@@ -1250,6 +1253,7 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 		m.z.add(x0+1, y0+1+len(body), w-2, 1, "cost:"+itoa(i))
 		body = append(body, line)
 	}
+	body = append(body, trips...)
 	m.z.add(x0, y0, w, h, "scroll:list")
 	return panel("Cost / Limits", w, h, body, true, 1)
 }

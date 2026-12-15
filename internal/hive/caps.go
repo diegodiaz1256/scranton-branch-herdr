@@ -26,4 +26,19 @@ type Caps struct {
 	// automatic nudges when the notice gives no reset time (0: 900 for a
 	// usage limit, 120 for a 429 or an overload).
 	LimitWaitSecs int `json:"limit_wait_secs,omitempty"`
+	// ErrorStorm: this many API errors (not usage limits) within
+	// ErrorWindowSecs trip the signal breaker (0: 5, negative: off).
+	ErrorStorm      int `json:"error_storm,omitempty"`
+	ErrorWindowSecs int `json:"error_window_secs,omitempty"` // 0: 300
+	// TokenVelocity: more work tokens a minute than this trips it (0: off).
+	TokenVelocity int64 `json:"token_velocity_per_min,omitempty"`
+	// NoProgressMins: this long without a file written, a hive message
+	// sent or a human prompt while spending trips it (0: off).
+	NoProgressMins int `json:"no_progress_mins,omitempty"`
+	// BreakerLadder: how far a signal trip climbs, one step per
+	// LadderStepSecs while it holds: "steer" (default: warn, then a note
+	// in the turn), "halt" (then halt as a cap does) or "stop" (then the
+	// router closes the agent's pane: the hard stop).
+	BreakerLadder  string `json:"breaker_ladder,omitempty"`
+	LadderStepSecs int    `json:"ladder_step_secs,omitempty"` // 0: 120
 }
