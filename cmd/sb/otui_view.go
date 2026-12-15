@@ -918,6 +918,8 @@ func kindStyle(k string) lipgloss.Style {
 		return fg(colBlocked)
 	case "msg":
 		return fg(colGold)
+	case "runner":
+		return fg(colWorking)
 	}
 	return stDim
 }

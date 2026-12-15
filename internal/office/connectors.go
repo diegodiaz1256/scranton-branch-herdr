@@ -162,6 +162,9 @@ func (c Connector) Public() Connector {
 // IntegrationsID is the gateway's built-in REST broker (integration_request).
 const IntegrationsID = "@integrations"
 
+// RunnersID is the gateway's runner service (runner_run, runner_propose).
+const RunnersID = "@runners"
+
 // Connector secrets (tokens in env and headers) never live in the hive,
 // which every agent can read. The office's list is kept 0600 under
 // <state>/secrets/<office id>/, a folder the sandboxes and the tool guard
@@ -463,6 +466,9 @@ func RevokeAgentToken(h *hive.Hive, agent string) {
 // when the grant is read-only). The REST APIs the
 // agent may use come as one server, sb-integrations (integration_request).
 func ConnectorServers(h *hive.Hive, agent, sbBin string) map[string]any {
+	// Every agent has a token, connectors or not: its runner tools
+	// (runner_run...) reach the gateway with it, started on demand.
+	_, _ = AgentToken(h, agent)
 	m, err := LoadConnectors(h)
 	if err != nil {
 		return nil

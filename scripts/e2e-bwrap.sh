@@ -71,6 +71,24 @@ $SB connectors revoke keyed cody >/dev/null; T 'KEEP sb-keyed leak {}'
 check "a revoke ends the open session" "last | grep -q 'granted'"
 check "the key is in no file but the secret store" "! grep -rl '$KEY' '$E' | grep -v '/secrets/[0-9a-f]*/connectors.json$'"
 
+# The vault: a runner uses a secret the agent never sees.
+RT=rk-e2eRUNNER67890; RT64=$(printf %s "$RT" | base64)
+printf %s "$RT" | $SB secret set RUN_TOKEN --agent cody >/dev/null
+$SB runner add leak --secret RUN_TOKEN --approval never -- 'echo "tok=$RUN_TOKEN"; printf %s "$RUN_TOKEN" | base64; touch "'"$P"'/runner-evil" 2>&1 | tail -1; cat '"$(find "$E/.local/state" -name vault-values.json)"' 2>&1 | head -c 80' >/dev/null
+T 'MCP sb runner_run {"name":"leak"}'
+check "a runner gets the secret: its output comes back masked" "last | grep -q 'tok=\*\*\*' && ! last | grep -q '$RT' && ! last | grep -q '$RT64'"
+check "a runner runs in the agent's sandbox: no write outside its folders, no secret store" "[ ! -e '$P/runner-evil' ] && last | grep -q 'Read-only file system' && ! last | grep -q RUN_TOKEN"
+T 'MCP sb runner_run {"name":"leak","args":"; cat /etc/passwd"}'
+check "runner_run takes a name and nothing else" "last | grep -q 'takes only name'"
+T 'SH env; cat /proc/$PPID/environ | tr "\0" "\n"'
+check "the agent's environment has no secret" "last | grep -q SB_AGENT && ! last | grep -q '$RT' && ! last | grep -q RUN_TOKEN"
+T 'MCP sb runner_propose {"name":"check","command":"echo $RUN_TOKEN","secrets_needed":["RUN_TOKEN"],"why":"e2e"}'
+id=$($SB runner asks | grep -o '^run-[0-9a-f]*' | head -1)
+$SB runner approve "$id" >/dev/null
+check "a proposal waits for the human, who approves it" "last | grep -q 'Proposed runner check' && $SB runner list | grep -q '^check ' && grep -rq 'runner. check added' '$H/agents/cody'"
+check "the secret is in no file but the vault" "! grep -rl -e '$RT' -e '$RT64' '$E' | grep -v '/secrets/[0-9a-f]*/vault-values.json$'"
+check "runs are in the office's log, without the value" "grep -q '\"kind\":\"runner\".*leak' '$H/log.jsonl'"
+
 pane() { hd agent get qa_cody | grep -o '"pane_id":"[^"]*"'; }
 p0=$(pane); n=$(grep -c '^ARGS' "$L"); hd agent prompt qa_cody EXIT >/dev/null; sleep .5; $SB send cody "hello after exit" >/dev/null
 wait_for "grep -q 'PROMPT hello after exit' '$L'"
