@@ -827,6 +827,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	case "V":
 		return m.setNav(navSecrets)
 	case "C":
+		if m.nav == navSecrets {
+			break // Secrets: duplicate a runner
+		}
 		return m.setNav(navChanges)
 	case "P":
 		return m.globalKey(k)
