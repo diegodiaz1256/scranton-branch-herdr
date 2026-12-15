@@ -77,7 +77,7 @@ wait_for "grep -q 'PROMPT hello after exit' '$L'"
 check "a chat during its restart: same pane, resumed, role prompt once" "[ '$p0' = \"\$(pane)\" ] && grep '^ARGS' '$L' | tail -1 | grep -q resume && [ \$(grep -c 'PROMPT You are cody' '$L') = 1 ]"
 sp=$(pgrep -f "run --hive $H cody" | head -1)
 cp "$SB" "$SB.new"; touch -d '+1 minute' "$SB.new"; mv -f "$SB.new" "$SB"
-n=$(grep -c '^ARGS' "$L"); hd agent prompt cody EXIT >/dev/null
+n=$(grep -c '^ARGS' "$L"); hd agent prompt qa_cody EXIT >/dev/null
 wait_for "[ \$(grep -c '^ARGS' '$L') -gt $n ]"
 check "after an sb update, its supervisor reloads itself before starting it again" "grep -q supervisor-update '$H/log.jsonl' && [ \"\$(readlink /proc/$sp/exe)\" = '$SB' ] && [ \"\$(pgrep -f 'run --hive $H cody' | head -1)\" = $sp ]"
 $SB fire cody >/dev/null; sleep 1
