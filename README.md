@@ -554,7 +554,14 @@ removes the block, `sb keys` lists them, Alt+K shows them in herdr. Alt+1..9
 goes to the agent with that number in the sidebar and the Agents view (the
 orchestrator is 1, the rest by name). A stopped one is started, its session
 resumed, if its office is open. They are left out when you have your own
-`[keys.indexed]`. Note that an Alt key bound here no longer reaches the
+`[keys.indexed]`. Past nine agents, Alt+J (*Office: go to an agent*) lists
+them all: type any part of a name, its display name or its role (the filter
+is fuzzy) and Enter goes there. Alt+N (*Office: next agent that needs you*)
+goes to the most urgent one: a permission request or a question waiting for
+you (the orchestrator when its approval dialog is open), then a crash loop,
+then mail an agent wrote to you, then an idle agent with unread mail; a
+toast says why. Pressed again from that agent's pane it goes on to the next.
+Note that an Alt key bound here no longer reaches the
 program in the pane (e.g. readline's Alt+D).
 
 | Key | Does |
@@ -565,6 +572,8 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+: | quick actions: the focused agent's, then every office action (Alt+Shift+. on a Spanish keyboard) |
 | Alt+k | shortcuts cheatsheet |
 | Alt+1..9 | go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed) |
+| Alt+j | go to any agent: type part of its name |
+| Alt+n | go to the next agent that needs you (approval, question, crash, mail for you, idle with mail) |
 | Alt+m | message the focused agent |
 | Alt+g | message the orchestrator (god) |
 | Alt+s | steer the focused agent mid-turn |

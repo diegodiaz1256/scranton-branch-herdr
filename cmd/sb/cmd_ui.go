@@ -104,6 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
 var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update",
+	"jump", "next",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -156,6 +157,9 @@ func cmdAction(args []string) error {
 }
 
 func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
+	if err, ok := quickwinAction(c, h, id, p); ok { // jump, next (cmd_jump.go)
+		return err
+	}
 	if d, ok := strings.CutPrefix(id, "agent-"); ok {
 		return goToAgent(c, h, atoiSafe(d))
 	}

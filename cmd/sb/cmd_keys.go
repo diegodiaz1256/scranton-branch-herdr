@@ -39,6 +39,8 @@ var keyTable = []keyBind{
 	{"alt+:", "quick", "quick actions: the focused agent's, then every office action (Alt+Shift+. on a Spanish keyboard)"},
 	{"alt+k", "keys", "shortcuts cheatsheet"},
 	{"alt+1..9", "agent-", "go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed)"},
+	{"alt+j", "jump", "go to any agent: type part of its name"},
+	{"alt+n", "next", "go to the next agent that needs you (approval, question, crash, mail for you, idle with mail)"},
 	{"alt+m", "message-agent", "message the focused agent"},
 	{"alt+g", "message-god", "message the orchestrator (god)"},
 	{"alt+s", "steer", "steer the focused agent mid-turn"},
