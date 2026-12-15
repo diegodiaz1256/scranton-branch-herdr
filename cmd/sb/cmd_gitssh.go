@@ -51,7 +51,7 @@ func (s *gitSSHServer) ensure(on bool, cwd string) string {
 	if !on {
 		return ""
 	}
-	s.defs = office.GitDefaultRules(cwd)
+	s.defs = nil // its rules are the office's only: see office.GitSeedRemotes
 	if s.ln != nil {
 		return s.ln.Addr().String()
 	}
@@ -115,6 +115,11 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 		if sub == "off" {
 			fmt.Printf("%s: git over SSH off; the gateway refuses everything from now on\n", agent)
 			return nil
+		}
+		if seeded, err := office.GitSeedRemotes(h, agent); err != nil {
+			return err
+		} else if len(seeded) > 0 {
+			fmt.Printf("%s: its project's remotes are readable now (rules kept by the office; a remote it adds later opens nothing)\n", agent)
 		}
 		fmt.Printf("%s: git over SSH on; it takes effect on its next start (sb restart %s)\n", agent, agent)
 		fmt.Print(gitRulesText(h, agent))
@@ -188,13 +193,9 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 // by default, then its own.
 func gitRulesText(h *hive.Hive, agent string) string {
 	var b strings.Builder
-	defs := office.GitDefaultRules(office.GitCwd(h, agent))
 	rules := office.GitRules(h, agent)
-	if len(defs)+len(rules) == 0 {
-		b.WriteString("  no rules: every git request is refused (its project has no remote)\n")
-	}
-	for _, r := range defs {
-		fmt.Fprintf(&b, "  %-52s (default: a remote of its project)\n", r.String())
+	if len(rules) == 0 {
+		b.WriteString("  no rules: every git request is refused or asked in Secrets\n")
 	}
 	for _, r := range rules {
 		fmt.Fprintf(&b, "  %s\n", r.String())

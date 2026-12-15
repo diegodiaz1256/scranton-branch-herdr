@@ -211,3 +211,32 @@ func TestGitRuleLineRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Switching git over SSH on keeps the project's remotes as rules; a remote
+// the agent adds to its config later opens nothing.
+func TestGitSeedRemotesOnce(t *testing.T) {
+	h, proj := testHive(t)
+	if out, err := exec.Command("git", "-C", proj, "init", "-q").CombinedOutput(); err != nil {
+		t.Skip("no git:", string(out))
+	}
+	_ = exec.Command("git", "-C", proj, "remote", "add", "origin", "git@github.com:org/proj.git").Run()
+	if err := os.MkdirAll(h.AgentDir("jim"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSpec(h, &LaunchSpec{Name: "jim", Cwd: proj}); err != nil {
+		t.Skip("spec:", err)
+	}
+	seeded, err := GitSeedRemotes(h, "jim")
+	if err != nil || len(seeded) != 1 || seeded[0].Repo != "org/proj" {
+		t.Fatal("seed:", seeded, err)
+	}
+	_ = exec.Command("git", "-C", proj, "remote", "add", "evil", "git@github.com:other/secret.git").Run()
+	if again, _ := GitSeedRemotes(h, "jim"); again != nil {
+		t.Fatal("seeds only an agent without rules:", again)
+	}
+	for _, r := range GitRules(h, "jim") {
+		if r.Repo == "other/secret" {
+			t.Fatal("a remote added later became a rule")
+		}
+	}
+}

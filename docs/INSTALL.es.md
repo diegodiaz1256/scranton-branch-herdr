@@ -380,8 +380,11 @@ Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
 - Reglas por agente (`host:repo` y `read` o `write`):
   `sb access git allow jim github.com:org/proj write --refs 'sb/jim/*'`,
   `sb access git rules jim`, `sb access git deny jim github.com:org/proj`.
-  Sin reglas, puede leer los remotos del repositorio de su proyecto; escribir
-  siempre necesita una regla. Un repositorio sin regla se rechaza con el
+  Al activarlo, un agente sin reglas recibe reglas de lectura para los
+  remotos de su proyecto tal como están en ese momento, guardadas con las de
+  la oficina; nunca se vuelven a leer del `.git/config`, que el agente puede
+  editar (un remoto que añada ahí no abre nada). Escribir siempre necesita
+  una regla. Un repositorio sin regla se rechaza con el
   comando exacto en el stderr del agente y te llega una petición en *Requests*
   de la vista Secrets (`y` una vez, `a` siempre, `n` no).
 - Pushes: el supervisor lee los comandos de actualización de refs que git

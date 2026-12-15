@@ -436,7 +436,24 @@ func ParseRemoteURL(u string) (host string, port int, repo string, ok bool) {
 	return h, port, repo, true
 }
 
-// GitDefaultRules are read rules for the remotes of the repository at cwd.
+// GitSeedRemotes gives an agent without rules read rules for its project's
+// remotes, as they are now. It runs when the human switches git over SSH
+// on: the rules are kept with the office's, never read again from the
+// project's .git/config, which the agent can edit (a remote it adds there
+// opens nothing).
+func GitSeedRemotes(h *hive.Hive, agent string) ([]GitRule, error) {
+	if len(GitRules(h, agent)) > 0 {
+		return nil, nil
+	}
+	defs := GitDefaultRules(GitCwd(h, agent))
+	if len(defs) == 0 {
+		return nil, nil
+	}
+	return defs, SetGitRules(h, agent, defs)
+}
+
+// GitDefaultRules are read rules for the remotes of the repository at cwd:
+// what GitSeedRemotes and the edit form suggest, never applied on their own.
 func GitDefaultRules(cwd string) []GitRule {
 	if cwd == "" {
 		return nil

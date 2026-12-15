@@ -39,12 +39,13 @@ func accessFields(h *hive.Hive, name string, e office.AgentEdit) []field {
 	for _, r := range office.GitRules(h, name) {
 		lines = append(lines, r.String())
 	}
-	var defs []string
-	for _, r := range office.GitDefaultRules(office.GitCwd(h, name)) {
-		defs = append(defs, r.Host+":"+r.Repo)
+	if len(lines) == 0 { // suggested: its project's remotes, to read; saved only with the form
+		for _, r := range office.GitDefaultRules(office.GitCwd(h, name)) {
+			lines = append(lines, r.String())
+		}
 	}
 	rules := withHint(areaField(fGitRules, strings.Join(lines, "\n"), "host:repo read|write [refs=sb/<agent>/*] [+default-branch] [+delete] [port=N]"),
-		"one rule per line; its project's remotes are readable already ("+orDefaultStr(strings.Join(defs, ", "), "none found")+"); a write rule keeps main and master unless +default-branch; an unknown repo is asked in Secrets (V)")
+		"one rule per line, nothing else is allowed (new ones start with its project's remotes, to read); a write rule keeps main and master unless +default-branch; an unknown repo is asked in Secrets (V)")
 	return []field{
 		toggleField(fGitSSH, e.GitSSH, "git over SSH: only git's own services, per repository, your keys never seen by it"),
 		rules,

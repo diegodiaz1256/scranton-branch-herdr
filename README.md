@@ -1132,9 +1132,11 @@ sb access git deny jim github.com:org/proj
 - `read` is fetch, clone, archive and LFS download; `write` adds push and LFS
   upload. `*` stays inside one path level (`team/*` is `team/proj`, not
   `team/a/b`), `**` crosses levels. Another port: `--port N`.
-- With the switch on and no rule, the agent can read the remotes of its
-  project's repository (read when it starts; `sb access git rules jim` shows
-  them). Writing always needs a rule.
+- Switching it on gives an agent with no rules read rules for its
+  project's remotes as they are then, kept with the office's rules (`sb
+  access git rules jim` shows them). They are never read again from the
+  project's git config, which the agent can edit: a remote it adds there
+  opens nothing. Writing always needs a rule.
 - A repository with no rule is refused with the exact `sb access git allow`
   line in the agent's stderr, and you get a toast and a request in the
   Secrets view (`y` once, `a` always = a rule for exactly that repository,
@@ -1159,9 +1161,7 @@ use `--refs` and the server's branch protection; hooks and CI on the server
 run what is pushed), https remotes (git's credential helper is separate and
 not covered here: agents have no credentials unless you give them), and the
 LFS data transfer itself, which goes over https with a token the server hands
-back to the agent. The default remotes come from the repository's git config
-when the agent starts: an agent that can write that config could change them
-for its next start, so restrict that with explicit rules for sensitive work.
+back to the agent.
 Claude Code agents: on Linux its sandbox can only allow all unix sockets, so
 `allowAllUnixSockets` is set for an agent with git over SSH on.
 
