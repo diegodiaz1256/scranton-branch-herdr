@@ -100,10 +100,14 @@ func cmdRun(args []string) error {
 		}
 	}()
 	c := herdr.New()
+	self := newSelfBin()
+	reexec := os.Getenv("SB_REEXEC") == "1"
+	os.Unsetenv("SB_REEXEC")
 	// Started by sb (a hire, a restart, a message) or in an office the human
 	// opened in this herdr server: go. Otherwise herdr's session restore
-	// brought the pane back: nothing starts until the human says so.
-	if !office.TakeGo(c, h, name) && !office.IsActive(c, h) {
+	// brought the pane back: nothing starts until the human says so. A
+	// supervisor that replaced itself with a new sb goes on.
+	if !reexec && !office.TakeGo(c, h, name) && !office.IsActive(c, h) {
 		if !waitForHuman(c, h, name, tty) {
 			return nil
 		}
@@ -117,10 +121,25 @@ func cmdRun(args []string) error {
 			stopProxy()
 		}
 	}()
-	started := false
+	started := reexec
 	for {
 		if office.Stopped(h, name) {
 			return nil
+		}
+		if started && self.changed() {
+			// sb was updated: this supervisor is the old code, and what it
+			// would prepare (the sandbox, the environment, the engine's
+			// folders) too. The new one takes over, same pane, same pid.
+			h.Log(map[string]any{"kind": "supervisor-update", "agent": name})
+			fmt.Printf("\r\n\x1b[36msb was updated: %s restarts with the new version.\x1b[0m\r\n", name)
+			if stopProxy != nil {
+				stopProxy()
+				stopProxy = nil
+			}
+			if err := self.exec(append(os.Environ(), "SB_REEXEC=1")); err != nil {
+				fmt.Printf("\r\n\x1b[33msb was updated but this supervisor could not reload (%v): press q, then start %s again to apply it.\x1b[0m\r\n", err, name)
+				h.Log(map[string]any{"kind": "supervisor-update-failed", "agent": name, "error": err.Error()})
+			}
 		}
 		spec, err := office.LoadSpec(h, name)
 		if err != nil {
