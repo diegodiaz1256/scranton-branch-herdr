@@ -32,6 +32,7 @@ type pluginCtx struct {
 	WorkspaceID    string `json:"workspace_id"`
 	WorkspaceCwd   string `json:"workspace_cwd"`
 	SelectedText   string `json:"selected_text"`
+	ClickedURL     string `json:"clicked_url"` // a link handler's (open-link)
 }
 
 func readPluginCtx() pluginCtx {
@@ -104,7 +105,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause",
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -128,6 +129,11 @@ func cmdAction(args []string) error {
 			target = focusedAgent(c, h, p)
 		}
 		return openPopup(herdr.New(), "quick", p, map[string]string{"SB_POPUP": "quick", "SB_TARGET": target, "SB_CTX": os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")})
+	}
+	if args[0] == "open-link" {
+		// A Ctrl+clicked deliverable link (herdr link handler): the office
+		// comes from the link, not from this workspace.
+		return openLinkAction(p)
 	}
 	if args[0] == "keys" || args[0] == "launcher" {
 		// No office needed: the cheatsheet and the launcher (which runs

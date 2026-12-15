@@ -1,0 +1,267 @@
+package main
+
+// Deliverable links. herdr makes OSC 8 hyperlinks and plain http(s) URLs
+// Ctrl+clickable in every pane and hands clicks whose URL matches a
+// plugin's [[link_handlers]] pattern to one of its actions (open-link,
+// herdr-plugin.toml). Agents print their deliverables as
+// http://sb.localhost/<office>/<path from the hive root> (protocol.go), so
+// the link is clickable whatever the agent CLI renders; a click opens the
+// office view on Deliverables with that file selected and previewed.
+// file:// hyperlinks into an office work the same way. Anything else
+// opens as before: http(s) in the browser, other files in the viewer pane.
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"scranton-branch-herdr/internal/herdr"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
+)
+
+func registerLinkCmds() {
+	register("open", "open a deliverable link or path in the office view: sb open <http://sb.localhost/...|file://...|PATH>", cmdOpen)
+}
+
+func cmdOpen(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: sb open <http://sb.localhost/<office>/<path>|file://...|PATH>")
+	}
+	msg, err := openLink(herdr.New(), args[0], readPluginCtx())
+	if msg != "" {
+		fmt.Println(msg)
+	}
+	return err
+}
+
+// openLinkAction is the open-link action: the clicked URL (a link
+// handler), else the selected text (the command palette on a selection).
+func openLinkAction(p pluginCtx) error {
+	raw := orDefaultStr(os.Getenv("HERDR_PLUGIN_CLICKED_URL"), orDefaultStr(p.ClickedURL, p.SelectedText))
+	c := herdr.New()
+	msg, err := openLink(c, raw, p)
+	if err != nil {
+		toast(c, "Scranton Branch: open link", err.Error())
+		return err
+	}
+	if msg != "" {
+		toast(c, "Scranton Branch", msg)
+	}
+	return nil
+}
+
+// parsedLink is what a clicked or selected link points at: a deliverable
+// URL (Office, Rel), a file (Path: absolute, ~/ or relative), or a web
+// URL (URL).
+type parsedLink struct {
+	Office, Rel string
+	Path        string
+	URL         string
+}
+
+var lineSuffix = regexp.MustCompile(`:[0-9]+(:[0-9]+)?$`)
+
+// parseLink reads a link as herdr hands it over, or as an agent printed it
+// (in quotes, backticks, <...>, a markdown link, before a full stop).
+func parseLink(raw string) (parsedLink, error) {
+	s := strings.TrimSpace(raw)
+	if i := strings.Index(s, "]("); i >= 0 && strings.HasSuffix(s, ")") {
+		s = s[i+2 : len(s)-1] // [text](url)
+	}
+	for prev := ""; prev != s; { // <link>. and "path",
+		prev = s
+		s = strings.TrimRight(strings.Trim(s, "\"'`<>()[] \t\r\n"), ".,;:!?")
+	}
+	if s == "" {
+		return parsedLink{}, errors.New("no link to open (Ctrl+click a deliverable link, or select a path first)")
+	}
+	if i := strings.Index(s, "://"); i > 0 && !strings.ContainsAny(s[:i], "/ ") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return parsedLink{}, fmt.Errorf("bad link %q: %v", s, err)
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			if !strings.EqualFold(u.Hostname(), hive.LinkHost) {
+				return parsedLink{URL: s}, nil
+			}
+			return officeLink(u.Path)
+		case "sb": // sb://<office>/<path>
+			return officeLink(u.Host + "/" + u.Path)
+		case "file": // file:///abs, file://host/abs
+			if u.Path == "" {
+				return parsedLink{}, fmt.Errorf("bad link %q", s)
+			}
+			return parsedLink{Path: filepath.FromSlash(u.Path)}, nil
+		}
+		return parsedLink{}, fmt.Errorf("sb does not open %s links: %s", u.Scheme, s)
+	}
+	if strings.HasPrefix(s, "~/") {
+		home, _ := os.UserHomeDir()
+		s = filepath.Join(home, s[2:])
+	}
+	return parsedLink{Path: s}, nil
+}
+
+// officeLink splits <office>/<path from the hive root>.
+func officeLink(p string) (parsedLink, error) {
+	p = strings.Trim(p, "/")
+	name, rel, _ := strings.Cut(p, "/")
+	if !hive.NameRe.MatchString(name) {
+		return parsedLink{}, fmt.Errorf("bad office %q in the link", name)
+	}
+	rel = path.Clean("/" + rel)[1:] // never above the hive
+	if rel == "" {
+		return parsedLink{}, errors.New("the link names no file")
+	}
+	return parsedLink{Office: name, Rel: filepath.FromSlash(rel)}, nil
+}
+
+// hiveRootOf finds the office hive a file is in: base/<session>/hive or
+// base/<session>/offices/<name>/hive (hive.OfficeRoot), and the file's
+// path from it. Folders that only look like a hive elsewhere do not count.
+func hiveRootOf(base, p string) (root, rel string, ok bool) {
+	r, err := filepath.Rel(base, p)
+	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", "", false
+	}
+	parts := strings.Split(r, string(filepath.Separator))
+	switch {
+	case len(parts) >= 3 && parts[1] == "hive":
+		return filepath.Join(base, parts[0], "hive"), filepath.Join(parts[2:]...), true
+	case len(parts) >= 5 && parts[1] == "offices" && parts[3] == "hive" && hive.NameRe.MatchString(parts[2]):
+		return filepath.Join(base, parts[0], "offices", parts[2], "hive"), filepath.Join(parts[4:]...), true
+	}
+	return "", "", false
+}
+
+// officeRootByName finds a named office: in this herdr session first,
+// else in the only session that has one by that name.
+func officeRootByName(session, name string) (string, error) {
+	if hive.OfficeExists(session, name) {
+		return hive.OfficeRoot(session, name), nil
+	}
+	var found []string
+	ents, _ := os.ReadDir(hive.StateBase())
+	for _, e := range ents {
+		if e.IsDir() && hive.OfficeExists(e.Name(), name) {
+			found = append(found, hive.OfficeRoot(e.Name(), name))
+		}
+	}
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	return "", fmt.Errorf("no office %q here", name)
+}
+
+// isHiveRoot: a folder sb made (hive.Open writes PROTOCOL.md and agents/).
+func isHiveRoot(root string) bool {
+	st, err := os.Stat(filepath.Join(root, "agents"))
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(root, "PROTOCOL.md"))
+	return err == nil
+}
+
+// resolveLink turns a parsed link into an existing file's absolute path.
+// Relative paths are tried against the pane's folder, then the office's
+// hive (research/... as agents write it).
+func resolveLink(pl parsedLink, session, cwd, ctxRoot string) (string, error) {
+	if pl.Office != "" {
+		root, err := officeRootByName(session, pl.Office)
+		if err != nil {
+			return "", err
+		}
+		p := filepath.Join(root, pl.Rel)
+		if _, err := os.Stat(p); err != nil {
+			return "", fmt.Errorf("office %s has no %s", pl.Office, filepath.ToSlash(pl.Rel))
+		}
+		return p, nil
+	}
+	var cands []string
+	if filepath.IsAbs(pl.Path) {
+		cands = []string{pl.Path}
+	} else {
+		for _, d := range []string{cwd, ctxRoot} {
+			if d != "" {
+				cands = append(cands, filepath.Join(d, pl.Path))
+			}
+		}
+	}
+	for _, c := range cands {
+		for _, p := range []string{c, lineSuffix.ReplaceAllString(c, "")} { // file.md:12
+			if _, err := os.Stat(p); err == nil {
+				return filepath.Clean(p), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("no such file: %s", pl.Path)
+}
+
+// findDeliverable: the deliverables-list entry for an office file.
+func findDeliverable(l []deliverable, p string) (deliverable, bool) {
+	for _, d := range l {
+		if filepath.Clean(d.Path) == filepath.Clean(p) {
+			return d, true
+		}
+	}
+	return deliverable{}, false
+}
+
+// openLink opens what a link points at and returns the line to show.
+func openLink(c *herdr.Client, raw string, p pluginCtx) (string, error) {
+	pl, err := parseLink(raw)
+	if err != nil {
+		return "", err
+	}
+	if pl.URL != "" { // a web page: the browser, as herdr would
+		return openSystem(pl.URL), nil
+	}
+	ctxRoot := ""
+	if _, h, err := openHive(); err == nil {
+		ctxRoot = h.Root
+	}
+	f, err := resolveLink(pl, office.Session(c), p.cwd(), ctxRoot)
+	if err != nil {
+		return "", err
+	}
+	base := hive.StateBase()
+	root, rel, ok := hiveRootOf(base, f)
+	if !ok {
+		// StateBase reached through a symlink: compare real paths.
+		if rb, err1 := filepath.EvalSymlinks(base); err1 == nil {
+			if rf, err2 := filepath.EvalSymlinks(f); err2 == nil {
+				root, rel, ok = hiveRootOf(rb, rf)
+			}
+		}
+	}
+	if ok && isHiveRoot(root) {
+		h, err := hive.Open(root)
+		if err != nil {
+			return "", err
+		}
+		if d, found := findDeliverable(loadDeliverables(h, 300), filepath.Join(h.Root, rel)); found {
+			err := openPopup(c, "manage", p, map[string]string{"SB_VIEW": "deliverable", "SB_TARGET": d.Path, "SB_HIVE": h.Root})
+			if err != nil {
+				return "", err
+			}
+			return "", nil
+		}
+	}
+	// Not in a Deliverables list: pictures and documents in their app,
+	// the rest (text, folders, anything executable) in the viewer pane.
+	if st, err := os.Stat(f); err == nil && !st.IsDir() && isRich(f) {
+		return openSystem(f), nil
+	}
+	if err := openViewer(c, f); err != nil {
+		return "", err
+	}
+	return "opened " + f + " in a pane (q closes it)", nil
+}

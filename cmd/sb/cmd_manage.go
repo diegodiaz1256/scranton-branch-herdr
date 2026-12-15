@@ -562,7 +562,7 @@ func cmdManage(args []string) error {
 	}
 	if tui {
 		// The Office TUI (otui_*.go).
-		return runOfficeTUI(c, h, envCtx(), tuiOpts{dash: dash, hires: hiresMode, mode: os.Getenv("SB_VIEW")}) // SB_VIEW: the schedules action
+		return runOfficeTUI(c, h, envCtx(), tuiOpts{dash: dash, hires: hiresMode, mode: os.Getenv("SB_VIEW"), target: os.Getenv("SB_TARGET")}) // SB_VIEW: the schedules action, a deliverable link (SB_TARGET)
 	}
 	if !term.IsTerminal(0) {
 		// No terminal (a pipe, a test): print one frame and exit.

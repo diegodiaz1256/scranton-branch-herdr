@@ -148,6 +148,24 @@ Dentro del panel: `w` muestra la pantalla de todos los agentes a la vez, `e`
 edita el agente elegido, `,` abre los ajustes y lo que falta por instalar, y
 `?` la ayuda.
 
+### Enlaces a entregables
+
+Cuando un agente te entrega un archivo escribe un enlace como
+`http://sb.localhost/miempresa/research/2026-01-31-tema/informe.md`.
+Ctrl+clic en él abre el panel de la oficina en Entregables (Deliverables),
+con ese archivo elegido y su vista previa. Lo hace el plugin (un
+`[[link_handlers]]` de herdr); no hay que tocar `config.toml`, solo volver a
+enlazar el plugin tras actualizar (`herdr plugin link "$PWD"`) y reiniciar
+los agentes que ya estaban en marcha. Los demás enlaces se abren como
+siempre (las webs en el navegador).
+
+- Hace falta `ui.mouse_capture = true` en herdr (es lo normal).
+- En Windows Terminal pon `"experimental.detectURLs": false` en su
+  `settings.json`; si no, Windows Terminal abre el enlace en el navegador
+  antes de que herdr vea el clic.
+- Sin ratón: selecciona la ruta y elige *Office: open a deliverable link*
+  en la paleta de comandos, o ejecuta `sb open <enlace|ruta>`.
+
 ## Traer tus oficinas del otro equipo
 
 En el equipo viejo:

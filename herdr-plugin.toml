@@ -218,6 +218,22 @@ title = "Office: pause (again: resume) — no nudges or schedules, sessions stay
 contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "pause"]
 
+# A Ctrl+click on a deliverable link (agents print
+# http://sb.localhost/<office>/<path>; file:// hyperlinks into an office
+# too) opens Office: manage on Deliverables with that file previewed. On a
+# selected path, the same action from the command palette.
+[[actions]]
+id = "open-link"
+title = "Office: open a deliverable link (Ctrl+click it, or select its path)"
+contexts = ["selection"]
+command = ["./bin/sb", "action", "open-link"]
+
+[[link_handlers]]
+id = "deliverable"
+title = "Open in the office's Deliverables view"
+pattern = "^(?i:(https?://sb\\.localhost(:[0-9]+)?/|sb://|file://))"
+action = "open-link"
+
 # Popups opened by the actions above (plugin.pane.open). Each exits after
 # its one question; herdr closes it.
 [[panes]]
