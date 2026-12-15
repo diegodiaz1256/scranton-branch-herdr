@@ -104,7 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause",
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -118,6 +118,16 @@ func cmdAction(args []string) error {
 		// The action is for this workspace: its office, else the picker
 		// (officeRoot never falls back to another office for it).
 		os.Setenv("SB_WORKSPACE", p.WorkspaceID)
+	}
+	if args[0] == "quick" {
+		// The quick menu: the focused agent's actions when it is one, then
+		// every office action. Without an office: the global ones only.
+		c, h, err := openHive()
+		target := ""
+		if err == nil {
+			target = focusedAgent(c, h, p)
+		}
+		return openPopup(herdr.New(), "quick", p, map[string]string{"SB_POPUP": "quick", "SB_TARGET": target, "SB_CTX": os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")})
 	}
 	if args[0] == "keys" || args[0] == "launcher" {
 		// No office needed: the cheatsheet and the launcher (which runs

@@ -22,10 +22,10 @@ import (
 )
 
 // soloModes: one dialog alone; anything else start knows is a view.
-var soloModes = map[string]bool{"send": true, "steer": true, "fire": true, "stop-all": true, "office-close": true, "hire": true, "edit": true, "office": true, "keys": true, "launcher": true}
+var soloModes = map[string]bool{"send": true, "steer": true, "fire": true, "stop-all": true, "office-close": true, "hire": true, "edit": true, "office": true, "keys": true, "launcher": true, "quick": true}
 
 // noOfficeModes work without an open office.
-var noOfficeModes = map[string]bool{"office": true, "keys": true, "launcher": true}
+var noOfficeModes = map[string]bool{"office": true, "keys": true, "launcher": true, "quick": true}
 
 // tuiMode: the popup modes the TUI answers.
 func tuiMode(mode string) bool {
@@ -54,6 +54,13 @@ func popupTUI(mode, target, then string) error {
 	office.HireBin = sbBin()
 	if mode == "keys" || mode == "launcher" {
 		return runOfficeTUI(herdr.New(), nil, envCtx(), tuiOpts{mode: mode})
+	}
+	if mode == "quick" {
+		c, h, err := openHive()
+		if err != nil {
+			h = nil // no office here: the global actions
+		}
+		return runOfficeTUI(c, h, envCtx(), tuiOpts{mode: mode, target: target})
 	}
 	c, h, err := openHive()
 	if errors.Is(err, hive.ErrNoOffice) {
@@ -115,6 +122,12 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		m.modal = newText("Shortcuts", keysLines())
 	case "launcher":
 		m.modal = newMenu("Office actions", launcherMenu())
+	case "quick":
+		title := "Quick actions"
+		if target != "" && m.h != nil {
+			title += ": " + hive.Clean(office.DisplayName(m.h, target), 32)
+		}
+		m.modal = newMenu(title, append(m.quickMenu(target), launcherMenu()...))
 	}
 	return nil
 }

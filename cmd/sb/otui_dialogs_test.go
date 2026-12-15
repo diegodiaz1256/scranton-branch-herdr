@@ -77,6 +77,8 @@ func TestTUIDialogsFit(t *testing.T) {
 		"import":     func(m *tuiModel) { m.openImport() },
 		"launcher":   func(m *tuiModel) { m.start("launcher", "") },
 		"keys":       func(m *tuiModel) { m.start("keys", "") },
+		"quick":      func(m *tuiModel) { m.start("quick", "jim") },
+		"quick here": func(m *tuiModel) { m.start("quick", "") },
 	}
 	for name, fn := range open {
 		for _, sz := range [][2]int{{200, 50}, {80, 24}, {60, 14}, {40, 10}} {

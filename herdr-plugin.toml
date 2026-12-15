@@ -57,6 +57,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "launcher"]
 
 [[actions]]
+id = "quick"
+title = "Office: quick actions (this agent's, then every office action)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "quick"]
+
+[[actions]]
 id = "keys"
 title = "Office: keys (the Alt shortcuts cheatsheet)"
 contexts = ["workspace", "pane"]
@@ -313,6 +319,14 @@ placement = "popup"
 width = 104
 height = "80%"
 command = ["./bin/sb", "popup", "launcher"]
+
+[[panes]]
+id = "quick"
+title = "Quick actions"
+placement = "popup"
+width = 104
+height = "80%"
+command = ["./bin/sb", "popup"]
 
 [[panes]]
 id = "keys"

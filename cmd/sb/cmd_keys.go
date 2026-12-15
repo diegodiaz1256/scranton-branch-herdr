@@ -35,6 +35,7 @@ type keyBind struct {
 var keyTable = []keyBind{
 	{"alt+d", "dashboard", "office dashboard (live tab)"},
 	{"alt+x", "launcher", "launcher: every office action, type to filter"},
+	{"alt+>", "quick", "quick actions: the focused agent's, then every office action (Alt+Shift+.)"},
 	{"alt+k", "keys", "shortcuts cheatsheet"},
 	{"alt+1..9", "agent-", "go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed)"},
 	{"alt+m", "message-agent", "message the focused agent"},
