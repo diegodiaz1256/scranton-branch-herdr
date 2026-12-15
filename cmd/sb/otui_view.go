@@ -458,7 +458,10 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 	case navCost:
 		b = []key.Binding{kb("⏎", "go to agent"), kb("h", "halt")}
 	case navMemory:
-		b = []key.Binding{kb("/", "search"), kb("⏎", "read"), kb("n", "remember")}
+		b = []key.Binding{kb("/", "search"), kb("⏎", "read"), kb("v", "top/map/newest"), kb("n", "remember")}
+		if m.memEffView() == memMap {
+			b = []key.Binding{kb("←→↑↓", "concept"), kb("⏎", "its notes"), kb("v", "list"), kb("/", "search")}
+		}
 	case navConns:
 		b = []key.Binding{kb("n", "add"), kb("e", "edit"), kb("g", "grants"), kb("t", "test"), kb("d", "remove"), kb("v", "catalog")}
 	case navSkills:
@@ -1202,7 +1205,12 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 	cw := w - 4
 	m.memIn.Width = cw - 4
-	btns, zs := flowButtons([]btnSpec{{"/", "Search", "mem:input", !m.memFocus}, {"n", "Remember", "vk:n", false}, {"z", m.condenseLabel(), "vk:z", false}}, cw)
+	view := m.memEffView()
+	next := memViewNames[(m.mg.view+1)%nMemViews]
+	if strings.TrimSpace(m.memIn.Value()) != "" && m.mg.view == memMap {
+		next = "Results"
+	}
+	btns, zs := flowButtons([]btnSpec{{"/", "Search", "mem:input", !m.memFocus}, {"v", next, "vk:v", false}, {"n", "Remember", "vk:n", false}, {"z", m.condenseLabel(), "vk:z", false}}, cw)
 	h -= len(btns) // under the panel
 	m.addZones(x0+1, y0+h, zs)
 	for i := range btns {
@@ -1224,13 +1232,37 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 		if m.memTotal == 0 && q == "" {
 			what = "empty"
 		}
+		g := m.mg.graph
+		switch {
+		case view != memNewest && !m.mg.loaded:
+			what = "reading the office's notes…"
+		case view == memTop:
+			what = fmt.Sprintf("top of what the office knows · %d concepts · %d remembered", len(g.Concepts), m.memTotal)
+		case view == memMap:
+			what = fmt.Sprintf("map · %d concepts · %d links · %d agents/documents", len(g.Concepts), len(g.Edges), max(len(m.mg.nodes)-len(g.Concepts), 0))
+			if q != "" {
+				what += " · green: “" + hive.Clean(q, 40) + "”"
+			}
+		}
 		body = append(body, memBadge(m.memMode)+" "+stDim.Render(clip(what+" · "+m.memLabel, max(cw-12, 10))))
 		if m.memNote != "" {
 			body = append(body, fg(colBlocked).Render(clip("semantic search failed: "+hive.Clean(m.memNote, 200), cw)))
 		}
+		if view != memNewest && m.mg.loaded {
+			room := h - 2 - len(body)
+			if view == memTop {
+				body = append(body, m.memTopBody(x0+2, y0+1+len(body), cw, room)...)
+			} else {
+				body = append(body, m.memMapBody(x0+2, y0+1+len(body), cw, room)...)
+			}
+			if view == memTop {
+				m.z.add(x0, y0+2, w, h-2, "scroll:list")
+			}
+			return append(panel("Shared memory", w, h, body, true, 1), btns...)
+		}
 		if len(m.memItems) == 0 {
 			body = append(body, "")
-			text := "Nothing matches. Fewer or other words may; empty shows the newest."
+			text := "Nothing matches. Fewer or other words may; an empty search shows the top."
 			if m.memTotal == 0 && q == "" {
 				text = "Nothing is remembered yet. Agents save decisions and lessons here for each other, and n saves one of yours."
 			}
