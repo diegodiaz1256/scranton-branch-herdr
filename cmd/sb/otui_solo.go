@@ -116,6 +116,9 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		return m.setNav(navHires)
 	case "schedules":
 		return m.setNav(navSchedules)
+	case "deliverable": // sb open: a deliverable link was clicked
+		m.wantDeliv = target
+		return m.setNav(navDelivs)
 	case "office":
 		return m.openOffices("")
 	case "keys":

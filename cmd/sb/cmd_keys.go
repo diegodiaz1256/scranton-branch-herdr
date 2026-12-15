@@ -306,7 +306,7 @@ func launcherItems(q string, titles map[string]string) []string {
 	}
 	var out []string
 	for _, id := range actionIDs {
-		if id == "launcher" || strings.HasPrefix(id, "agent-") {
+		if id == "launcher" || id == "open-link" || strings.HasPrefix(id, "agent-") {
 			continue
 		}
 		hay := strings.ToLower(id + " " + titles[id] + " " + keyOf[id])

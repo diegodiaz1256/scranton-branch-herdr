@@ -101,7 +101,7 @@ func TestLauncherFilter(t *testing.T) {
 	if got := launcherItems("alt+d", titles); len(got) != 1 || got[0] != "dashboard" {
 		t.Fatalf("%v", got)
 	}
-	if n := len(launcherItems("", titles)); n != len(actionIDs)-10 { // not itself, nor agent-1..9
+	if n := len(launcherItems("", titles)); n != len(actionIDs)-11 { // not itself, open-link, nor agent-1..9
 		t.Fatalf("all: %d", n)
 	}
 }

@@ -395,6 +395,26 @@ A change to a task card is written to `tasks.json` as it is on disk at that
 moment (only that card, whole or not at all), and the agents it concerns and
 the orchestrator are told by hive mail.
 
+**Deliverable links.** Agents print each file they hand you as
+`http://sb.localhost/<office>/research/...` (or `.../agents/<id>/...`), the
+path from the office's hive. Ctrl+click it in the agent's pane and this view
+opens on Deliverables with that file selected and previewed. herdr makes
+OSC 8 hyperlinks and plain `http(s)://` URLs Ctrl+clickable, and sends a
+click whose URL matches a plugin's `[[link_handlers]]` pattern to that
+plugin: sb's (`herdr-plugin.toml`) takes `sb.localhost`, `sb://` and
+`file://` links. A `file://` link into an office works the same way; a file
+outside one opens in the desktop app (pictures, PDF, HTML) or the viewer
+pane (anything else; nothing is run). Other links open as before (http(s)
+in the browser). Without a click: select a path and run *Office: open a
+deliverable link* from the command palette, or `sb open <link|path>` in a
+shell. Needs herdr's `ui.mouse_capture = true` (the default) and the plugin
+linked again after updating (`herdr plugin link "$PWD"`); agents started
+before get the link instructions when restarted. Windows Terminal: set
+`"experimental.detectURLs": false` in its `settings.json`, or it opens the
+link in the browser before herdr sees the click. A file outside the
+Deliverables list (an agent's `.md`, deeper than three folders) opens in the
+viewer pane instead.
+
 Colors are the app's tokens (maroon, gold, the status colors) with 256-
 and 16-color fallbacks; `NO_COLOR=1` turns color off and the view reads
 by its markers. `sb manage --plain` (or `SB_PLAIN=1`) keeps the previous

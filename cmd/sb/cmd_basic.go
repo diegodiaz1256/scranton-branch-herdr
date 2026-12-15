@@ -17,6 +17,7 @@ func registerAll() {
 	registerMCPCmds()
 	registerMiscCmds()
 	registerUICmds()
+	registerLinkCmds()
 	registerRunCmds()
 	registerManageCmds()
 	registerKeysCmds()

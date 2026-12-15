@@ -170,11 +170,12 @@ type tuiModel struct {
 	again      bool   // load once more after the running one
 	project    string // the office's folder
 	// What to select once the data has it: a thread just started, a card
-	// just changed, the first unread conversation.
-	wantThread, wantCard string
-	wantUnread           bool
-	drag                 string // the card under the pressed button
-	dragOpen             bool   // letting it go where it was opens it
+	// just changed, the first unread conversation, the deliverable a
+	// link was clicked for (its path; the preview opens on it).
+	wantThread, wantCard, wantDeliv string
+	wantUnread                      bool
+	drag                            string // the card under the pressed button
+	dragOpen                        bool   // letting it go where it was opens it
 
 	// A popup with one dialog (otui_solo.go).
 	solo, busy   bool
@@ -590,6 +591,9 @@ func (m *tuiModel) setData(d tuiData) {
 	for i, x := range m.delivs() {
 		if x.Path == deliv {
 			m.sel[navDelivs] = i
+		}
+		if m.wantDeliv != "" && x.Path == m.wantDeliv {
+			m.sel[navDelivs], m.prevOpen, m.prevTop, m.wantDeliv = i, m.nav == navDelivs, 0, ""
 		}
 	}
 	for i, t := range d.Threads {
