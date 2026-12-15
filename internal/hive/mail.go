@@ -13,6 +13,15 @@ import (
 	"time"
 )
 
+// MailGate, when set (internal/policy does), judges each delivery of a
+// message to one recipient: the message to deliver instead (redacted), or
+// false to deliver nothing (blocked, or held for the human).
+var MailGate func(h *Hive, m Message, to string) (Message, bool)
+
+// MailLogSubject, when set, gives the subject to write in log.jsonl (which
+// every agent can read) instead of the real one.
+var MailLogSubject func(h *Hive, m Message) string
+
 // Message is the hive's FIPA-lite message (HIVE.md §4), field for field
 // compatible with Scranton Branch's HiveMessage.
 type Message struct {
@@ -204,7 +213,17 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 			delivered = append(delivered, t) // an ACK: sb reads it from .sent
 			continue
 		}
-		if h.Deliver(m, t) {
+		dm := m
+		if MailGate != nil {
+			// Sensitivity zones (internal/policy): a message that goes down a
+			// level is blocked, redacted or held for the human.
+			gm, ok := MailGate(h, m, t)
+			if !ok {
+				continue
+			}
+			dm = gm
+		}
+		if h.Deliver(dm, t) {
 			delivered = append(delivered, t)
 			continue
 		}
@@ -220,6 +239,13 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 			continue
 		}
 		b.Subject = fmt.Sprintf("[undeliverable — no agent %q on the floor; route it or tell the sender] %s", t, m.Subject)
+		if MailGate != nil {
+			gm, ok := MailGate(h, b, god)
+			if !ok {
+				continue
+			}
+			b = gm
+		}
 		if h.Deliver(b, god) {
 			delivered = append(delivered, god)
 		}
@@ -233,6 +259,9 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 		}
 	}
 	entry := map[string]any{"kind": "msg", "id": m.ID, "from": m.From, "to": m.To, "act": m.Act, "subject": m.Subject, "delivered": delivered}
+	if MailLogSubject != nil {
+		entry["subject"] = MailLogSubject(h, m)
+	}
 	if m.InReplyTo != nil {
 		entry["in_reply_to"] = *m.InReplyTo
 	}
