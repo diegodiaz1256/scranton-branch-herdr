@@ -226,3 +226,27 @@ func TestCmdMerge(t *testing.T) {
 		t.Fatal("not merged or not cleaned up")
 	}
 }
+
+// Two agents conflicting: the rows warn, the detail names the files.
+func TestTUIChangesOverlap(t *testing.T) {
+	h, proj, wt := changesHive(t)
+	pam, err := office.AddWorktree(h, "pam", proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "pam", Kind: "claude", Cwd: pam})
+	for dir, s := range map[string]string{wt: "JIM", pam: "PAM"} {
+		_ = os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"+s+"\nthree\n"), 0o644)
+		gitC(t, dir, "commit", "-q", "-am", s)
+	}
+	m := newTUIModel(nil, h, pluginCtx{}, true)
+	m.w, m.ht = 140, 40
+	m.Update(tkey("C"))
+	ov, _ := office.CheckOverlaps(h)
+	m.d.Rev.Changes = []office.BranchStatus{office.BranchStatusOf(h, "jim", ""), office.BranchStatusOf(h, "pam", "")}
+	m.d.Rev.Overlaps = ov
+	out := checkFits(t, m, "overlap")
+	if !strings.Contains(out, "⚠ conflicts with pam") || !strings.Contains(out, "⚠ conflicts with pam in a.txt") {
+		t.Fatalf("no warning:\n%s", out)
+	}
+}

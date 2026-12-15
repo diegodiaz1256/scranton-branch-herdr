@@ -23,6 +23,7 @@ import (
 const mergeUsage = `usage: sb merge <agent> [--squash|--rebase|--pr] [--base BRANCH] [--test RUNNER|CMD] [--force] [--dry-run] [--cleanup|--keep] [--ask-description]
        sb merge requests            the orchestrator's waiting merge requests
        sb merge reject <agent>      drop one (god is told)
+       sb merge overlaps            files two agent branches both change, and their conflicts
        sb merge pr-checks <agent>   the CI checks of the agent's pull request (gh)`
 
 func registerReviewCmds() {
@@ -98,6 +99,25 @@ func cmdMerge(args []string) error {
 		}
 		office.CloseMergeRequest(h, args[1], "the human declined the merge request for "+args[1])
 		fmt.Println("dropped; god hears of it")
+		return nil
+	case "overlaps":
+		ov, told := office.CheckOverlaps(h)
+		if len(ov) == 0 {
+			fmt.Println("No two agent branches change the same file.")
+		}
+		for _, o := range ov {
+			if len(o.Conflicts) > 0 {
+				fmt.Printf("%s ↔ %s: CONFLICT in %s\n", o.A, o.B, strings.Join(o.Conflicts, ", "))
+			} else {
+				fmt.Printf("%s ↔ %s: both change %s (merges cleanly)\n", o.A, o.B, strings.Join(o.Files, ", "))
+			}
+		}
+		if order := office.MergeOrder(h, ov); len(order) > 1 {
+			fmt.Println("suggested merge order: " + strings.Join(order, ", then "))
+		}
+		if told > 0 {
+			fmt.Printf("god was told of %d new conflict(s)\n", told)
+		}
 		return nil
 	case "pr-checks":
 		if len(args) != 2 {

@@ -608,6 +608,7 @@ type reviewData struct {
 	Changes  []office.BranchStatus
 	Requests []office.MergeRequest       // the orchestrator's merge requests
 	PRs      map[string]*office.PRRecord // the agents' pull requests and their checks
+	Overlaps []office.Overlap            // files two agents both changed, and their conflicts
 }
 
 // prPolling: a gh call for the pull requests' checks is under way.
@@ -615,6 +616,23 @@ var (
 	prPolling  atomic.Bool
 	prPolledAt atomic.Int64
 )
+
+// overlapAt, overlapRunning, lastOverlaps: the overlap check (every
+// overlapEvery, in the background; it mails god of a new conflict).
+var (
+	overlapRunning atomic.Bool
+	overlapAt      atomic.Int64
+	lastOverlaps   atomic.Pointer[overlapSnap]
+)
+
+// overlapSnap is the last check, of one office.
+type overlapSnap struct {
+	root string
+	ov   []office.Overlap
+}
+
+// overlapEvery: how often the agents' branches are compared.
+const overlapEvery = 60 * time.Second
 
 // prEvery: how often the pull requests' checks are read (gh).
 const prEvery = 60 * time.Second
@@ -631,6 +649,18 @@ func (l *loader) loadChanges(d *tuiData) {
 		l.last.Rev.Changes, l.changesAt = list, time.Now()
 	}
 	d.Rev.Changes = l.last.Rev.Changes
+	if agents := office.AgentBranches(l.h); len(agents) > 1 && time.Since(time.Unix(overlapAt.Load(), 0)) >= overlapEvery && overlapRunning.CompareAndSwap(false, true) {
+		overlapAt.Store(time.Now().Unix())
+		h := l.h
+		go func() {
+			defer overlapRunning.Store(false)
+			ov, _ := office.CheckOverlaps(h)
+			lastOverlaps.Store(&overlapSnap{root: h.Root, ov: ov})
+		}()
+	}
+	if p := lastOverlaps.Load(); p != nil && p.root == l.h.Root {
+		d.Rev.Overlaps = p.ov
+	}
 	d.Rev.Requests = office.MergeRequests(l.h)
 	d.Rev.PRs = map[string]*office.PRRecord{}
 	var open []string
@@ -708,6 +738,9 @@ func (m *tuiModel) changeLine(s office.BranchStatus, w int) string {
 	if p := m.d.Rev.PRs[s.Agent]; p != nil {
 		dirty += " " + prBadge(p)
 	}
+	if with := m.conflictsWith(s.Agent); len(with) > 0 {
+		dirty += fg(colBlocked).Render(" ⚠ conflicts with " + strings.Join(with, ", "))
+	}
 	return name + " " + fit(ab, 10) + fit(stat, 14) + stDim.Render(fit(files, 11)) + dirty
 }
 
@@ -729,6 +762,16 @@ func (m *tuiModel) changeDetail(s office.BranchStatus, w int) []string {
 	}
 	if p := m.d.Rev.PRs[s.Agent]; p != nil {
 		out = append(out, clip("PR      "+hive.Clean(p.URL, 200)+" · "+prBadge(p)+" "+stDim.Render(hive.Clean(p.Detail, 120)), w))
+	}
+	for _, o := range m.d.Rev.Overlaps {
+		if o.A != s.Agent && o.B != s.Agent {
+			continue
+		}
+		if len(o.Conflicts) > 0 {
+			out = append(out, fg(colBlocked).Render(clip(fmt.Sprintf("⚠ conflicts with %s in %s", o.With(s.Agent), strings.Join(o.Conflicts, ", ")), w)))
+		} else {
+			out = append(out, fg(colWorking).Render(clip(fmt.Sprintf("△ %s changed the same file(s) too, no conflict: %s", o.With(s.Agent), strings.Join(o.Files, ", ")), w)))
+		}
 	}
 	return out
 }
@@ -906,4 +949,15 @@ func prBadge(p *office.PRRecord) string {
 		return fg(colWorking).Render("PR ◷ CI")
 	}
 	return stDim.Render("PR")
+}
+
+// conflictsWith: the agents whose branches conflict with agent's.
+func (m *tuiModel) conflictsWith(agent string) []string {
+	var out []string
+	for _, o := range m.d.Rev.Overlaps {
+		if len(o.Conflicts) > 0 && (o.A == agent || o.B == agent) {
+			out = append(out, o.With(agent))
+		}
+	}
+	return out
 }
