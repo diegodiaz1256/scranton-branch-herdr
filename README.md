@@ -457,7 +457,8 @@ program in the pane (e.g. readline's Alt+D).
 |---|---|
 | Alt+d | office dashboard (live tab) |
 | Alt+x | launcher: every office action, type to filter |
-| Alt+> | quick actions: the focused agent's, then every office action (Alt+Shift+.) |
+| Alt+> | quick actions on a US keyboard (Alt+Shift+.) |
+| Alt+: | quick actions: the focused agent's, then every office action (Alt+Shift+. on a Spanish keyboard) |
 | Alt+k | shortcuts cheatsheet |
 | Alt+1..9 | go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed) |
 | Alt+m | message the focused agent |

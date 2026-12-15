@@ -141,7 +141,7 @@ La primera vez, Claude pregunta si confías en la carpeta del proyecto.
 | `Alt+e` | editar el agente que tienes delante |
 | `Alt+u` | abrir o cambiar de oficina |
 | `Alt+x` | todas las acciones |
-| `Alt+Shift+.` | acciones rápidas: las del agente en el que estás y todas las demás |
+| `Alt+:` (teclado español) o `Alt+>` (americano) | acciones rápidas: las del agente en el que estás y todas las demás |
 | `Alt+k` | todos los atajos |
 
 Dentro del panel: `w` muestra la pantalla de todos los agentes a la vez, `e`
