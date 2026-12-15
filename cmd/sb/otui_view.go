@@ -217,6 +217,9 @@ func (m *tuiModel) header(W int) string {
 	mid := strings.Join(stats, sep) + sep + cost + sep + inbox
 	pal, hlp := stHeadKey.Render(" : ")+stHeader.Render("actions "), stHeadKey.Render(" ? ")+stHeader.Render("help ")
 	right := pal + hlp
+	if use := m.usageBadge(); use != "" && vw(left)+vw(mid)+vw(use)+vw(sep)+vw(right) <= W {
+		mid = strings.Join(stats, sep) + sep + use + sep + cost + sep + inbox // the plan's windows, when they fit
+	}
 	if m.d.Session == "" { // nothing to count yet
 		mid, inbox, right, pal = "", "", hlp, hlp
 	}
@@ -1161,7 +1164,7 @@ func (m *tuiModel) viewCost(x0, y0, w, h int) []string {
 	}
 	nameW := clampInt(cw*18/100, 10, 22)
 	barW := clampInt(cw-4-nameW-10-10-22, 4, 70)
-	body := []string{stGold.Render(fmt.Sprintf("$%.2f", m.d.todayUSD())) + stDim.Render(fmt.Sprintf(" today across %d agent(s)", len(m.d.Rows)))}
+	body := append(m.usageBlock(cw, h), stGold.Render(fmt.Sprintf("$%.2f", m.d.todayUSD()))+stDim.Render(fmt.Sprintf(" today across %d agent(s)", len(m.d.Rows))))
 	for _, l := range wrapText("An agent over its budget is halted. One at its usage limit waits for the reset.", cw, 2) {
 		body = append(body, stFaint.Render(l))
 	}

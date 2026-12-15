@@ -378,7 +378,7 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 | 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · R replace · r answer its question |
 | 5 Deliverables | files under `research/`, newest first, with a preview: Markdown and HTML as formatted text, images as pixels | → scroll the preview · Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder |
 | 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
-| 7 Cost / Limits | spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
+| 7 Cost / Limits | the plans' 5-hour and weekly usage windows; spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box; each result shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why) | / search · Enter read · n remember something |
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
@@ -813,6 +813,29 @@ until the reset. It then checks the pane again. If the notice is gone,
 the limit is lifted, a toast says nudges resume, and a router pass
 delivers what waited. If the notice is still there, it waits again. An
 agent seen working again, or a prompt it accepts, is no longer limited.
+
+**Usage windows (5-hour and weekly).** On a Claude Pro/Max or ChatGPT plan
+the dollar cost says little: the plan's windows are the limit. The top of
+Cost / Limits shows, per provider, how much of the 5-hour window and of the
+week is used, with a bar, the percentage and "resets in 2h 05m". Claude's
+per-model weekly caps (Opus, Sonnet) show when the plan has them. Each
+provider says when it was last seen. A bar turns amber at 80% and red at
+95%. The header shows `5h 42% · wk 61%` when there is room. No credentials
+are read:
+
+- Claude: each Claude agent's own `settings.json` sets its status line to
+  `sb statusline`. Claude Code passes it the plan's `rate_limits`; sb saves
+  the latest office-wide in `hive/.cost/ratelimits.json` and prints
+  `model · 5h 42% · week 61%` as the agent's status line. Your own
+  `statusLine` in `~/.claude/settings.json` is untouched: only the agents'
+  settings get sb's.
+- Codex: the newest `token_count` event in the agents' rollouts
+  (`agents/<name>/.codex/sessions`) carries its primary and secondary
+  windows.
+- Gemini CLI and the other engines expose no plan window without an API
+  call, so they are not shown.
+
+An API-key account has no windows: the block then says none was seen yet.
 
 ## How it works
 
