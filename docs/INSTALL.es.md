@@ -215,6 +215,29 @@ pregunta en *Secrets & runners* (`y` ejecutar, `a` siempre para ese agente,
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
+## Lo que te avisa sb
+
+- **Permisos de los agentes.** Cuando un agente pide permiso para una
+  herramienta, sale un aviso de herdr y la petición aparece arriba en la
+  vista Hires del panel (`6`): `l` lo permite una vez, `L` siempre (en esa
+  sesión), `d` lo deniega con una nota y `v` muestra la petición entera. El
+  número de la barra lateral cuenta también estas peticiones.
+- **Un agente que se cae una y otra vez.** Tras 3 salidas en 5 minutos
+  espera: sale un aviso, el panel lo marca `crashed` y la barra lateral
+  `✖ crashed`. Enter en su panel, `r` en el panel de la oficina o
+  `sb restart <nombre>` lo arrancan otra vez.
+- **Límites del plan.** Un aviso cuando la ventana de 5 horas o la semanal
+  pasa del 80 % y otra vez del 95 % (una vez por ventana). Cambia los niveles
+  en Setup → ajustes de la oficina, *Usage alerts at* (`70,90` u `off`).
+- **Ir a un agente.** `Alt+J` lista todos los agentes (más de nueve
+  también): escribe parte del nombre y Enter. `Alt+N` va al que más te
+  necesita: un permiso o una pregunta, un agente caído, correo para ti, uno
+  parado con correo sin leer. Pulsado otra vez pasa al siguiente. Si ya
+  tenías los atajos, repite `sb keys install`.
+- **Mensajes largos.** Un mensaje tuyo con varias líneas o de más de 4000
+  caracteres se guarda entero en `agents/<nombre>/inbox/attachments/` y al
+  agente se le escribe una línea que le dice que lo lea.
+
 ## Cambiar el nombre de una oficina
 
 ```sh
