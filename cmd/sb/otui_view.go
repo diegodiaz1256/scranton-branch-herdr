@@ -418,6 +418,9 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		if m.nav == navMemory {
 			return []key.Binding{kb("⏎", "search"), kb("esc", "back")}, nil
 		}
+		if m.nav == navTasks || m.nav == navDelivs {
+			return []key.Binding{kb("⏎", "keep"), kb("esc", "clear")}, nil
+		}
 		return []key.Binding{kb("⏎", "send"), kb("ctrl+j", "new line"), kb("esc", "cancel")}, nil
 	}
 	if m.h == nil && m.d.Session == "" {
@@ -430,8 +433,10 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 			b = []key.Binding{kb("o", "start the orchestrator"), kb("a", "hire")}
 			break
 		}
-		b = []key.Binding{kb("⏎", "go there"), kb("e", "edit"), kb("w", "all screens"), kb("←→", "screen/info/prompt"), kb("z", "full size"), kb("m", "message"), kb("a", "hire"), kb("r", "restart"), kb("h", "halt"), kb("i", "inbox"), kb("f", "fire")}
-		if m.wall {
+		b = []key.Binding{kb("⏎", "go there"), kb("e", "edit"), kb("w", "all screens"), kb("v", "graph"), kb("←→", "screen/info/prompt"), kb("z", "full size"), kb("m", "message"), kb("a", "hire"), kb("r", "restart"), kb("h", "halt"), kb("i", "inbox"), kb("f", "fire")}
+		if m.vf.graph {
+			b = []key.Binding{kb("←→↑↓", "agent"), kb("⏎", "go there"), kb("v", "list"), kb("m", "message"), kb("e", "edit")}
+		} else if m.wall {
 			b = []key.Binding{kb("←→↑↓", "agent"), kb("⏎", "go there"), kb("w", "list"), kb("z", "full size"), kb("m", "message"), kb("e", "edit")}
 		} else if m.zoom {
 			b = []key.Binding{kb("←→", "screen/info/prompt"), kb("↑↓", "agent"), kb("z", "back"), kb("⏎", "go there"), kb("m", "message"), kb("e", "edit")}
@@ -444,10 +449,12 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 			b = []key.Binding{kb("↑↓", "scroll"), kb("r", "reply"), kb("←", "back"), kb("u", "next unread"), kb("n", "new")}
 		}
 	case navTasks:
-		b = []key.Binding{kb("←→↑↓", "card"), kb("⏎", "open"), kb("n", "new"), kb("e", "edit"), kb("w", "assign"), kb("< >", "move"), kb("t", "move to"), kb("d", "cancel")}
+		b = []key.Binding{kb("←→↑↓", "card"), kb("⏎", "open"), kb("/", "search"), kb("f", "status"), kb("n", "new"), kb("e", "edit"), kb("w", "assign"), kb("< >", "move"), kb("t", "move to"), kb("d", "cancel")}
 	case navDelivs:
-		b = []key.Binding{kb("⏎", "open"), kb("→", "scroll it"), kb("o", "system app"), kb("d", "folder")}
-		if m.prevOpen {
+		b = []key.Binding{kb("⏎", "open"), kb("/", "search"), kb("f", "type"), kb("F", "folder"), kb("v", "sort"), kb("H", "history"), kb("→", "scroll it"), kb("o", "system app"), kb("d", "folder")}
+		if m.histOpen() {
+			b = []key.Binding{kb("↑↓", "commit"), kb("⏎", "show version"), kb("H", "close"), kb("space", "scroll")}
+		} else if m.prevOpen {
 			b = []key.Binding{kb("↑↓", "scroll"), kb("←", "back"), kb("⏎", "open"), kb("o", "system app")}
 		}
 	case navHires:
@@ -632,6 +639,9 @@ func (m *tuiModel) viewAgents(x0, y0, w, h int) []string {
 		h--
 	}
 	rows := m.d.Rows
+	if m.vf.graph && len(rows) > 0 {
+		return append(out, m.viewGraph(x0, y0, w, h)...)
+	}
 	if m.wall && len(rows) > 0 {
 		return append(out, m.viewWall(x0, y0, w, h)...)
 	}
@@ -1021,20 +1031,33 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 		}
 		return panel("Deliverables", w, h, body, true, 1)
 	}
+	ds := m.delivs()
+	searching := m.vf.delivFocus || m.delivFiltered()
 	side := w >= 90
 	lw, lh := w, h
 	if side {
 		lw = clampInt(w*38/100, 34, 60)
 	} else {
-		lh = clampInt(len(m.d.Delivs)+2, 4, max(h*35/100, 5))
+		extra := 0
+		if searching {
+			extra = 1
+		}
+		lh = clampInt(len(ds)+2+extra, 4, max(h*35/100, 5))
 	}
 	cw := lw - 4
 	sel := m.sel[navDelivs]
 	room := lh - 2
-	top := listTop(sel, len(m.d.Delivs), room)
 	var body []string
-	for i := top; i < min(top+room, len(m.d.Delivs)); i++ {
-		d := m.d.Delivs[i]
+	if searching {
+		body = append(body, m.delivSearchLine(x0+2, y0+1, cw))
+		room--
+		if len(ds) == 0 {
+			body = append(body, stDim.Render("  nothing matches: Esc clears"))
+		}
+	}
+	top := listTop(sel, len(ds), room)
+	for i := top; i < min(top+room, len(ds)); i++ {
+		d := ds[i]
 		meta := fit(strings.TrimSuffix(since(d.ModTime, m.clock), " ago"), 5) + fit(humanSize(d.Size), 7)
 		line := "  " + stFaint.Render(meta) + clipLeft(hive.Clean(d.Rel, 400), cw-14)
 		if i == sel {
@@ -1044,7 +1067,14 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 		body = append(body, line)
 	}
 	m.z.add(x0, y0, lw, lh, "scroll:list")
-	list := panel(fmt.Sprintf("Deliverables · %d", len(m.d.Delivs)), lw, lh, body, !m.prevOpen, 1)
+	title := fmt.Sprintf("Deliverables · %d", len(m.d.Delivs))
+	if len(ds) != len(m.d.Delivs) {
+		title = fmt.Sprintf("Deliverables · %d of %d", len(ds), len(m.d.Delivs))
+	}
+	if m.vf.delivSort != 0 {
+		title += " · by " + delivSorts[m.vf.delivSort]
+	}
+	list := panel(title, lw, lh, body, !m.prevOpen, 1)
 	px, py, pw, ph := x0+lw, y0, w-lw, h
 	if !side {
 		px, py, pw, ph = x0, y0+lh, w, h-lh
@@ -1057,13 +1087,17 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 }
 
 func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
-	sel := m.sel[navDelivs]
-	if sel >= len(m.d.Delivs) || h < 3 {
+	sd := m.delivSelected()
+	if sd == nil || h < 3 {
 		return panel("Preview", w, h, nil, false, 1)
 	}
+	d := *sd
+	if m.histOpen() {
+		return m.histPanel(d, x0, y0, w, h)
+	}
 	cw := w - 4
-	d := m.d.Delivs[sel]
-	btns, zs := flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"o", "System app", "dbtn:o", false}, {"d", "Folder", "dbtn:d", false}}, cw)
+	btns, zs := flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"o", "System app", "dbtn:o", false}, {"d", "Folder", "dbtn:d", false}, {"H", "History", "dbtn:H", false}}, cw)
+
 	head := humanSize(d.Size) + " · " + since(d.ModTime, m.clock) + " · "
 	body := []string{stDim.Render(head + clipLeft(hive.Clean(tilde(d.Path), 400), cw-vw(head))), ""}
 	room := max(h-2-len(btns)-1-len(body), 1)

@@ -125,6 +125,7 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		m.replying, m.memFocus = false, false
 		m.reply.Blur()
 		m.memIn.Blur()
+		m.blurFilters()
 	}
 	kind, rest, _ := strings.Cut(id, ":")
 	i := atoiSafe(rest)
@@ -236,8 +237,11 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 			cmd, _ := m.viewKey("enter")
 			return cmd
 		}
+	case "fin", "hist":
+		return m.filterClick(kind, i, double)
 	case "preview":
 		m.prevOpen = true
+
 	case "dbtn":
 		cmd, _ := m.viewKey(rest)
 		return cmd

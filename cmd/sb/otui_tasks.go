@@ -39,6 +39,9 @@ func kanbanCol(status string) int {
 func (m *tuiModel) kanban() [4][]taskCard {
 	var cols [4][]taskCard
 	for _, c := range m.d.Tasks {
+		if !m.taskShown(c) {
+			continue
+		}
 		i := kanbanCol(c.Status)
 		cols[i] = append(cols[i], c)
 	}
@@ -419,6 +422,9 @@ func (m *tuiModel) cardAction(k string, c taskCard) tea.Cmd {
 }
 
 func (m *tuiModel) tasksKey(k string) (tea.Cmd, bool) {
+	if m.taskFilterKey(k) {
+		return nil, true
+	}
 	switch k {
 	case "left", "h":
 		m.taskCol = max(m.taskCol-1, 0)
@@ -517,6 +523,12 @@ func (m *tuiModel) viewTasks(x0, y0, w, h int) []string {
 		m.addZones(x0+2, y0+1+len(body), zs)
 		return panel("Tasks", w, h, append(body, bl...), true, 1)
 	}
+	var search []string
+	if m.vf.taskFocus || m.taskFiltered() {
+		search = []string{m.taskSearchLine(x0, y0, w)}
+		y0++
+		h--
+	}
 	c := m.selCard()
 	specs := []btnSpec{{"n", "New", "vk:n", true}}
 	if c != nil {
@@ -567,7 +579,7 @@ func (m *tuiModel) viewTasks(x0, y0, w, h int) []string {
 			x += vw(t) + 1
 		}
 		out := append([]string{fit(line, w)}, column(m.taskCol, x0, y0+1, w, bh-1, 2, kanbanNames[m.taskCol])...)
-		return append(out, btns...)
+		return append(append(search, out...), btns...)
 	}
 	var blocks [][]string
 	x := x0
@@ -580,5 +592,5 @@ func (m *tuiModel) viewTasks(x0, y0, w, h int) []string {
 		blocks = append(blocks, column(ci, x, y0, cwid, bh, 3, fmt.Sprintf("%s · %d", kanbanNames[ci], len(cols[ci]))))
 		x += cwid
 	}
-	return append(hjoin(blocks...), btns...)
+	return append(append(search, hjoin(blocks...)...), btns...)
 }

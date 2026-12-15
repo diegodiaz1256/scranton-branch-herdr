@@ -192,6 +192,9 @@ type tuiModel struct {
 
 	// Skills (otui_skills.go).
 	sk skillsView
+
+	// Searches, filters, the graph and file history (otui_filters.go).
+	vf viewFilters
 }
 
 func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiModel {
@@ -200,6 +203,7 @@ func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiMo
 	m.memIn = textinput.New()
 	m.memIn.Prompt = "⌕ "
 	m.memIn.Placeholder = "search what the office knows"
+	m.vf = newViewFilters()
 	if h != nil {
 		m.ld = newLoader(c, h)
 		m.d.Session = h.Name()
@@ -288,7 +292,7 @@ func (m *tuiModel) listLen(nav int) int {
 	case navConvs:
 		return len(m.d.Threads)
 	case navDelivs:
-		return len(m.d.Delivs)
+		return len(m.delivs())
 	case navHires:
 		return len(m.d.Hires)
 	case navCost:
@@ -331,6 +335,10 @@ func (m *tuiModel) moveSel(d int) {
 		m.sel[navConvs] += d
 		m.convTop = -1
 	case navDelivs:
+		if hs := m.vf.hist; hs != nil && m.histOpen() {
+			hs.sel = clampInt(hs.sel+d, 0, max(len(hs.commits)-1, 0))
+			return
+		}
 		if m.prevOpen {
 			m.prevTop = clampInt(clampInt(m.prevTop, 0, m.prevMax)+d, 0, m.prevMax)
 			return
@@ -390,7 +398,8 @@ func fileExt(p string) string {
 
 // typing: a text box has the keys.
 func (m *tuiModel) typing() bool {
-	return (m.nav == navConvs && m.replying) || (m.nav == navMemory && m.memFocus)
+	return (m.nav == navConvs && m.replying) || (m.nav == navMemory && m.memFocus) ||
+		(m.nav == navTasks && m.vf.taskFocus) || (m.nav == navDelivs && m.vf.delivFocus)
 }
 
 // Update handles one message; a popup with nothing left to ask closes.
@@ -407,6 +416,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
+	if m.filterMsg(msg) {
+		return nil
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.ht = msg.Width, msg.Height
@@ -540,8 +552,8 @@ func (m *tuiModel) setData(d tuiData) {
 	if p := m.selHire(); p != nil {
 		hire = p.Name
 	}
-	if i := m.sel[navDelivs]; i > 0 && i < len(m.d.Delivs) {
-		deliv = m.d.Delivs[i].Path
+	if l, i := m.delivs(), m.sel[navDelivs]; i > 0 && i < len(l) {
+		deliv = l[i].Path
 	}
 	if id, _, ok := m.selConn(); ok {
 		conn = id
@@ -572,7 +584,7 @@ func (m *tuiModel) setData(d tuiData) {
 			m.sel[navHires] = i
 		}
 	}
-	for i, x := range d.Delivs {
+	for i, x := range m.delivs() {
 		if x.Path == deliv {
 			m.sel[navDelivs] = i
 		}
@@ -706,6 +718,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 			m.convOpen, m.prevOpen = false, false
 			return nil
 		}
+		if m.escFilters() {
+			return nil
+		}
 		if m.nav == navAgents && (m.zoom || m.wall) {
 			if m.zoom {
 				m.zoom = false
@@ -826,8 +841,11 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 					return statusMsg{text: name + " is now Alt+" + itoa(slices.Index(order, name)+1), reload: true}
 				}), true
 			case "w":
-				m.wall, m.zoom = !m.wall, false
+				m.wall, m.zoom, m.vf.graph = !m.wall, false, false
 				return m.reload(), true
+			case "v":
+				m.vf.graph, m.wall, m.zoom = !m.vf.graph, false, false
+				return nil, true
 			case "z", " ":
 				m.zoom = !m.zoom
 				if m.zoom {
@@ -836,7 +854,7 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 				return nil, true
 			case "left", "right", "l":
 				d := map[string]int{"left": -1, "right": 1, "l": 1}[k]
-				if m.wall {
+				if m.wall || m.vf.graph {
 					m.sel[navAgents] = clampInt(m.sel[navAgents]+d, 0, len(m.d.Rows)-1)
 				} else {
 					m.tab, m.promptTop = (m.tab+d+nAgentTabs)%nAgentTabs, 0
@@ -895,9 +913,12 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			return m.replaceCard(*c), true
 		}
 	case navDelivs:
+		if cmd, ok := m.delivFilterKey(k); ok {
+			return cmd, true
+		}
 		switch k {
 		case "right", "l":
-			m.prevOpen = len(m.d.Delivs) > 0
+			m.prevOpen = len(m.delivs()) > 0
 			return nil, true
 		case "left", "h":
 			m.prevOpen = false
@@ -906,8 +927,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			m.prevTop = clampInt(m.prevTop+10, 0, m.prevMax)
 			return nil, true
 		}
-		if i := m.sel[navDelivs]; i < len(m.d.Delivs) {
-			if cmd, ok := m.delivAction(k, m.d.Delivs[i]); ok {
+		if d := m.delivSelected(); d != nil {
+			if cmd, ok := m.delivAction(k, *d); ok {
 				return cmd, true
 			}
 		}
@@ -989,6 +1010,9 @@ func (m *tuiModel) rowByName(name string) *manageRow {
 // typingKey: a text box (reply, memory search) has the keys.
 func (m *tuiModel) typingKey(msg tea.KeyMsg) tea.Cmd {
 	k := msg.String()
+	if m.nav == navTasks || m.nav == navDelivs {
+		return m.filterTypingKey(msg)
+	}
 	if m.nav == navMemory {
 		switch k {
 		case "esc":
@@ -1386,6 +1410,7 @@ func helpText() []string {
 		"  Enter             go to its pane",
 		"  m t               message it · steer it mid-turn",
 		"  w                 every agent's screen at once (arrows move, Enter goes there)",
+		"  v                 graph: agents, their state and task, the mail between them",
 		"  ←→ z              its screen, info or prompt · that alone, full size",
 		"  e A               edit it · the connectors and skills it may use",
 		"  h r               halt or unhalt · restart and resume",
@@ -1402,10 +1427,14 @@ func helpText() []string {
 		"  n e w             new · edit · assign",
 		"  < > t             move left or right · move to a status",
 		"  d R r             cancel · replace with new instructions · answer its question",
+		"  / f               search title, who, status · filter by status (Esc clears)",
 		"",
 		"Deliverables",
 		"  Enter o d         open · open with the system's app · its folder",
 		"  → Space           scroll the preview · ← back to the list",
+		"  / f F v           search path · filter by type · by folder · order (Esc clears)",
+		"  H                 its git history: ↑↓ a commit, Enter shows that version",
+
 		"",
 		"Other views",
 		"  Hires             y approve · n reject · e edit · Y approve all",
