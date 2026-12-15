@@ -84,6 +84,13 @@ model names one (`openai/gpt-5`), else every key. Setup → Variables: the
 office's environment variables (not secret), for every agent or the ones you
 list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
 
+**Your shell's environment.** herdr inherits the shell it was started from,
+every export of `~/.zshrc` included. Agents do not: they get the system's
+basics (PATH, HOME, locale, terminal, proxies), the variables their own engine
+needs to log in (for Claude Code `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`…,
+for Codex `OPENAI_API_KEY`…), and what you put in Setup → Variables and API keys.
+Nothing else.
+
 **God powers.** The orchestrator runs the floor for you through its own tools:
 start, stop and restart agents, edit them (role, goal, instructions, engine,
 model, effort), pause and resume one or the whole office, and fire. Settings

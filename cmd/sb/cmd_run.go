@@ -167,7 +167,9 @@ func cmdRun(args []string) error {
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = spec.Cwd
-		cmd.Env = os.Environ()
+		// Not the human's whole shell (cleanenv.go): the system, its engine's
+		// login, and what follows.
+		cmd.Env = office.CleanEnv(os.Environ(), spec.Kind)
 		for k, v := range spec.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}

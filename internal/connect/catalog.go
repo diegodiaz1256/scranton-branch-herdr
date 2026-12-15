@@ -93,6 +93,15 @@ var Catalog = []PresetDef{
 		Fields: []Field{
 			{Key: "SENTRY_ACCESS_TOKEN", Label: "User auth token", Secret: true, Placeholder: "sntryu_…", Help: "Scopes: org:read, project:read, project:write, team:read, team:write, event:write."},
 			{Key: "SENTRY_HOST", Label: "Host (self-hosted only)", Optional: true, HostOnly: true, Placeholder: "sentry.example.com", Help: "Leave empty for sentry.io."}}},
+	{ID: "jira-mcp", Name: "Jira (MCP)", Desc: "Search with JQL, read, create and edit issues, comment, change status. Jira Cloud or Server/Data Center. Needs uv (uvx).", Transport: "stdio",
+		Command: "uvx", Args: []string{"mcp-atlassian"}, Docs: "https://github.com/sooperset/mcp-atlassian",
+		Fields: []Field{
+			{Key: "JIRA_URL", Label: "Jira URL", Placeholder: "https://your-domain.atlassian.net", Help: "Your Atlassian site (Cloud) or your Jira server."},
+			{Key: "JIRA_USERNAME", Label: "Email (Cloud)", Optional: true, Placeholder: "you@example.com", Help: "Cloud: the account's email. Server/Data Center: leave empty and use a personal token."},
+			{Key: "JIRA_API_TOKEN", Label: "API token (Cloud)", Secret: true, Optional: true, Placeholder: "ATATT…", Help: "id.atlassian.com → Security → API tokens."},
+			{Key: "JIRA_PERSONAL_TOKEN", Label: "Personal token (Server/DC)", Secret: true, Optional: true, Placeholder: "…", Help: "Server/Data Center only: profile → Personal Access Tokens."},
+			{Key: "JIRA_PROJECTS_FILTER", Label: "Projects (optional)", Optional: true, Placeholder: "PROJ,OPS", Help: "Limit it to these project keys; empty: every project the account sees."},
+			{Key: "READ_ONLY_MODE", Label: "Read only (optional)", Optional: true, Placeholder: "true", Help: "true: it can read and search, never create or change."}}},
 	{ID: "postgres", Name: "Postgres (read-only)", Desc: "Query a Postgres database in restricted (read-only) mode. Needs uv (uvx).", Transport: "stdio",
 		Command: "uvx", Args: []string{"postgres-mcp", "--access-mode=restricted"}, Overrides: []string{"pglast>=7.20,<8", "mcp<2"},
 		Fields: []Field{{Key: "DATABASE_URI", Label: "Connection string", Secret: true, Placeholder: "postgresql://user:password@host:5432/db",
