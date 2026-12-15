@@ -6,6 +6,8 @@ import json, os, subprocess, sys, threading, time
 
 args = sys.argv[1:]
 log = open(os.path.expanduser('~/fakeclaude-%s.log' % os.environ.get('SB_AGENT', 'x')), 'a', buffering=1)
+if os.environ.get('TEST_VAR'):
+    log.write('ENV TEST_VAR=%s\n' % os.environ['TEST_VAR'])
 log.write('ARGS %s\n' % json.dumps(args))
 settings = {}
 if '--settings' in args:

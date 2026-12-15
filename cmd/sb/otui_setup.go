@@ -198,6 +198,10 @@ func (m *tuiModel) setupItems() []setupItem {
 			setupItem{name: "Cap for the office", value: usd(o.OfficeCapUSD), edit: settings, help: "All agents together."},
 			setupItem{name: "Long notes", value: map[bool]string{true: "summarized when they grow", false: "left as they are"}[memory.Settings(m.h).On], edit: func(m *tuiModel) { m.openCondense() },
 				help: "A long memory.md is summarized by a small model. It spends your tokens and can be turned off."},
+			setupItem{name: "API keys", value: keysSummary(), edit: func(m *tuiModel) { m.openKeys() },
+				help: "Keys of the model providers, for engines that read them (OpenCode, Crush, pi, Qwen). This computer's, for every office; never shown again, never in a file agents can read."},
+			setupItem{name: "Variables", value: envSummary(m.h), edit: func(m *tuiModel) { m.openEnv() },
+				help: "Environment variables of the agents (not secret), at their next start. NAME=value, one per line; @agent,agent at the end limits one to them."},
 			setupItem{name: "Phone app", value: map[bool]string{true: "on: the agents are in Herdr Mobile", false: "off"}[o.Phone], edit: func(m *tuiModel) { m.togglePhone() },
 				help: "Shows this office in herdr's phone app. The phone gets in over SSH: whoever can do that controls this computer as you do. Use a key and a private network such as Tailscale, never an open port."})
 	}

@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
+	"scranton-branch-herdr/internal/connect"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
@@ -169,6 +170,15 @@ func cmdRun(args []string) error {
 		cmd.Env = os.Environ()
 		for k, v := range spec.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		// The office's variables and the provider keys (env.go): only
+		// here, in the CLI's environment, never in a file of the hive.
+		for k, v := range office.AgentEnv(h, name, spec.Kind, spec.Opts.Model) {
+			if r, err := connect.Resolve(v); err == nil {
+				cmd.Env = append(cmd.Env, k+"="+r)
+			} else {
+				h.Log(map[string]any{"kind": "env-unresolved", "agent": name, "var": k})
+			}
 		}
 		if len(spec.Wrap) > 0 {
 			cmd.Env = append(cmd.Env, "HERDR_SOCKET_PATH="+office.HerdrProxySocket(h, name))

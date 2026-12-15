@@ -74,6 +74,16 @@ with the change and keeps its session; another engine or folder starts a new
 one. A busy agent keeps the change for its next start. The name cannot change
 (it is its folder, address and branch).
 
+**API keys and variables.** Setup (`,`) → API keys: the model providers'
+keys (OpenAI, OpenRouter, Google, Groq…) for the engines that read them from
+their environment (OpenCode, Crush, pi, Qwen). They are this computer's, for
+every office, stored 0600 under sb's `secrets/` folder, which no agent can
+read, and never shown again; a value can also be `env:NAME` or
+`op://vault/item/field`. An engine gets only its model's provider key when the
+model names one (`openai/gpt-5`), else every key. Setup → Variables: the
+office's environment variables (not secret), for every agent or the ones you
+list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
+
 **God powers.** The orchestrator runs the floor for you through its own tools:
 start, stop and restart agents, edit them (role, goal, instructions, engine,
 model, effort), pause and resume one or the whole office, and fire. Settings

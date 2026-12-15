@@ -80,4 +80,10 @@ for p in glob.glob(sys.argv[1]+'/.local/state/scranton-branch-herdr/*/hive/offic
 P
 idle; H pane run "$G" 'MCP agent_stop {"name": "jim"}' >/dev/null
 check "a power the human took back is refused" "wait_for 'grep -q \"power (start)\" $gl2' 40 && H agent list | grep -q '\"jim\"'"
+
+# Variables reach an agent at its next start.
+SB env set TEST_VAR=hello --agents jim >/dev/null 2>&1
+J=$(H agent get jim | python3 -c "import json,sys; print(json.load(sys.stdin)['result']['agent']['pane_id'])" 2>/dev/null)
+SB stop jim >/dev/null 2>&1; H pane close "$J" >/dev/null 2>&1; sleep 2; SB restart jim >/dev/null 2>&1
+check "a variable reaches the agent at its next start" "wait_for 'grep -q \"^ENV TEST_VAR=hello\" $jl' 80"
 exit $((fails > 0))

@@ -482,7 +482,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	// Connector secrets and the other agents' MCP configs: never readable.
 	secrets := SecretsDir(h)
 	_ = os.MkdirAll(secrets, 0o700)
-	hiddenDirs = append(hiddenDirs, secrets)
+	hiddenDirs = append(hiddenDirs, filepath.Dir(secrets)) // every office's, and the provider keys
 	hiddenFiles = append(hiddenFiles, legacyConnectorsPath(h))
 	// herdr's sockets: whoever reaches one can run anything outside the
 	// sandbox. A wrapped agent gets its supervisor's narrow one instead.
