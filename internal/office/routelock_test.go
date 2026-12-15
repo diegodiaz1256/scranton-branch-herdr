@@ -4,6 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A burst of router passes while one runs: they return at once, and the
@@ -44,5 +45,21 @@ func TestCoalescedRoute(t *testing.T) {
 	runs.Store(0)
 	if !Coalesced(h, func() { runs.Add(1) }) || runs.Load() != 1 {
 		t.Fatalf("alone: %d", runs.Load())
+	}
+}
+
+// A pass routes the mail, which takes the hive's own route lock: the pass
+// lock must be another file, or the pass waits for itself forever.
+func TestCoalescedPassCanRoute(t *testing.T) {
+	h, _ := testHive(t)
+	done := make(chan struct{})
+	go func() {
+		Coalesced(h, func() { _ = h.Route(nil) })
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a pass that routes never ends")
 	}
 }
