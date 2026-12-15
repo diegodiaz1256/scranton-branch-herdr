@@ -103,7 +103,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "closing-time",
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "closing-time", "policy",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -249,6 +249,8 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		return startClosingJob(c, h) // its toasts say how it goes
 	case "schedules":
 		return openPopup(c, "manage", p, map[string]string{"SB_VIEW": "schedules"})
+	case "policy":
+		return openPopup(c, "manage", p, map[string]string{"SB_VIEW": "policy"})
 	case "pause":
 		msg, err := setOfficePause(h, !h.OfficePaused())
 		if err != nil {

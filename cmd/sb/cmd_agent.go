@@ -142,9 +142,13 @@ func cmdHire(args []string) error {
 		fs.Usage()
 		return errors.New("sb hire: a name is required")
 	}
+	clr := fs.String("clearance", "", "sensitivity zones: its clearance level (sb policy)")
 	o.Name = args[0]
 	rest, extra := splitDashDash(args[1:])
 	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	if err := presetClearance(o.Name, *clr); err != nil {
 		return err
 	}
 	o.Args, o.Expose = extra, *expose

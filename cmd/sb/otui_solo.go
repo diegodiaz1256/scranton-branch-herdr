@@ -101,6 +101,8 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 	case "office-close":
 		m.confirmCloseOffice(m.h.Name())
 		m.modal.back = nil
+	case "policy":
+		m.openPolicy()
 	case "hire":
 		m.openHire()
 	case "edit":

@@ -208,6 +208,19 @@ var ErrAgent = errors.New("clearance is the human's to change: an agent cannot s
 // applies). Refused when called from an agent's own environment (SB_AGENT
 // set): the orchestrator included.
 func SetClearance(h *hive.Hive, p *Policy, agent, level, who string) error {
+	return setClearance(h, p, agent, level, who, true)
+}
+
+// PresetClearance gives a clearance to an agent that is about to be hired
+// (its folder does not exist yet). Same rules as SetClearance.
+func PresetClearance(h *hive.Hive, p *Policy, agent, level, who string) error {
+	if !hive.NameRe.MatchString(agent) || hive.Reserved(agent) {
+		return fmt.Errorf("bad agent name %q", agent)
+	}
+	return setClearance(h, p, agent, level, who, false)
+}
+
+func setClearance(h *hive.Hive, p *Policy, agent, level, who string, mustExist bool) error {
 	if os.Getenv("SB_AGENT") != "" {
 		return ErrAgent
 	}
@@ -217,7 +230,7 @@ func SetClearance(h *hive.Hive, p *Policy, agent, level, who string) error {
 	if level != "" && p.Rank(level) < 0 {
 		return fmt.Errorf("unknown level %q (levels: %s)", level, strings.Join(p.names(), ", "))
 	}
-	if _, err := h.Role(agent); err != nil {
+	if _, err := h.Role(agent); err != nil && mustExist {
 		return fmt.Errorf("%s is not an agent of this office", agent)
 	}
 	defer h.Lock("policy")()

@@ -47,6 +47,7 @@ type tuiData struct {
 	Usage       []cost.RateLimits   // the plans' 5-hour and weekly windows, Claude first
 	Mail        []logMsg            // the routed mail, oldest first (the agents graph)
 	Vault       vaultData           // secrets, runners, asks, grants: never a value
+	Policy      policyData          // sensitivity zones: levels, clearances, gateway state, held mail
 }
 
 // todayUSD is the office's spend today.
@@ -142,6 +143,7 @@ func (l *loader) load(sel string) tuiData {
 	}
 	d.Conns, _ = office.LoadConnectors(h)
 	d.Vault = loadVault(h)
+	d.Policy = loadPolicyData(h)
 	d.ConnStates = loadConnStates(h, d.Conns)
 	d.Live = map[string][]string{}
 	for _, r := range d.Rows {

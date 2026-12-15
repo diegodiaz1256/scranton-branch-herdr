@@ -635,3 +635,20 @@ func policyPrune(h *hive.Hive) error {
 	fmt.Printf("audit lines dropped: %d; filed mail removed: %d\n", rep.AuditLines, rep.Mail)
 	return nil
 }
+
+// presetClearance applies --clearance of sb hire / sb orchestrator before
+// the agent exists (the human's command line only).
+func presetClearance(name, level string) error {
+	if level == "" {
+		return nil
+	}
+	_, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	p, err := needPolicy(h)
+	if err != nil {
+		return err
+	}
+	return policy.PresetClearance(h, p, name, level, policyWho())
+}
