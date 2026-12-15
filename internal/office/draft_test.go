@@ -8,6 +8,9 @@ func TestPromptDraft(t *testing.T) {
 		name, screen, want string
 	}{
 		{"claude empty with placeholder", "● Done.\r\n\r\n" + rule + "\r\n> \x1b[2mTry \"fix lint errors\"\x1b[0m\r\n" + rule + "\r\n  ? for shortcuts\r\n", ""},
+		{"claude empty, no-break space", "● Done.\r\n" + rule + "\r\n❯\u00a0\r\n" + rule + "\r\n  ? for shortcuts\r\n", ""},
+		{"claude bare nbsp line", rule + "\r\n❯\u00a0\r\n" + rule + "\r\n", ""},
+		{"claude draft after nbsp", rule + "\r\n❯\u00a0hola\r\n" + rule + "\r\n", "hola"},
 		{"claude cursor only", rule + "\r\n> \x1b[7m \x1b[27m\r\n" + rule + "\r\n", ""},
 		{"claude draft", rule + "\r\n> half typed draft\x1b[7m \x1b[27m\r\n" + rule + "\r\n  ? for shortcuts\r\n", "half typed draft"},
 		{"claude boxed draft", "╭──────────────────────────╮\r\n│ > hola que tal         │\r\n╰──────────────────────────╯\r\n", "hola que tal"},

@@ -89,7 +89,9 @@ var (
 	// Other escapes (cursor moves, OSC titles) carry no text.
 	escRe = regexp.MustCompile("\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)|\x1b\\[[0-9;?:]*[A-Za-ln-z@`]|\x1b[()][0-9A-Za-z]|\x1b[=>78]")
 	// A prompt line: an optional box edge, then the CLI's prompt mark.
-	promptRe = regexp.MustCompile(`^\s*[│┃|]?\s*(>|❯|›|▶|➜)(\s|$)`)
+	// \p{Zs}: Claude Code draws its empty prompt as "❯" and a no-break
+	// space (U+00A0), which Go's \s does not match.
+	promptRe = regexp.MustCompile(`^[\s\p{Zs}]*[│┃|]?[\s\p{Zs}]*(>|❯|›|▶|➜)([\s\p{Zs}]|$)`)
 	// A box's rule: the input box's top or bottom edge.
 	ruleRe = regexp.MustCompile(`^\s*[╭╰┌└├]?[─━═]{8,}`)
 )
