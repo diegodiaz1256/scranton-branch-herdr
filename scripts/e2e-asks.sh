@@ -63,4 +63,21 @@ H pane run "$J" 'PERM Bash {"command": "npm x"}' >/dev/null
 check "without god, the worker's pane asks" "wait_for '[ \$(decisions) = 5 ]' && grep ^DECISION $jl | tail -1 | grep -q '{}'"
 SB send god --from jim --act request --subject wake "are you there" >/dev/null 2>&1; SB route >/dev/null 2>&1
 check "mail to an offline agent starts it" "wait_for \"H agent list | python3 -c \\\"import json,sys; sys.exit(not any(a.get('name')=='god' for a in json.load(sys.stdin)['result']['agents']))\\\"\" 160"
+
+# God powers: god runs the floor through its MCP tools.
+G=$(H agent get god | python3 -c "import json,sys; print(json.load(sys.stdin)['result']['agent']['pane_id'])" 2>/dev/null)
+gl2=$E/fakeclaude-god.log
+idle; H pane run "$G" 'MCP agent_stop {"name": "jim"}' >/dev/null
+check "god stops a worker" "wait_for \"! H agent list | grep -q '\\\"jim\\\"'\" 80"
+H pane run "$G" 'MCP agent_start {"name": "jim"}' >/dev/null
+check "god starts it again" "wait_for \"H agent list | grep -q '\\\"jim\\\"'\" 160"
+idle; H pane run "$G" 'MCP agent_edit {"name": "jim", "cwd": "/tmp"}' >/dev/null
+check "folders need their own power" "wait_for 'grep -q \"power (folders)\" $gl2' 40"
+SB office >/dev/null 2>&1; python3 - "$E" <<'P'
+import json,sys,glob
+for p in glob.glob(sys.argv[1]+'/.local/state/scranton-branch-herdr/*/hive/office.json'):
+    o=json.load(open(p)); o['god_powers']={'start':False,'edit':True,'pause':True}; json.dump(o,open(p,'w'))
+P
+idle; H pane run "$G" 'MCP agent_stop {"name": "jim"}' >/dev/null
+check "a power the human took back is refused" "wait_for 'grep -q \"power (start)\" $gl2' 40 && H agent list | grep -q '\"jim\"'"
 exit $((fails > 0))

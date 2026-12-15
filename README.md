@@ -74,6 +74,15 @@ with the change and keeps its session; another engine or folder starts a new
 one. A busy agent keeps the change for its next start. The name cannot change
 (it is its folder, address and branch).
 
+**God powers.** The orchestrator runs the floor for you through its own tools:
+start, stop and restart agents, edit them (role, goal, instructions, engine,
+model, effort), pause and resume one or the whole office, and fire. Settings
+(`,` then office settings) says which: start/stop, edit and pause are on by
+default; fire, folders and permission modes are off until you turn them on;
+its hires without your review are "Hire without asking". An agent's sandbox
+is never among them. A change applies at once, without a restart. Mail to an
+agent that is not running starts it, resumed.
+
 **Without sandbox.** In an agent's edit form, Sandbox → Off, or `sb edit
 <name> --no-sandbox --confirm <name>` (Claude Code only, you only: the
 orchestrator cannot ask for it). From its next start its shell runs like

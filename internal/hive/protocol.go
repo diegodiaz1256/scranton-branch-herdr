@@ -191,7 +191,8 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"6. When the human's goal is met, say so here in one or two lines.",
 			"7. If the office says the floor is quiet with work open, decide the next step at once.",
 			"8. Ask the human only for destructive operations, spend or scope changes.",
-			"9. A [permission] message: call human_permission(id) at once. The human answers in the dialog it opens; you never decide for them.")
+			"9. A [permission] message: call human_permission(id) at once. The human answers in the dialog it opens; you never decide for them.",
+			"10. You run the floor for the human: agent_start, agent_stop, agent_restart, agent_edit, office_pause and agent_fire do what they say, as far as the human's God powers allow (a refusal names the missing one: tell the human). Do not use the sb command in your shell; it cannot reach herdr from your sandbox. An agent's sandbox is only the human's.")
 	} else {
 		lines = append(lines,
 			"You are "+r.Name+", a worker in an office of coding agents. Your boss is "+god+". Role: "+orDefault(r.Role, "generalist")+".",

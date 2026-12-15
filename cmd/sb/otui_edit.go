@@ -385,11 +385,18 @@ func (m *tuiModel) openSettings() {
 		}
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	}
+	pw := o.Powers()
 	m.modal = newForm("Settings of office "+hive.Clean(m.h.Name(), 32), []field{
 		withHint(textField("Project folder", tilde(o.Project), "none"), "where new agents work unless you say otherwise"),
 		toggleField("Hire without asking", o.AutoApproveHires, "the orchestrator's hires start without your approval"),
 		withHint(textField("Daily cap, agent", num(o.CostCapUSD), "no cap"), "USD one agent may spend a day; it stops there"),
 		withHint(textField("Daily cap, office", num(o.OfficeCapUSD), "no cap"), "USD the whole office may spend a day"),
+		toggleField("God: start and stop", pw.Start, "the orchestrator starts, stops and restarts agents by itself"),
+		toggleField("God: edit agents", pw.Edit, "role, goal, instructions, engine, model and effort"),
+		toggleField("God: pause", pw.Pause, "pause and resume an agent or the whole office"),
+		toggleField("God: fire", pw.Fire, "fire an agent (its folder is archived)"),
+		toggleField("God: folders", pw.Folders, "change an agent's folder and the folders it may write in"),
+		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
 	}, func(m *tuiModel, v []string) tea.Cmd {
 		project := o.Project
 		if strings.TrimSpace(v[0]) == "" {
@@ -419,8 +426,12 @@ func (m *tuiModel) openSettings() {
 			caps[i] = f
 		}
 		auto := v[1] == "y"
+		p := hive.GodPowers{Start: v[4] == "y", Edit: v[5] == "y", Pause: v[6] == "y", Fire: v[7] == "y", Folders: v[8] == "y", Perms: v[9] == "y"}
 		return m.saveOffice("office settings saved", func(o *hive.Office) {
 			o.Project, o.AutoApproveHires, o.CostCapUSD, o.OfficeCapUSD = project, auto, caps[0], caps[1]
+			if p != o.Powers() {
+				o.GodPowers = &p
+			}
 		})
 	})
 	m.modal.ok = "Save"

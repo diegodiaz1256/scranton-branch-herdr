@@ -112,6 +112,9 @@ type Office struct {
 	// instead of waiting for the human's review (default false).
 	// SB_AUTO_APPROVE_HIRES overrides it.
 	AutoApproveHires bool `json:"auto_approve_hires,omitempty"`
+	// GodPowers: what the orchestrator may manage by itself through its
+	// MCP tools (nil: DefaultGodPowers). Never an agent's sandbox.
+	GodPowers *GodPowers `json:"god_powers,omitempty"`
 	// Phone: the agents are shown in herdr's phone app (internal/phone).
 	Phone bool `json:"phone,omitempty"`
 	// Icons: the avatar icon set, nerd (default), ascii or none
@@ -126,6 +129,28 @@ type Office struct {
 	Caps
 	// Temps (automation.go).
 	Automation
+}
+
+// GodPowers are the human's grants to the orchestrator. Its hires without
+// review are AutoApproveHires.
+type GodPowers struct {
+	Start   bool `json:"start"`   // start, stop and restart agents
+	Edit    bool `json:"edit"`    // role, goal, instructions, engine, model, effort
+	Pause   bool `json:"pause"`   // pause and resume an agent or the office
+	Fire    bool `json:"fire"`    // fire an agent (its folder is archived)
+	Folders bool `json:"folders"` // an agent's folder and the folders it may write in
+	Perms   bool `json:"perms"`   // an agent's permission mode
+}
+
+// DefaultGodPowers: running the floor, not widening anyone's reach.
+func DefaultGodPowers() GodPowers { return GodPowers{Start: true, Edit: true, Pause: true} }
+
+// Powers is what the orchestrator may do now.
+func (o Office) Powers() GodPowers {
+	if o.GodPowers == nil {
+		return DefaultGodPowers()
+	}
+	return *o.GodPowers
 }
 
 func (h *Hive) officePath() string { return filepath.Join(h.Root, "office.json") }
