@@ -36,5 +36,26 @@ func reviewTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 				}
 				return office.BranchDiffText(h, n, "", a["stat_only"] == true, branchDiffLimit)
 			}},
+		mergeRequestTool(h, self, worker),
 	}
+}
+
+// mergeRequestTool: god asks the human to merge a worker's branch. It only
+// files the request; the human approves it in the dashboard (Changes, m).
+func mergeRequestTool(h *hive.Hive, self string, worker func(map[string]any) (string, error)) mcp.Tool {
+	return mcp.Tool{Name: "merge_request", Description: "Ask the human to merge an agent's worktree branch (you never merge: the human approves it in the dashboard's Changes view, runs the tests and lands it). mode: merge (a merge commit), squash, rebase, or pr (push it and open a pull request). Read it first with branch_diff; one request per agent, a new one replaces the old.",
+		InputSchema: mcp.Obj([]string{"agent"}, map[string]any{"agent": mcp.Str("the agent whose branch to merge"),
+			"mode": map[string]any{"type": "string", "enum": office.MergeModes, "description": "merge (default), squash, rebase or pr"},
+			"note": mcp.Str("why it is ready, what to check (optional)")}),
+		Handler: func(a map[string]any) (string, error) {
+			n, err := worker(a)
+			if err != nil {
+				return "", err
+			}
+			if err := office.FileMergeRequest(h, self, office.MergeRequest{Agent: n, Mode: str(a, "mode"), Note: str(a, "note")}); err != nil {
+				return "", err
+			}
+			h.Log(map[string]any{"kind": "merge-request", "agent": n, "by": self})
+			return "Merge request filed. The human reviews and merges it from the dashboard; you hear how it ended by mail. Do not merge or push yourself.", nil
+		}}
 }

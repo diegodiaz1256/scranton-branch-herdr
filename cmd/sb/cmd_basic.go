@@ -27,6 +27,7 @@ func registerAll() {
 	registerSkillsCmds()
 	registerHireCmds()
 	registerPhoneCmds()
+	registerReviewCmds()
 }
 
 func cmdPing(args []string) error {

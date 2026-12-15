@@ -318,7 +318,7 @@ func (m *tuiModel) listLen(nav int) int {
 	case navSetup:
 		return len(m.setupItems())
 	case navChanges:
-		return len(m.d.Changes)
+		return len(m.d.Rev.Changes)
 	}
 	return 0
 }
@@ -1493,6 +1493,7 @@ func helpText() []string {
 		"  Enter → ←         an agent's files · a file's diff · back",
 		"  in a diff         ↑↓ line · space marks a range · c comment · R send all comments",
 		"                    s side by side or unified · n N next or previous file · [ ] hunk",
+		"  m p t X           merge (merge, squash or rebase; tests first) · pull request (gh) · test the merged result · decline god's request",
 
 		"",
 		"Other views",

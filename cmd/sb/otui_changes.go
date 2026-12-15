@@ -10,6 +10,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -44,6 +45,7 @@ type changesView struct {
 	split   int // 0 auto, 1 side by side, 2 unified
 	// comments waiting to be sent, by agent
 	comments map[string][]office.LineComment
+	lastTest string // the last test asked for (merge, PR, test forms)
 }
 
 // diffRow is one line of the drawn diff: a hunk header, or a line on the
@@ -61,6 +63,14 @@ type diffMsg struct {
 }
 
 func (m *tuiModel) changesMsg(msg tea.Msg) bool {
+	if r, ok := msg.(mergeDoneMsg); ok {
+		if len(r.lines) == 0 {
+			r.lines = []string{"done"}
+		}
+		m.status, m.bad = r.lines[len(r.lines)-1], r.fail
+		m.modal = newText(r.title, r.lines)
+		return true
+	}
 	d, ok := msg.(diffMsg)
 	if !ok {
 		return false
@@ -79,15 +89,15 @@ func (m *tuiModel) changesMsg(msg tea.Msg) bool {
 // selChange is the selected agent's status in the list.
 func (m *tuiModel) selChange() *office.BranchStatus {
 	if m.ch.level != chAgents && m.ch.agent != "" {
-		for i := range m.d.Changes {
-			if m.d.Changes[i].Agent == m.ch.agent {
-				return &m.d.Changes[i]
+		for i := range m.d.Rev.Changes {
+			if m.d.Rev.Changes[i].Agent == m.ch.agent {
+				return &m.d.Rev.Changes[i]
 			}
 		}
 		return nil
 	}
-	if i := m.sel[navChanges]; i >= 0 && i < len(m.d.Changes) {
-		return &m.d.Changes[i]
+	if i := m.sel[navChanges]; i >= 0 && i < len(m.d.Rev.Changes) {
+		return &m.d.Rev.Changes[i]
 	}
 	return nil
 }
@@ -192,7 +202,7 @@ func (m *tuiModel) changesBack() bool {
 func (m *tuiModel) changesMove(d int) {
 	switch m.ch.level {
 	case chAgents:
-		m.sel[navChanges] = clampInt(m.sel[navChanges]+d, 0, max(len(m.d.Changes)-1, 0))
+		m.sel[navChanges] = clampInt(m.sel[navChanges]+d, 0, max(len(m.d.Rev.Changes)-1, 0))
 	case chFiles:
 		m.ch.file = clampInt(m.ch.file+d, 0, max(len(m.changeFiles())-1, 0))
 	case chDiff:
@@ -432,7 +442,120 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 // changesAction: the per-agent actions of the view (merge, PR, tests,
 // checkpoints, setup) by key; false: not one.
 func (m *tuiModel) changesAction(k string, s office.BranchStatus) (tea.Cmd, bool) {
-	return nil, false
+	switch k {
+	case "m":
+		m.mergeForm(s, "")
+	case "p":
+		m.mergeForm(s, office.MergePR)
+	case "t":
+		m.mergeForm(s, "test")
+	case "X":
+		if m.mergeReq(s.Agent) == nil {
+			m.status = "no merge request for " + s.Agent
+			return nil, true
+		}
+		h, agent := m.h, s.Agent
+		m.modal = newConfirm("Decline merge request", "Drop god's request to merge "+agent+"? god hears of it.", func(m *tuiModel) tea.Cmd {
+			return m.run(func() statusMsg {
+				office.CloseMergeRequest(h, agent, "the human declined the merge request for "+agent)
+				return statusMsg{text: "merge request for " + agent + " declined", reload: true}
+			})
+		})
+	default:
+		return nil, false
+	}
+	return nil, true
+}
+
+// mergeReq is god's waiting request for agent (nil: none).
+func (m *tuiModel) mergeReq(agent string) *office.MergeRequest {
+	for i := range m.d.Rev.Requests {
+		if m.d.Rev.Requests[i].Agent == agent {
+			return &m.d.Rev.Requests[i]
+		}
+	}
+	return nil
+}
+
+// mergeDoneMsg: a merge, PR or test run ended; its report opens.
+type mergeDoneMsg struct {
+	title string
+	lines []string
+	fail  bool
+}
+
+// mergeForm: m (merge), p (pull request) or t (only test the merged
+// result). The merge runs off the UI; its report opens when it ends.
+func (m *tuiModel) mergeForm(s office.BranchStatus, kind string) {
+	if s.Err != "" {
+		m.status = s.Agent + ": " + s.Err
+		return
+	}
+	mode := office.MergeMerge
+	if r := m.mergeReq(s.Agent); r != nil && r.Mode != office.MergePR {
+		mode = r.Mode
+	}
+	title := "Merge " + hive.Clean(s.Agent, 32)
+	var fields []field
+	switch kind {
+	case office.MergePR:
+		title = "Pull request for " + hive.Clean(s.Agent, 32)
+		fields = []field{textField("Base", s.Base, "the branch the PR targets"), textField("Test", m.ch.lastTest, "a runner name or a shell command, run on the merged result first (empty: none)"),
+			toggleField("Ask for PR.md", false, "ask the agent to write its description first, instead of opening the PR now")}
+	case "test":
+		title = "Test " + hive.Clean(s.Agent, 32) + " merged"
+		fields = []field{textField("Base", s.Base, "the branch to merge onto"), textField("Test", m.ch.lastTest, "a runner name or a shell command")}
+	default:
+		fields = []field{selectField("Mode", []string{office.MergeMerge, office.MergeSquash, office.MergeRebase}, mode), textField("Base", s.Base, "the branch to land on"),
+			textField("Test", m.ch.lastTest, "a runner name or a shell command; it must pass (empty: none)"),
+			toggleField("Force", false, "land even if the tests fail"), toggleField("Clean up", false, "delete its worktree and branch once merged")}
+	}
+	h, agent := m.h, s.Agent
+	m.modal = newForm(title, fields, func(m *tuiModel, v []string) tea.Cmd {
+		o := office.MergeOpts{Agent: agent}
+		cleanup := false
+		switch kind {
+		case office.MergePR:
+			if v[2] == "y" {
+				id := office.AskPRDescription(h, agent)
+				m.modal = nil
+				m.status = "asked " + agent + " for PR.md (" + id + "); p again once it answers"
+				return m.reload()
+			}
+			o.Mode, o.Base, m.ch.lastTest = office.MergePR, v[0], v[1]
+		case "test":
+			o.Mode, o.Base, m.ch.lastTest, o.DryRun = office.MergeMerge, v[0], v[1], true
+			if strings.TrimSpace(v[1]) == "" {
+				m.modal.err = "Say which tests to run."
+				return nil
+			}
+		default:
+			o.Mode, o.Base, m.ch.lastTest, o.Force, cleanup = v[0], v[1], v[2], v[3] == "y", v[4] == "y"
+		}
+		o.Base = strings.TrimSpace(o.Base)
+		o.Test = mergeTester(h, strings.TrimSpace(m.ch.lastTest))
+		m.modal = nil
+		m.status = map[bool]string{true: "testing the merged result…", false: "merging " + agent + "…"}[o.DryRun]
+		return m.jobs.track(func() tea.Msg {
+			r, err := office.Merge(h, o)
+			lines := office.MergeSummary(r, err)
+			if r != nil {
+				lines = append(lines, finishMerge(h, r)...)
+				if r.Landed && cleanup {
+					if cerr := office.DeleteAgentBranch(h, agent, false); cerr != nil {
+						lines = append(lines, "worktree kept: "+cerr.Error())
+					} else {
+						lines = append(lines, "worktree and branch deleted")
+					}
+				}
+			}
+			return mergeDoneMsg{title: title, lines: lines, fail: err != nil}
+		})
+	})
+	m.modal.ok = map[string]string{office.MergePR: "Open PR", "test": "Test"}[kind]
+	if m.modal.ok == "" {
+		m.modal.ok = "Merge"
+	}
 }
 
 // changesClick: a click on a row of the view.
@@ -476,19 +599,57 @@ func (m *tuiModel) changesBindings() []key.Binding {
 }
 
 // changesActionKeys: the per-agent actions' keys (changesAction).
-func (m *tuiModel) changesActionKeys() []key.Binding { return nil }
+func (m *tuiModel) changesActionKeys() []key.Binding {
+	return []key.Binding{kb("m", "merge"), kb("p", "pull request"), kb("t", "test merged"), kb("X", "decline request")}
+}
 
-// loadChanges reads every agent branch, while the view is open (every
-// changesEvery).
+// reviewData is what the Changes view shows.
+type reviewData struct {
+	Changes  []office.BranchStatus
+	Requests []office.MergeRequest       // the orchestrator's merge requests
+	PRs      map[string]*office.PRRecord // the agents' pull requests and their checks
+}
+
+// prPolling: a gh call for the pull requests' checks is under way.
+var (
+	prPolling  atomic.Bool
+	prPolledAt atomic.Int64
+)
+
+// prEvery: how often the pull requests' checks are read (gh).
+const prEvery = 60 * time.Second
+
+// loadChanges reads every agent branch while the view is open (every
+// changesEvery), the merge requests and pull requests always (the badge,
+// the agent rows); gh polls the checks in the background.
 func (l *loader) loadChanges(d *tuiData) {
 	if l.changes.Load() && time.Since(l.changesAt) >= changesEvery {
 		var list []office.BranchStatus
 		for _, n := range office.AgentBranches(l.h) {
 			list = append(list, office.BranchStatusOf(l.h, n, ""))
 		}
-		l.last.Changes, l.changesAt = list, time.Now()
+		l.last.Rev.Changes, l.changesAt = list, time.Now()
 	}
-	d.Changes = l.last.Changes
+	d.Rev.Changes = l.last.Rev.Changes
+	d.Rev.Requests = office.MergeRequests(l.h)
+	d.Rev.PRs = map[string]*office.PRRecord{}
+	var open []string
+	for _, n := range office.AgentBranches(l.h) {
+		if p := office.LoadPR(l.h, n); p != nil {
+			d.Rev.PRs[n] = p
+			open = append(open, n)
+		}
+	}
+	if len(open) > 0 && time.Since(time.Unix(prPolledAt.Load(), 0)) >= prEvery && office.GhBin() != "" && prPolling.CompareAndSwap(false, true) {
+		prPolledAt.Store(time.Now().Unix())
+		h := l.h
+		go func() {
+			defer prPolling.Store(false)
+			for _, n := range open {
+				office.PollPR(h, n)
+			}
+		}()
+	}
 }
 
 func (m *tuiModel) viewChanges(x0, y0, w, h int) []string {
@@ -499,7 +660,7 @@ func (m *tuiModel) viewChanges(x0, y0, w, h int) []string {
 		return m.viewDiff(x0, y0, w, h)
 	}
 	cw := w - 4
-	list := m.d.Changes
+	list := m.d.Rev.Changes
 	body := []string{stDim.Render(clip("Each agent with a worktree: its branch against the base it was cut from. ⏎ its files and diffs.", cw)), ""}
 	if len(list) == 0 {
 		body = append(body, stFaint.Render(clip("No agent works in a worktree. Hire one with Worktree on (a, then the worktree toggle) to review its work here.", cw)))
@@ -541,6 +702,12 @@ func (m *tuiModel) changeLine(s office.BranchStatus, w int) string {
 	if n := len(m.ch.comments[s.Agent]); n > 0 {
 		dirty += stGold.Render(fmt.Sprintf(" · ✎%d", n))
 	}
+	if r := m.mergeReq(s.Agent); r != nil {
+		dirty += stBadge.Render(" god asks: " + r.Mode + " ")
+	}
+	if p := m.d.Rev.PRs[s.Agent]; p != nil {
+		dirty += " " + prBadge(p)
+	}
 	return name + " " + fit(ab, 10) + fit(stat, 14) + stDim.Render(fit(files, 11)) + dirty
 }
 
@@ -556,6 +723,12 @@ func (m *tuiModel) changeDetail(s office.BranchStatus, w int) []string {
 	}
 	if len(s.Dirty) > 0 {
 		out = append(out, fg(colWorking).Render(clip(fmt.Sprintf("%d file(s) not committed: a merge takes only what is committed.", len(s.Dirty)), w)))
+	}
+	if r := m.mergeReq(s.Agent); r != nil {
+		out = append(out, stGold.Render(clip(fmt.Sprintf("%s asks you to merge it (%s)%s: m merges, X declines", hive.Clean(r.By, 32), r.Mode, map[bool]string{true: ": " + hive.Clean(r.Note, 200), false: ""}[r.Note != ""]), w)))
+	}
+	if p := m.d.Rev.PRs[s.Agent]; p != nil {
+		out = append(out, clip("PR      "+hive.Clean(p.URL, 200)+" · "+prBadge(p)+" "+stDim.Render(hive.Clean(p.Detail, 120)), w))
 	}
 	return out
 }
@@ -721,3 +894,16 @@ func diffUnified(r diffRow, w int) string {
 
 // changesTick: the loader reads the branches while the view is open.
 var changesEvery = 3 * time.Second
+
+// prBadge is a pull request's CI state.
+func prBadge(p *office.PRRecord) string {
+	switch p.Checks {
+	case "passing":
+		return fg(colSuccess).Render("PR ✓ CI")
+	case "failing":
+		return fg(colBlocked).Render("PR ✗ CI")
+	case "pending":
+		return fg(colWorking).Render("PR ◷ CI")
+	}
+	return stDim.Render("PR")
+}

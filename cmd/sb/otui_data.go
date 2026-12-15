@@ -47,8 +47,8 @@ type tuiData struct {
 	Usage       []cost.RateLimits   // the plans' 5-hour and weekly windows, Claude first
 	Mail        []logMsg            // the routed mail, oldest first (the agents graph)
 
-	// The agents' branches against their base (the Changes view).
-	Changes []office.BranchStatus
+	// The agents' branches, merge requests, pull requests (otui_changes.go).
+	Rev reviewData
 }
 
 // todayUSD is the office's spend today.

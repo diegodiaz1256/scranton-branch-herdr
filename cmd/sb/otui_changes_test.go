@@ -64,7 +64,7 @@ func TestTUIChangesReview(t *testing.T) {
 	if m.nav != navChanges {
 		t.Fatal("C: not the Changes view")
 	}
-	m.d.Changes = []office.BranchStatus{office.BranchStatusOf(h, "jim", "")}
+	m.d.Rev.Changes = []office.BranchStatus{office.BranchStatusOf(h, "jim", "")}
 	out := checkFits(t, m, "changes")
 	if !strings.Contains(out, "jim") || !strings.Contains(out, "↑1 ↓0") || !strings.Contains(out, "+1 -1") {
 		t.Fatalf("list:\n%s", out)
@@ -143,5 +143,86 @@ func TestMCPBranchDiff(t *testing.T) {
 	}
 	if _, err := tool(map[string]any{"agent": "god"}); err == nil {
 		t.Fatal("god has no worktree")
+	}
+}
+
+// m in the Changes view: god's request preselects the mode, the tests run
+// on the merged result, main moves, the card is done and god is told.
+func TestTUIChangesMergeRequest(t *testing.T) {
+	h, proj, wt := changesHive(t)
+	o := h.Office()
+	o.Orchestrator = "god"
+	_ = h.SetOffice(o)
+	_ = os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	gitC(t, wt, "add", "-A")
+	gitC(t, wt, "commit", "-q", "-m", "add b")
+	_ = os.WriteFile(filepath.Join(h.Root, "tasks.json"), []byte(`[{"id":"t1","title":"b","status":"doing","assignee":"jim"}]`), 0o644)
+	var mr func(map[string]any) (string, error)
+	for _, tl := range reviewTools(nil, h, "god") {
+		if tl.Name == "merge_request" {
+			mr = tl.Handler
+		}
+	}
+	if _, err := mr(map[string]any{"agent": "jim", "mode": "squash", "note": "done"}); err != nil {
+		t.Fatal(err)
+	}
+	m := newTUIModel(nil, h, pluginCtx{}, true)
+	m.w, m.ht = 140, 40
+	m.d.Rows = []manageRow{{Name: "god", God: true}, {Name: "jim"}}
+	m.Update(tkey("C"))
+	m.ld.changes.Store(true)
+	m.ld.loadChanges(&m.d)
+	if len(m.d.Rev.Requests) != 1 {
+		t.Fatal("no request loaded")
+	}
+	out := checkFits(t, m, "changes with a request")
+	if !strings.Contains(out, "god asks: squash") || !strings.Contains(out, "Changes 1") && !strings.Contains(out, "C ± Changes") {
+		t.Fatalf("request not shown:\n%s", out)
+	}
+	m.Update(tkey("m"))
+	if m.modal == nil || m.modal.fields[0].value() != "squash" {
+		t.Fatal("m: no merge form with god's mode")
+	}
+	m.modal.fields[2].in.SetValue("test -f b.txt")
+	cmd := m.submitModal()
+	if cmd == nil {
+		t.Fatal("no merge started")
+	}
+	m.Update(cmd())
+	if m.modal == nil || !strings.Contains(strings.Join(m.modal.text, "\n"), "main is now at") {
+		t.Fatalf("report %+v %s", m.modal, m.status)
+	}
+	if gitC(t, proj, "log", "-1", "--format=%s", "main") != "add b" {
+		t.Fatal("main did not get the squash")
+	}
+	if ts, _ := h.Tasks(); ts[0].Status != "done" {
+		t.Fatal("the card is not done")
+	}
+	if len(office.MergeRequests(h)) != 0 || len(h.Pending("god")) == 0 {
+		t.Fatal("request not closed or god not told")
+	}
+}
+
+// sb merge from the human's shell; an agent may not.
+func TestCmdMerge(t *testing.T) {
+	defer func(b string) { office.HireBin = b }(office.HireBin) // openHive sets it
+	h, proj, wt := changesHive(t)
+	_ = os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	gitC(t, wt, "add", "-A")
+	gitC(t, wt, "commit", "-q", "-m", "add b")
+	t.Setenv("SB_HIVE", h.Root)
+	t.Setenv("SB_AGENT", "jim")
+	if err := cmdMerge([]string{"jim"}); err == nil {
+		t.Fatal("an agent merged")
+	}
+	t.Setenv("SB_AGENT", "")
+	if err := cmdMerge([]string{"jim", "--test", "false"}); err == nil || !strings.Contains(err.Error(), "tests failed") {
+		t.Fatalf("failing tests: %v", err)
+	}
+	if err := cmdMerge([]string{"jim", "--rebase", "--test", "test -f b.txt", "--cleanup"}); err != nil {
+		t.Fatal(err)
+	}
+	if gitC(t, proj, "log", "-1", "--format=%s", "main") != "add b" || office.Worktree(h, "jim") != "" {
+		t.Fatal("not merged or not cleaned up")
 	}
 }

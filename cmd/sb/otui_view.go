@@ -291,6 +291,10 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 		if n := m.setupMissing(); n > 0 {
 			return itoa(n), true
 		}
+	case navChanges:
+		if n := len(m.d.Rev.Requests); n > 0 {
+			return itoa(n), true
+		}
 	}
 	return "", false
 }
