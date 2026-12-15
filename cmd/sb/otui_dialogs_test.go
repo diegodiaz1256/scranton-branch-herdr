@@ -71,7 +71,7 @@ func TestTUIDialogsFit(t *testing.T) {
 		"assign": func(m *tuiModel) { m.openAssign(taskCard{ID: "t1", Title: long}) },
 		"offices": func(m *tuiModel) {
 			m.openOffices(long)
-			m.Update(officesMsg{list: []hive.OfficeInfo{{Name: "acme", Project: "/home/u/" + strings.Repeat("deep/", 40)}}, live: "acme"})
+			m.Update(officesMsg{list: []hive.OfficeInfo{{Name: "acme", Project: "/home/u/" + strings.Repeat("deep/", 40)}}, running: []string{"acme"}, active: "acme"})
 		},
 		"new office": func(m *tuiModel) { m.openNewOffice() },
 		"import":     func(m *tuiModel) { m.openImport() },
@@ -287,21 +287,21 @@ func TestTUITaskActions(t *testing.T) {
 	}
 }
 
-// The office picker: the open one is marked, opening another asks to close
-// it, a bad folder or name stays in the form.
+// The office picker: the running one is marked, opening another asks whether
+// it keeps running, a bad folder or name stays in the form.
 func TestTUIOffices(t *testing.T) {
 	m := liveTUI(t)
 	pressAll(m, "O")
-	m.Update(officesMsg{list: []hive.OfficeInfo{{Name: "acme", Project: "/w/acme", Agents: 3}, {Name: "beta", Project: "/w/beta"}}, live: "acme"})
+	m.Update(officesMsg{list: []hive.OfficeInfo{{Name: "acme", Project: "/w/acme", Agents: 3}, {Name: "beta", Project: "/w/beta"}}, running: []string{"acme"}, active: "acme"})
 	out := wantFrame(t, "picker", m)
-	for _, want := range []string{"● open", "closed", "/w/beta", "never", "New office", "Import", "Export"} {
+	for _, want := range []string{"● running", "closed", "/w/beta", "never", "New office", "Import", "Export"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}
 	}
 	pressAll(m, "down", "enter")
-	if m.modal == nil || m.modal.kind != mConfirm || !strings.Contains(m.modal.text[0], "acme is open") {
-		t.Fatal("it did not ask to close acme")
+	if m.modal == nil || m.modal.tag != "switch-office" {
+		t.Fatal("it did not ask about acme")
 	}
 	if pressAll(m, "esc"); m.modal == nil || m.modal.tag != "offices" {
 		t.Fatal("Esc does not go back to the picker")

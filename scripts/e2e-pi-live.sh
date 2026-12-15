@@ -35,7 +35,7 @@ trap 'pkill -f "$E/plugin/bin/sb mcp-gateway"; hd session stop $S >/dev/null 2>&
 hd plugin link "$E/plugin" >/dev/null
 fail=0; check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 wait_for() { local n=${2:-240}; for _ in $(seq "$n"); do eval "$1" && return 0; sleep .5; done; return 1; }
-screen() { hd pane read "$(hd agent get pia 2>/dev/null | grep -o '"pane_id":"[^"]*"' | cut -d'"' -f4)" 2>/dev/null | tail -40; }
+screen() { hd pane read "$(hd agent get qa_pia 2>/dev/null | grep -o '"pane_id":"[^"]*"' | cut -d'"' -f4)" 2>/dev/null | tail -40; }
 
 # A minimal MCP server: one tool that answers with its key (masked by the gateway) and logs the call.
 cat > "$E/srv.py" <<'PY'
@@ -68,7 +68,7 @@ check "the connector is in pi's mcp.json" "wait_for 'grep -q keyed \"$A/mcp.json
 check "pi starts and shows its prompt" "wait_for 'screen | grep -q \"$MODEL\" && ! screen | grep -q \"Startup is still in progress\"' 240"
 sleep 3
 # ask <text>: one prompt, once pi's turn before it is over
-ask() { hd agent wait pia --timeout 120000 >/dev/null 2>&1; hd agent prompt pia "$1" >/dev/null; sleep 2; }
+ask() { hd agent wait qa_pia --timeout 120000 >/dev/null 2>&1; hd agent prompt qa_pia "$1" >/dev/null; sleep 2; }
 
 ask '!pi --list-models'
 check "pi lists your models from inside the sandbox" "wait_for 'screen | grep -q \"e2e.*$MODEL\\|$MODEL.*e2e\"' 60" || screen

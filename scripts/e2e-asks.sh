@@ -86,4 +86,14 @@ SB env set TEST_VAR=hello --agents jim >/dev/null 2>&1
 J=$(H agent get jim | python3 -c "import json,sys; print(json.load(sys.stdin)['result']['agent']['pane_id'])" 2>/dev/null)
 SB stop jim >/dev/null 2>&1; H pane close "$J" >/dev/null 2>&1; sleep 2; SB restart jim >/dev/null 2>&1
 check "a variable reaches the agent at its next start" "wait_for 'grep -q \"^ENV TEST_VAR=hello\" $jl' 80"
+
+# Two offices side by side: "two" opens next to default, which keeps running.
+SB2() { (eval "$(bash scripts/sbtest.sh env)"; SB_OFFICE=two bin/sb "$@"); }
+mkdir -p "$E/proj2"; SB office new two --project "$E/proj2" >/dev/null 2>&1
+check "a second office runs next to the first, its agents two_<name> in herdr" "wait_for 'H agent get two_god >/dev/null 2>&1' 160 && H agent get god >/dev/null 2>&1 && H agent get jim >/dev/null 2>&1"
+check "both offices are listed as running" "[ \$(SB office list | grep -c '●') = 2 ]"
+out=$(SB2 send god "hello two" 2>&1)
+check "the second office calls its god god" "echo \"\$out\" | grep -q '^to god' && ! echo \"\$out\" | grep -q offline && wait_for 'grep -q \"PROMPT hello two\" $gl' 80"
+SB office close two >/dev/null 2>&1
+check "closing it leaves the first one running" "wait_for '! H agent get two_god >/dev/null 2>&1' 40 && H agent get god >/dev/null 2>&1 && [ \$(SB office list | grep -c '●') = 1 ]"
 exit $((fails > 0))

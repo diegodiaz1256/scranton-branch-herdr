@@ -178,15 +178,13 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 	if hive.Reserved(o.Name) {
 		return nil, fmt.Errorf("%q is a mail address, not an agent name", o.Name)
 	}
-	if live, err := c.AgentGet(o.Name); err == nil && live != nil && live.Name == o.Name {
-		if !Ours(h, *live) {
-			if _, rerr := h.Role(o.Name); rerr == nil {
-				return nil, fmt.Errorf("%s: %w", o.Name, ErrOtherOffice)
-			}
-		} else {
-			return &Result{Name: o.Name, Pane: live.PaneID, Status: live.Status, Adopted: true, Note: "already running: adopted, not started again"}, nil
+	if live, err := LiveAgent(c, h, o.Name); live != nil {
+		return &Result{Name: o.Name, Pane: live.PaneID, Status: live.Status, Adopted: true, Note: "already running: adopted, not started again"}, nil
+	} else if err != nil {
+		if _, rerr := h.Role(o.Name); rerr == nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("a herdr agent named %q already exists and is not a hive agent", o.Name)
+		return nil, fmt.Errorf("a herdr agent named %q already exists and is not a hive agent", HerdrName(h, o.Name))
 	}
 	// Its supervisor is up (a hire a moment ago, still starting): adopt it,
 	// never a second pane on the same agent.

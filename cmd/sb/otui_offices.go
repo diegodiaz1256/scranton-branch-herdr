@@ -3,13 +3,14 @@ package main
 // Offices in the TUI: the picker (which one is open, how many agents, its
 // project, last use), and its dialogs to open, create, close, export and
 // import one. It is a dialog over the dashboard (O) and the whole of the
-// Office: open popup. One office runs at a time: opening another asks to
-// close the running one first.
+// Office: open popup. Several offices run side by side: opening another
+// while one runs asks whether it keeps running.
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,11 +21,16 @@ import (
 	"scranton-branch-herdr/internal/transfer"
 )
 
-// officesMsg is the picker's list; live is the office that is open.
+// officesMsg is the picker's list; running are the offices open (or with
+// agents running) in this herdr server, active the one opened last.
 type officesMsg struct {
-	list []hive.OfficeInfo
-	live string
+	list    []hive.OfficeInfo
+	running []string
+	active  string
 }
+
+// isRunning: does the office run in this herdr server?
+func (o officesMsg) isRunning(name string) bool { return slices.Contains(o.running, name) }
 
 // officeMsg: an office was opened (h nil: it could not be).
 type officeMsg struct {
@@ -44,11 +50,7 @@ type officesView struct {
 
 func loadOffices(c *herdr.Client) officesMsg {
 	s := office.Session(c)
-	o := officesMsg{list: hive.ListOffices(s), live: office.LiveOffice(c)}
-	if o.live == "" {
-		o.live = hive.ActiveOffice(s, c.ServerID())
-	}
-	return o
+	return officesMsg{list: hive.ListOffices(s), running: office.RunningOffices(c), active: hive.ActiveOffice(s, c.ServerID())}
 }
 
 // backToOffices is where Esc goes from the picker's own dialogs.
@@ -121,7 +123,7 @@ func (m *tuiModel) officesBody(cw, room int) ([]string, []bz) {
 	o := m.selOffice()
 	if o != nil {
 		specs = append([]btnSpec{{"⏎", "Open", "ob:enter", true}}, specs...)
-		if o.Name == m.off.live {
+		if m.off.isRunning(o.Name) {
 			specs = append(specs, btnSpec{"c", "Close", "ob:c", false})
 		}
 		specs = append(specs, btnSpec{"e", "Export", "ob:e", false})
@@ -163,8 +165,8 @@ func (m *tuiModel) officesBody(cw, room int) ([]string, []bz) {
 		for i := top; i < min(top+n, len(m.off.list)); i++ {
 			of := m.off.list[i]
 			state := stDim.Render(fit("closed", sw))
-			if of.Name == m.off.live {
-				state = fg(colSuccess).Bold(true).Render(fit("● open", sw))
+			if m.off.isRunning(of.Name) {
+				state = fg(colSuccess).Bold(true).Render(fit("● running", sw))
 			}
 			used := orDefaultStr(strings.TrimSuffix(since(of.LastUsed, m.clock), " ago"), "never")
 			line := "  " + stCream.Bold(true).Render(fit(clip(hive.Clean(of.Name, 32), nw-1), nw)) + state + fit(itoa(of.Agents), aw) +
@@ -216,7 +218,7 @@ func (m *tuiModel) officesKey(k string) tea.Cmd {
 			m.openNewOffice()
 		}
 	case "c":
-		if o != nil && o.Name == m.off.live {
+		if o != nil && m.off.isRunning(o.Name) {
 			m.confirmCloseOffice(o.Name)
 		}
 	case "e":
@@ -231,29 +233,98 @@ func (m *tuiModel) officesKey(k string) tea.Cmd {
 	return nil
 }
 
-// askOpenOffice opens an office, after asking about the one that runs.
+// switchFrom is the running office that opening name would replace: the
+// one shown, else the one opened last, else the last running; "" when no
+// other office runs.
+func (m *tuiModel) switchFrom(name string) string {
+	var others []string
+	for _, n := range m.off.running {
+		if n != name {
+			others = append(others, n)
+		}
+	}
+	switch {
+	case len(others) == 0:
+		return ""
+	case m.h != nil && slices.Contains(others, m.h.Name()):
+		return m.h.Name()
+	case slices.Contains(others, m.off.active):
+		return m.off.active
+	}
+	return others[len(others)-1]
+}
+
+// askOpenOffice opens an office. When another one runs, it asks first:
+// keep it running (the default), close it, or cancel.
 func (m *tuiModel) askOpenOffice(name, project string, god bool) tea.Cmd {
-	live := m.off.live
-	if live == "" || live == name {
+	live := m.switchFrom(name)
+	if live == "" {
 		m.modal = nil
 		return m.soloBusy(m.openOfficeCmd("", name, project, god))
 	}
-	cl, cn := hive.Clean(live, 32), hive.Clean(name, 32)
-	m.modal = newConfirm("Open "+cn, cl+" is open, and one office runs at a time. Close it and open "+cn+"? The agents of "+cl+
-		" stop; its folders, mail and memory stay.", func(m *tuiModel) tea.Cmd { return m.openOfficeCmd(live, name, project, god) })
-	m.modal.ok = "Switch"
-	m.modal.back = backToOffices
+	m.modal = newSwitchOffice(live, name, project, god)
 	return nil
 }
 
+// newSwitchOffice is the three-way question before opening name while live
+// runs: ⏎ keeps live running and opens name, c closes live first, Esc
+// goes back to the list.
+func newSwitchOffice(live, name, project string, god bool) *modal {
+	cl, cn := hive.Clean(live, 32), hive.Clean(name, 32)
+	keep := func(m *tuiModel) tea.Cmd { m.modal = nil; return m.soloBusy(m.openOfficeCmd("", name, project, god)) }
+	closeIt := func(m *tuiModel) tea.Cmd { m.modal = nil; return m.soloBusy(m.openOfficeCmd(live, name, project, god)) }
+	md := &modal{kind: mCustom, title: "Open " + cn, wide: 90, tag: "switch-office"}
+	md.body = func(m *tuiModel, cw, room int) ([]string, []bz) {
+		var body []string
+		for _, l := range wrapText(cl+" is running. Keep it running and open "+cn+" next to it, in a workspace of its own? Or close "+cl+
+			" first: its agents stop; its folders, mail and memory stay.", cw, 0) {
+			body = append(body, stCream.Render(l))
+		}
+		body = append(body, "")
+		btns, zs := flowButtons([]btnSpec{{"⏎", "Keep " + cl + " running and open " + cn, "sw:keep", true},
+			{"c", "Close " + cl + " and open " + cn, "sw:close", false}, {"Esc", "Cancel", "cancel", false}}, cw)
+		for i := range zs {
+			zs[i].line += len(body)
+		}
+		return append(body, btns...), zs
+	}
+	md.onKey = func(m *tuiModel, k string) tea.Cmd {
+		switch k {
+		case "enter", "k", "y":
+			return keep(m)
+		case "c":
+			return closeIt(m)
+		case "q", "n":
+			m.closeModal()
+		}
+		return nil
+	}
+	md.onHit = func(m *tuiModel, id string, _ bool) tea.Cmd {
+		switch id {
+		case "sw:keep":
+			return keep(m)
+		case "sw:close":
+			return closeIt(m)
+		case "cancel":
+			m.closeModal()
+		}
+		return nil
+	}
+	md.back = backToOffices
+	return md
+}
+
 func (m *tuiModel) openOfficeCmd(closing, name, project string, god bool) tea.Cmd {
-	if m.h != nil && m.h.Name() == name && m.off.live == name && project == "" && !m.solo {
+	if m.h != nil && m.h.Name() == name && m.off.isRunning(name) && project == "" && !m.solo {
 		m.status = name + " is the office shown"
 		return nil
 	}
 	m.status = "opening " + name + "…"
 	if god {
 		m.status = "opening " + name + ": its orchestrator starts…"
+	}
+	if closing != "" {
+		m.status = "closing " + closing + ", " + m.status
 	}
 	s, j := office.Session(m.c), job{Do: "open", Closing: closing, Name: name, Project: project, WS: m.ctx.WorkspaceID, God: god, Focus: m.solo && (m.then == "" || m.then == "open")}
 	return m.jobs.track(func() tea.Msg {

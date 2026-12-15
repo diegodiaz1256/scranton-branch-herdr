@@ -506,7 +506,7 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		}
 		m.off.officesMsg = msg
 		if !m.off.loaded && sel == "" {
-			sel = msg.live
+			sel = msg.active
 		}
 		m.off.loaded = true
 		m.off.sel = clampInt(m.off.sel, 0, max(len(msg.list)-1, 0))

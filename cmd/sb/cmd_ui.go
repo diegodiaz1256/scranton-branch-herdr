@@ -63,10 +63,8 @@ func focusedAgent(c *herdr.Client, h *hive.Hive, p pluginCtx) string {
 	if err != nil || a == nil || a.Name == "" {
 		return ""
 	}
-	if _, err := h.Role(a.Name); err != nil {
-		return ""
-	}
-	return a.Name
+	// Its herdr name has its office in front (office.HerdrName).
+	return office.AgentName(h, a.Name)
 }
 
 func pluginID() string {

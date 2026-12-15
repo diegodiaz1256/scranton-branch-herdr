@@ -38,19 +38,55 @@ func registerHookCmds() {
 }
 
 func cmdRoute(args []string) error {
-	c, h, err := openHive()
+	c := herdr.New()
+	office.HireBin = sbBin()
+	hives, err := routeHives(c)
 	if errors.Is(err, hive.ErrNoOffice) {
 		return nil // no office open: nothing runs, nothing to route
 	}
 	if err != nil {
 		return err
 	}
-	rep, err := office.RouteAndWake(c, h)
-	_, _ = phone.Sync(c, h, sbBin())
-	if len(args) > 0 && args[0] == "--json" {
-		_ = json.NewEncoder(os.Stdout).Encode(rep)
+	var first error
+	for i, h := range hives {
+		rep, err := office.RouteAndWake(c, h)
+		_, _ = phone.Sync(c, h, sbBin())
+		if i == 0 && len(args) > 0 && args[0] == "--json" {
+			_ = json.NewEncoder(os.Stdout).Encode(rep)
+		}
+		if first == nil {
+			first = err
+		}
 	}
-	return err
+	return first
+}
+
+// routeHives are the offices a router pass is for: the one named
+// (SB_HIVE, SB_OFFICE), else every office open in this herdr server
+// (offices run side by side; herdr's event says nothing of the office),
+// else the one officeRoot finds.
+func routeHives(c *herdr.Client) ([]*hive.Hive, error) {
+	if os.Getenv("SB_HIVE") == "" && os.Getenv("SB_OFFICE") == "" {
+		s := office.Session(c)
+		var out []*hive.Hive
+		for _, n := range hive.OpenOffices(s, c.ServerID()) {
+			if h, err := hive.Open(hive.OfficeRoot(s, n)); err == nil {
+				out = append(out, h)
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	root, err := officeRoot(c)
+	if err != nil {
+		return nil, err
+	}
+	h, err := hive.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	return []*hive.Hive{h}, nil
 }
 
 func cmdSend(args []string) error {
@@ -154,9 +190,19 @@ func cmdWatch(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Every open office: they run side by side.
+	route := func() {
+		hs, err := routeHives(c)
+		if err != nil {
+			hs = []*hive.Hive{h}
+		}
+		for _, x := range hs {
+			_, _ = office.RouteAndWake(c, x)
+		}
+	}
 	fmt.Fprintln(os.Stderr, "sb watch: routing on agent state changes; Ctrl-C to stop")
 	for {
-		_, _ = office.RouteAndWake(c, h)
+		route()
 		panes, err := c.Panes("")
 		if err != nil {
 			time.Sleep(2 * time.Second)
@@ -167,7 +213,7 @@ func cmdWatch(args []string) error {
 			subs = append(subs, map[string]any{"type": "pane.agent_status_changed", "pane_id": p.PaneID})
 		}
 		_ = c.Subscribe(subs, func(e herdr.Event) bool {
-			_, _ = office.RouteAndWake(c, h)
+			route()
 			// A new or closed pane changes the subscription set.
 			return e.Type != "pane_created" && e.Type != "pane_closed"
 		})

@@ -335,7 +335,7 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 		if err == nil && s.Pane != "" {
 			recordSession(h, s, byPane[s.Pane])
 		}
-		if err != nil || s.Pane == "" || named[n] {
+		if err != nil || s.Pane == "" || named[HerdrName(h, n)] {
 			continue
 		}
 		a, ok := byPane[s.Pane]
@@ -347,7 +347,9 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 		if !SupervisorAlive(h, n) {
 			continue
 		}
-		if err := c.Call("agent.rename", map[string]any{"target": s.Pane, "name": n}, nil); err != nil {
+		// Its herdr name has the office in front (HerdrName): offices run
+		// side by side, and herdr names are unique per server.
+		if err := c.Call("agent.rename", map[string]any{"target": s.Pane, "name": HerdrName(h, n)}, nil); err != nil {
 			h.Log(map[string]any{"kind": "claim-failed", "agent": n, "pane": s.Pane, "error": err.Error()})
 			continue
 		}
@@ -572,7 +574,13 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		}
 	}
 	_ = os.Remove(StopPath(h, o.Name))
-	Activate(c, h)
+	if IsActive(c, h) {
+		// Already open: an agent starting (mail, a restart) does not make
+		// it the office of every command that says nothing else.
+		_ = h.UpdateOffice(func(of *hive.Office) { of.LastUsed = time.Now().UTC().Format(time.RFC3339) })
+	} else {
+		Activate(c, h)
+	}
 	if err := WriteGo(c, h, o.Name); err != nil {
 		return nil, err
 	}

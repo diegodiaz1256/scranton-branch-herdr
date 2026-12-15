@@ -17,7 +17,8 @@ unset SB_OFFICE SB_HIVE
 trap '$SB office close acme >/dev/null 2>&1; bash "$R/scripts/sbtest.sh" down >/dev/null; sleep 6; left=$(clocks); [ "$left" = 0 ] || echo "FAIL a clock outlived its office"' EXIT
 PROJ=$(mktemp -d "$SBTEST_HOME/proj.XXXX"); cd "$PROJ"
 git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-P() { herdr --session "$S" agent wait "$1" --timeout 15000 >/dev/null 2>&1; herdr --session "$S" agent prompt "$@" >/dev/null 2>&1; sleep 3; }
+# P <agent> <text>: herdr knows an agent of office acme as acme_<agent>
+P() { local a="acme_$1"; shift; herdr --session "$S" agent wait "$a" --timeout 15000 >/dev/null 2>&1; herdr --session "$S" agent prompt "$a" "$@" >/dev/null 2>&1; sleep 3; }
 fail=0; check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 log() { echo "$SBTEST_HOME/fakeclaude-$1.log"; }
 until_() { for _ in $(seq 1 "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }

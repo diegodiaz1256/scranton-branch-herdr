@@ -283,13 +283,9 @@ func tagSuffix(t string) string {
 }
 
 func rosterText(c *herdr.Client, h *hive.Hive) string {
-	live := map[string]herdr.Agent{}
-	if as, err := c.Agents(); err == nil {
-		for _, a := range as {
-			if office.Ours(h, a) {
-				live[a.Name] = a
-			}
-		}
+	live, _ := office.LiveAgents(c, h)
+	if live == nil {
+		live = map[string]herdr.Agent{}
 	}
 	var b strings.Builder
 	god := h.Office().Orchestrator

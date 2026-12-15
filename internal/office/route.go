@@ -56,22 +56,17 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		rep.Delivered = h.Route(nil)
 		return rep, err
 	}
-	live := map[string]herdr.Agent{}
+	live := localAgents(h, agents)
 	liveSet := map[string]bool{}
-	for _, a := range agents {
-		if a.Name != "" && Ours(h, a) {
-			live[a.Name] = a
-			liveSet[a.Name] = true
-		}
+	for n := range live {
+		liveSet[n] = true
 	}
 	if h.CanRoute() {
 		if claimed := Claim(c, h); len(claimed) > 0 {
 			if agents, err = c.Agents(); err == nil {
-				for _, a := range agents {
-					if a.Name != "" && Ours(h, a) {
-						live[a.Name] = a
-						liveSet[a.Name] = true
-					}
+				for n, a := range localAgents(h, agents) {
+					live[n] = a
+					liveSet[n] = true
 				}
 			}
 		}

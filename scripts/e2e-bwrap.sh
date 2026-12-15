@@ -26,7 +26,7 @@ hd plugin link "$E/plugin" >/dev/null
 fail=0; check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 wait_for() { for _ in $(seq 60); do eval "$1" && return 0; sleep .25; done; return 1; }
 # T <line>: one prompt to cody, until its turn is over
-T() { hd agent wait cody --timeout 30000 >/dev/null 2>&1; local n; n=$(grep -c 'HOOK Stop' "$L"); hd agent prompt cody "$1" >/dev/null; wait_for "[ \$(grep -c 'HOOK Stop' '$L') -gt $n ]"; sleep .5; }
+T() { hd agent wait qa_cody --timeout 30000 >/dev/null 2>&1; local n; n=$(grep -c 'HOOK Stop' "$L"); hd agent prompt qa_cody "$1" >/dev/null; wait_for "[ \$(grep -c 'HOOK Stop' '$L') -gt $n ]"; sleep .5; }
 last() { grep -E '^(SH|MCP|KEEP|ERR) ' "$L" | tail -1; }
 
 P="$E/my project"; mkdir "$P"; git -C "$P" init -q -b main; git -C "$P" config user.email a@b; git -C "$P" config user.name t; echo a > "$P/a"; git -C "$P" add a; git -C "$P" commit -qm init
@@ -42,6 +42,7 @@ hd workspace create --cwd "$P" >/dev/null
 $SB office new qa --project "$P" >/dev/null
 $SB hire cody --kind codex --role tester --worktree >/dev/null
 wait_for "grep -q 'HOOK Stop' '$L'"
+check "herdr knows the agents of office qa as qa_god and qa_cody" "hd agent get qa_god >/dev/null 2>&1 && hd agent get qa_cody >/dev/null 2>&1 && ! hd agent get cody >/dev/null 2>&1"
 
 T 'SH git add -A; echo w > new; git add new; git commit -qm "from the sandbox"; git log --oneline | head -1'
 check "commits in its own worktree" "git -C '$P' log --oneline sb/cody/work | grep -q 'from the sandbox'"
@@ -70,8 +71,8 @@ $SB connectors revoke keyed cody >/dev/null; T 'KEEP sb-keyed leak {}'
 check "a revoke ends the open session" "last | grep -q 'granted'"
 check "the key is in no file but the secret store" "! grep -rl '$KEY' '$E' | grep -v '/secrets/[0-9a-f]*/connectors.json$'"
 
-pane() { hd agent get cody | grep -o '"pane_id":"[^"]*"'; }
-p0=$(pane); n=$(grep -c '^ARGS' "$L"); hd agent prompt cody EXIT >/dev/null; sleep .5; $SB send cody "hello after exit" >/dev/null
+pane() { hd agent get qa_cody | grep -o '"pane_id":"[^"]*"'; }
+p0=$(pane); n=$(grep -c '^ARGS' "$L"); hd agent prompt qa_cody EXIT >/dev/null; sleep .5; $SB send cody "hello after exit" >/dev/null
 wait_for "grep -q 'PROMPT hello after exit' '$L'"
 check "a chat during its restart: same pane, resumed, role prompt once" "[ '$p0' = \"\$(pane)\" ] && grep '^ARGS' '$L' | tail -1 | grep -q resume && [ \$(grep -c 'PROMPT You are cody' '$L') = 1 ]"
 $SB fire cody >/dev/null; sleep 1

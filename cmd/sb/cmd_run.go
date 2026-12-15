@@ -322,11 +322,7 @@ func waitForHuman(c *herdr.Client, h *hive.Hive, name string, tty bool) bool {
 		}
 		switch waitKey(tty, time.Second) {
 		case '\r', '\n':
-			if live := office.LiveOffice(c); live != "" && live != h.Name() {
-				fmt.Printf("office %s is running: close it first (Office: close), then press Enter here\r\n", live)
-				continue
-			}
-			office.Activate(c, h)
+			office.Activate(c, h) // other open offices keep running
 			return true
 		case 'q', 3, 4:
 			return false

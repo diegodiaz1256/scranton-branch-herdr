@@ -68,10 +68,10 @@ func StopAll(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	}
 	var stopped []string
 	for _, a := range agents {
-		if members[a.Name] && a.PaneID != "" && Ours(h, a) {
-			MarkStopped(h, a.Name)
+		if l, ok := Local(h, a); ok && members[l.Name] && a.PaneID != "" {
+			MarkStopped(h, l.Name)
 			if c.PaneClose(a.PaneID) == nil {
-				stopped = append(stopped, a.Name)
+				stopped = append(stopped, l.Name)
 			}
 		}
 	}

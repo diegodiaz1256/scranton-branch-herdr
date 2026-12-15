@@ -60,13 +60,9 @@ type manageNote struct {
 }
 
 func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
-	live := map[string]herdr.Agent{}
-	if as, err := c.Agents(); err == nil {
-		for _, a := range as {
-			if a.Name != "" && office.Ours(h, a) {
-				live[a.Name] = a
-			}
-		}
+	live, _ := office.LiveAgents(c, h)
+	if live == nil {
+		live = map[string]herdr.Agent{}
 	}
 	tasks := office.CurrentTasks(h)
 	costs := office.ManageCost(h, time.Now())

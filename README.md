@@ -168,15 +168,28 @@ office.
 
 - **Office: open…** (palette, or `sb office open`) lists the offices with
   their agent count and last use, plus `n` for a new one (name and project
-  folder). Opening one binds the focused workspace to it and starts or
-  resumes its orchestrator.
+  folder). Opening one binds the focused workspace to it (a workspace of
+  its own when another running office lives there) and starts or resumes
+  its orchestrator.
 - **Office: close** stops the office's agents. Folders, mail and memory
   stay.
 - Every other action uses the office of the focused workspace. With none,
   it opens the picker first. There is no hidden default office.
 - The office from before offices existed is listed as `default`.
-- One office runs at a time, because herdr agent names are unique per
-  server. Opening another one asks to close the running one first.
+- Several offices can run at once, each in its own workspace(s). Opening
+  another office while one runs asks first: **Keep it running and open the
+  new one** (Enter, the default), **Close it and open the new one** (`c`),
+  or Cancel (Esc). The picker marks running offices `● running`; `c` there
+  closes the selected one. `sb office open <name>` keeps the others running;
+  `--close-others` closes them first.
+- herdr agent names are unique per server, so an agent of an office other
+  than `default` runs in herdr as `<office>_<name>` (for example `acme_god`;
+  a name longer than herdr's 32 characters ends in a short hash). You, the
+  Office view, mail and the agents themselves still use its own name (`god`,
+  `jim`); only herdr's own commands (`herdr agent get acme_god`) see the long
+  one. Agents of `default` keep their plain names, and an agent still
+  running under its plain name from an older sb is recognised and gets the
+  new name at its next start.
 
 The orchestrator works in its own hive folder, never in `$HOME`. sb
 accepts Claude's trust dialog for that folder in Claude's config
