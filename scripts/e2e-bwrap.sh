@@ -98,6 +98,10 @@ cp "$SB" "$SB.new"; touch -d '+1 minute' "$SB.new"; mv -f "$SB.new" "$SB"
 n=$(grep -c '^ARGS' "$L"); hd agent prompt qa_cody EXIT >/dev/null
 wait_for "[ \$(grep -c '^ARGS' '$L') -gt $n ]"
 check "after an sb update, its supervisor reloads itself before starting it again" "grep -q supervisor-update '$H/log.jsonl' && [ \"\$(readlink /proc/$sp/exe)\" = '$SB' ] && [ \"\$(pgrep -f 'run --hive $H cody' | head -1)\" = $sp ]"
+cp "$SB" "$SB.new"; touch -d '+2 minute' "$SB.new"; mv -f "$SB.new" "$SB"
+wait_for "hd agent get qa_cody >/dev/null 2>&1"; hd agent wait qa_cody --timeout 30000 >/dev/null 2>&1; n=$(grep -c '^ARGS' "$L")
+out=$($SB update 2>&1); wait_for "[ \$(grep -c '^ARGS' '$L') -gt $n ]"
+check "sb update restarts the idle agent on the new sb, resumed" "echo '$out' | grep -q 'restarted with the new sb .*cody' && [ \"\$(readlink /proc/$sp/exe)\" = '$SB' ] && grep '^ARGS' '$L' | tail -1 | grep -q resume" || echo "  $out"
 $SB fire cody >/dev/null; sleep 1
 check "fire leaves no process behind" "! pgrep -f 'run --hive $H cody' >/dev/null && ! pgrep -f '^bwrap.*$H' >/dev/null"
 exit $fail

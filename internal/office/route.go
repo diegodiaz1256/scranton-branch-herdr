@@ -108,7 +108,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		if SupervisorStale(h, name) == StaleManual {
 			// Its supervisor predates the self-update: the new sb (its
 			// sandbox, its environment) applies only after q and a start.
-			tok["sb_line"] = "⟳ sb updated: q, then start it · " + tok["sb_line"].(string)
+			tok["sb_line"] = "⟳ sb updated: Office: apply the sb update · " + tok["sb_line"].(string)
 		}
 		for k, v := range routeTokens(h, name, a, time.Now()) {
 			tok[k] = v

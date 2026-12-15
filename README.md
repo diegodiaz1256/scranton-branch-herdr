@@ -85,6 +85,13 @@ office's environment variables (not secret), for every agent or the ones you
 list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
 Secrets an agent may use but never see: Setup → Secrets & runners (below).
 
+**Updating sb.** After `./scripts/build.sh --install`, running processes still
+run the old binary. Supervisors switch to the new one at their agent's next
+start, the dashboard and the connector gateway on their own; to apply it at
+once run **Office: apply the sb update** (or `sb update`): idle agents restart
+with their session resumed, old gateways and dashboards reload, busy agents
+update at their next start. The sidebar marks an agent still on an old sb.
+
 **Your shell's environment.** herdr inherits the shell it was started from,
 every export of `~/.zshrc` included. Agents do not: they get the system's
 basics (PATH, HOME, locale, terminal, proxies), the variables their own engine

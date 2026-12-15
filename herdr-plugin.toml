@@ -45,6 +45,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "manage"]
 
 [[actions]]
+id = "apply-update"
+title = "Office: apply the sb update (idle agents restart resumed, gateways and dashboards reload)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "apply-update"]
+
+[[actions]]
 id = "dashboard"
 title = "Office: dashboard (live, in its own tab: agents, activity, conversations, tasks)"
 contexts = ["workspace", "pane"]
