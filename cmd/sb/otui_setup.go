@@ -135,6 +135,9 @@ func checkMachine(hiveRoot string) []setupItem {
 		}
 		add(it)
 	}
+	// What sb doctor checks beyond these (herdr, the plugin link, sb's
+	// build, gateways, stale supervisors).
+	out = append(out, doctorSetupItems()...)
 	return out
 }
 

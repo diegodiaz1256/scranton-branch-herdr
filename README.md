@@ -33,6 +33,17 @@ sudo apt install -y bubblewrap socat     # Fedora: dnf, Arch: pacman -S
 bin/sb sandbox                           # shows what agents will get
 ```
 
+Then `sb doctor` checks the whole setup without opening anything: the OS
+sandbox (bwrap and user namespaces), herdr's version and socket, that the
+plugin is linked to this checkout and enabled, the Alt shortcuts, each
+engine on PATH and whether its login file exists (only looked for, never
+read), that the `sb` on PATH and the agents' `~/.local/bin/sb` are this
+build, each office's connector gateway, and supervisors still running a
+replaced sb. Each problem comes with the command that fixes it; it exits
+with status 1 when a check fails (warnings do not), and `sb doctor --json`
+prints the checks for scripts. The dashboard's Setup view lists the same
+checks.
+
 Do not let herdr resume sb's agents itself (`herdr integration install
 claude` with `resume_agents_on_restore`): herdr would start a bare `claude
 --resume`, without sb's `--settings` and `--mcp-config`, so without the

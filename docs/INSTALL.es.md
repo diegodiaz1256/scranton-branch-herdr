@@ -119,10 +119,20 @@ sandbox ni protecciones. `sb` ya los reanuda.
 ## 8. Comprobar
 
 ```sh
+sb doctor              # todo de una vez; sale con error si algo falla
 sb sandbox             # debe empezar por "bwrap"
 herdr plugin list      # debe salir scranton-branch
 sb keys                # los atajos
 ```
+
+`sb doctor` mira el sandbox (bwrap y los espacios de usuario), la versión de
+herdr y su socket, que el plugin esté enlazado a esta copia y activado, los
+atajos, cada motor en el PATH y si existe su archivo de sesión (solo mira si
+está, nunca lo lee), que el `sb` del PATH y el de los agentes
+(`~/.local/bin/sb`) sean esta compilación, la pasarela de conectores de cada
+oficina y los supervisores que siguen con un sb viejo. Cada fallo trae el
+comando que lo arregla. `sb doctor --json` da lo mismo para scripts. La
+vista Setup del panel enseña las mismas comprobaciones.
 
 ## 9. Primera oficina
 
@@ -303,6 +313,7 @@ carpeta las elimina para siempre, con su correo y su memoria.
 
 | Síntoma | Solución |
 |---|---|
+| No sabes qué falla | `sb doctor` lo dice, con el comando que lo arregla. |
 | `Go is required` | Repite el paso 4. |
 | `sb: command not found` | Repite el paso 2 y abre una terminal nueva. |
 | El agente no arranca y habla del sandbox | `sb sandbox` dice qué falta. En Ubuntu 24.04 o posterior, mira abajo. |

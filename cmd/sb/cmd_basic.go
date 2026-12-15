@@ -27,6 +27,7 @@ func registerAll() {
 	registerSkillsCmds()
 	registerHireCmds()
 	registerPhoneCmds()
+	registerQuickwinCmds() // doctor, worktrees
 }
 
 func cmdPing(args []string) error {
