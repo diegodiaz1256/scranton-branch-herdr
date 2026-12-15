@@ -152,6 +152,7 @@ type tuiModel struct {
 	memMode    string // semantic | keyword (the badge)
 	memLabel   string
 	memNote    string
+	mg         memGraphState // Memory's Top and Map views
 	previews   map[string]preview
 	w, ht      int
 	status     string
@@ -298,7 +299,7 @@ func (m *tuiModel) listLen(nav int) int {
 	case navCost:
 		return len(m.d.Rows)
 	case navMemory:
-		return len(m.memItems)
+		return m.memLen()
 	case navConns:
 		return m.connLen()
 	case navSkills:
@@ -383,8 +384,8 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 		return m.checkSetup()
 	}
 	if m.nav == navMemory && !m.memLoaded && m.h != nil {
-		m.memLoaded = true
-		return memCmd(m.h, "")
+		m.memLoaded, m.mg.asked = true, true
+		return tea.Batch(memCmd(m.h, ""), memGraphCmd(m.h))
 	}
 	return nil
 }
@@ -524,6 +525,8 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		}
 	case officeMsg:
 		return m.opened(msg)
+	case memGraphMsg:
+		m.setMemGraph(msg)
 	case memMsg:
 		m.memItems, m.memTotal, m.memErr = msg.items, msg.total, ""
 		m.memMode, m.memLabel, m.memNote = msg.mode, msg.label, msg.note
@@ -709,6 +712,11 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	}
 	if m.typing() {
 		return m.typingKey(msg)
+	}
+	if m.nav == navMemory && m.memEffView() == memMap {
+		if cmd, ok := m.memViewKey(k); ok {
+			return cmd // the arrows move on the map
+		}
 	}
 	switch k {
 	case "ctrl+c", "q":
@@ -940,6 +948,9 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			}
 		}
 	case navMemory:
+		if cmd, ok := m.memViewKey(k); ok {
+			return cmd, true
+		}
 		if k == "z" {
 			m.openCondense()
 			return nil, true
@@ -1026,6 +1037,9 @@ func (m *tuiModel) typingKey(msg tea.KeyMsg) tea.Cmd {
 			if m.h == nil {
 				return nil
 			}
+			if strings.TrimSpace(m.memIn.Value()) == "" {
+				return tea.Batch(memCmd(m.h, ""), memGraphCmd(m.h)) // back to the top: read it again
+			}
 			return memCmd(m.h, m.memIn.Value())
 		}
 		var cmd tea.Cmd
@@ -1059,7 +1073,7 @@ func (m *tuiModel) openRemember() {
 				return failed("not remembered: " + err.Error())
 			}
 			return statusMsg{text: msg}
-		}), memCmd(m.h, m.memIn.Value()))
+		}), memCmd(m.h, m.memIn.Value()), memGraphCmd(m.h))
 	})
 	m.modal.ok = "Save"
 }
@@ -1440,6 +1454,7 @@ func helpText() []string {
 		"  Hires             y approve · n reject · e edit · Y approve all",
 		"  Cost              Enter go to the agent · h halt",
 		"  Memory            / search · n remember something · Enter read · z condensing",
+		"                    v top / map / newest · on the map ←→↑↓ pick a concept, Enter its notes",
 		"  Connectors        n add · e edit · g grants · t test · d remove · v catalog",
 		"  Skills            n add · e agents · d remove · Enter read · R reload",
 		"  Schedules         n new · e edit · p pause or resume · r run now · d remove",

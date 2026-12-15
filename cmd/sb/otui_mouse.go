@@ -262,6 +262,13 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 	case "mem":
 		m.memFocus = true
 		m.memIn.Focus()
+	case "memc": // a concept on the map: picked, then its notes
+		if m.sel[navMemory] == i || double {
+			m.sel[navMemory] = i
+			cmd, _ := m.memViewKey("enter")
+			return cmd
+		}
+		m.sel[navMemory] = i
 	case "memitem":
 		if m.sel[navMemory] == i {
 			cmd, _ := m.viewKey("enter")
