@@ -19,6 +19,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/selfexe"
 )
 
 const (
@@ -112,19 +113,15 @@ func RunClock(c *herdr.Client, h *hive.Hive, clk Clock, pass func()) {
 // new sb when one was installed over it; lock is its flock, kept across.
 func Reexec(lock *os.File) { reexec(lock) }
 
+// self is this process's executable as it was at start (same logic as the
+// supervisor and dashboards: inode/mtime, plus /proc on Linux).
+var selfExe = selfexe.New()
+
 // reexec: a new sb was installed over this one. Continue as the new one.
 func reexec(lock *os.File) {
-	exe, err := os.Readlink("/proc/self/exe")
-	if err != nil {
-		return
-	}
-	p, gone := strings.CutSuffix(exe, " (deleted)")
-	if !gone {
-		return
-	}
-	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() || st.Mode()&0o111 == 0 {
+	if !selfExe.Changed() {
 		return
 	}
 	// The lock's descriptor closes on exec, and the new program takes it.
-	_ = syscall.Exec(p, os.Args, os.Environ())
+	_ = selfExe.Exec(os.Environ())
 }

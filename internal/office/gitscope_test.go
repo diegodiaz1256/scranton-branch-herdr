@@ -17,7 +17,7 @@ func TestWorktreeCommitInsideBwrap(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	if sandbox.Probe() != nil {
+	if k, _ := sandbox.Available(); k != sandbox.Bwrap || sandbox.Probe() != nil {
 		t.Skip("no usable bwrap here")
 	}
 	h, _ := testHive(t)

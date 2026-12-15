@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"scranton-branch-herdr/internal/testsock"
 	"testing"
 	"time"
 )
@@ -13,7 +14,7 @@ import (
 // fakeServer answers NDJSON requests with handler's result.
 func fakeServer(t *testing.T, handler func(method string, params map[string]any) (any, *Error)) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testsock.Dir(t)
 	sock := filepath.Join(dir, "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

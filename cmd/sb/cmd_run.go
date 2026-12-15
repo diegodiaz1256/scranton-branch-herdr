@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/procinfo"
 )
 
 func registerRunCmds() {
@@ -375,20 +375,11 @@ func signalCLI(cmd *exec.Cmd, sig syscall.Signal) {
 
 // childLeader is the child of pid that leads its own process group, or 0.
 func childLeader(pid int) int {
-	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
-	for _, p := range stats {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		// pid (comm) state ppid pgrp …: comm may hold spaces and parentheses.
-		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
-		kid, _ := strconv.Atoi(filepath.Base(filepath.Dir(p)))
-		if len(f) > 2 && f[1] == strconv.Itoa(pid) && f[2] == strconv.Itoa(kid) {
-			return kid
-		}
+	ps, err := procinfo.All()
+	if err != nil {
+		return 0
 	}
-	return 0
+	return procinfo.Leader(ps, pid)
 }
 
 // cmdForeground makes this process the leader of its own group and the

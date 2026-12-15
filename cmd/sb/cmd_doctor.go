@@ -147,11 +147,18 @@ func runDoctor(e doctorEnv) []docCheck {
 	case k == sandbox.None:
 		add("sandbox", docFail, "no OS sandbox found: sb refuses to start agents", sandbox.InstallHint())
 	case err != nil:
-		add("sandbox", docFail, string(k)+" is installed but cannot create a sandbox (user namespaces blocked?)", err.Error())
+		why := "user namespaces blocked?"
+		if k == sandbox.Seatbelt {
+			why = "sb inside another sandbox?"
+		}
+		add("sandbox", docFail, string(k)+" is installed but cannot create a sandbox ("+why+")", err.Error())
 	default:
 		detail := string(k) + " works"
-		if k == sandbox.Bwrap {
+		switch k {
+		case sandbox.Bwrap:
 			detail += " (user namespaces available)"
+		case sandbox.Seatbelt:
+			detail += " (sandbox-exec, macOS seatbelt)"
 		}
 		add("sandbox", docOK, detail, "")
 	}
@@ -220,6 +227,8 @@ func runDoctor(e doctorEnv) []docCheck {
 		}
 		files, known := loginFiles(kind, e.home, e.goos)
 		switch {
+		case !known && kind == "claude" && e.goos == "darwin":
+			add("engine "+kind, docOK, "installed (its login is in the macOS Keychain: not checked)", "")
 		case !known:
 			add("engine "+kind, docOK, "installed (its login is not checked)", "")
 		case anyExists(files):

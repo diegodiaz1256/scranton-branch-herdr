@@ -21,7 +21,7 @@ func TestDockerSocketHidden(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("SB_HOME", t.TempDir())
 	t.Setenv("HERDR_SOCKET_PATH", "")
-	sd, err := os.MkdirTemp("", "sbds")
+	sd, err := os.MkdirTemp("/tmp", "sbds")
 	if err != nil {
 		t.Fatal(err)
 	}

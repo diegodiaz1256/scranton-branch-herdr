@@ -3,6 +3,7 @@ package herdr
 import (
 	"os"
 	"path/filepath"
+	"scranton-branch-herdr/internal/testsock"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ func TestProxyKeepsAnAgentToItsOwnPane(t *testing.T) {
 		got = append(got, method)
 		return map[string]any{"agents": []any{map[string]any{"pane_id": "w1:p3", "name": "cody"}}}, nil
 	})
-	sock := filepath.Join(t.TempDir(), "run", "a.sock")
+	sock := filepath.Join(testsock.Dir(t), "run", "a.sock")
 	stop, err := ServeProxy(&Client{Socket: real}, sock, "w1:p3", nil)
 	if err != nil {
 		t.Fatal(err)

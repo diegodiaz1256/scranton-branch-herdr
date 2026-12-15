@@ -1,7 +1,8 @@
 # Instalar Scranton Branch para herdr en otro equipo
 
-Sirve para Linux y para Windows con WSL2. En macOS compila y debería
-funcionar, pero no está probado. Los comandos se ejecutan en la terminal de
+Sirve para Linux y para Windows con WSL2. En macOS es beta (sección «macOS»
+más abajo): compila y pasa la CI, pero no se ha usado una oficina completa en
+un Mac. Los comandos se ejecutan en la terminal de
 Linux (en Windows, dentro de WSL, no en PowerShell).
 
 ## 0. Solo Windows: preparar WSL
@@ -133,6 +134,49 @@ está, nunca lo lee), que el `sb` del PATH y el de los agentes
 oficina y los supervisores que siguen con un sb viejo. Cada fallo trae el
 comando que lo arregla. `sb doctor --json` da lo mismo para scripts. La
 vista Setup del panel enseña las mismas comprobaciones.
+
+## macOS
+
+Los pasos de arriba valen casi igual; esto es lo que cambia. Está
+comprobado en CI (macos-latest) pero todavía no se ha usado una oficina
+completa en un Mac: considéralo beta.
+
+1. **Paquetes** (en lugar del paso 1): instala las herramientas de línea de
+   comandos (`xcode-select --install`) y [Homebrew](https://brew.sh). No hay
+   que instalar `bubblewrap` ni `socat`: el sandbox es `sandbox-exec`, que ya
+   viene con macOS.
+2. **PATH** (paso 2): usa `~/.zshrc` en lugar de `~/.bashrc`:
+   `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc`.
+3. **herdr** (paso 3): el mismo instalador
+   (`curl -fsSL https://herdr.dev/install.sh | sh`); mira herdr.dev si tu
+   versión de macOS necesita otra vía. Hace falta la 0.9.5 o posterior.
+4. **Go** (paso 4): `brew install go` (hace falta 1.26 o posterior; mira
+   `go version`) o el paquete de https://go.dev/dl.
+5. **Claude Code** (paso 5): la sesión de Claude está en el Llavero
+   (Keychain) de macOS, no en un archivo; por eso `sb doctor` no la busca.
+   Ejecuta `claude` una vez en la terminal e inicia sesión.
+6. **Comprobar** (paso 8): `sb sandbox` debe empezar por `seatbelt`, y
+   `sb doctor` debe dar `sandbox: seatbelt works`.
+
+Diferencias a tener en cuenta:
+
+- `sandbox-exec` no se puede anidar: si ejecutas `sb` dentro de otro sandbox,
+  `sb doctor` falla en `sandbox` y `sb` se niega a arrancar agentes (falla
+  cerrado, como en Linux sin bubblewrap).
+- macOS limita la ruta de un socket unix a 104 bytes. `sb` guarda sus sockets
+  en `<estado>/run` y, si tu carpeta personal es tan larga que no cabrían,
+  usa `~/.sb/run` y después `/tmp/sb-<uid>/run`.
+- No hay `/proc`: `sb update` y los supervisores usan `ps` y la fecha del
+  binario instalado para detectar procesos viejos. Los paneles (dashboards)
+  viejos se recargan solos en unos segundos en lugar de cerrarse y abrirse.
+- Docker Desktop, Colima, OrbStack, Rancher Desktop y Lima se reconocen y
+  se niegan a los agentes salvo que la oficina les dé acceso a Docker.
+
+No probado en un Mac real: un servidor herdr real con el plugin, agentes
+dentro de seatbelt de punta a punta, el proxy de Docker Desktop/Colima, la
+comprobación de proceso del relé SSH, el puente del móvil y los scripts
+`scripts/e2e*.sh` (usan bubblewrap y `setsid`). Si algo falla, empieza por
+`sb doctor`.
 
 ## 9. Primera oficina
 

@@ -25,7 +25,7 @@ herdr plugin link "$PWD"           # plugins are global to your user
 sb keys install                    # optional: the Alt shortcuts
 ```
 
-On Linux and WSL, agents need bubblewrap. sb refuses to start an agent
+On Linux and WSL, agents need bubblewrap (macOS: see below). sb refuses to start an agent
 without an OS sandbox:
 
 ```sh
@@ -48,6 +48,60 @@ Do not let herdr resume sb's agents itself (`herdr integration install
 claude` with `resume_agents_on_restore`): herdr would start a bare `claude
 --resume`, without sb's `--settings` and `--mcp-config`, so without the
 sandbox, the tool guard or the hive tools. sb resumes its agents itself.
+
+### macOS
+
+macOS is a supported target, checked in CI (see below), but nobody runs a
+full office on a Mac every day yet: treat it as beta.
+
+```sh
+brew install go git                         # Go 1.26 or later (or https://go.dev/dl)
+curl -fsSL https://herdr.dev/install.sh | sh    # herdr 0.9.5 or later; see herdr.dev for other ways
+git clone https://github.com/diegodiaz1256/scranton-branch-herdr.git && cd scranton-branch-herdr
+./scripts/build.sh --install                # bin/sb and ~/.local/bin/sb (put ~/.local/bin on PATH)
+herdr plugin link "$PWD"
+sb doctor
+```
+
+What differs from Linux:
+
+- **Sandbox**: seatbelt (`sandbox-exec`, shipped with macOS) instead of
+  bubblewrap; there is nothing to install. sb builds a profile with the same
+  rules (write only where the agent may, other agents' folders and the
+  office's controls read-only, `~/.ssh`, cloud logins and the Docker sockets
+  unreadable) and `sb doctor` probes it with a trivial command. `sandbox-exec`
+  cannot nest: if sb itself runs inside another sandbox, the probe fails and
+  sb refuses to start agents (fail closed). Apple marks `sandbox-exec`
+  deprecated, but it still works and is what Claude Code and Codex use too.
+- **Claude's login** is in the macOS Keychain, not in a file: `sb doctor`
+  does not look for it (it says so). Run `claude` once in a terminal and sign
+  in.
+- **Unix sockets**: macOS limits a socket path to 104 bytes. sb keeps its
+  sockets (connector gateway, SSH relay, Docker proxy, herdr proxy) in
+  `<state>/run`; when that would be too long for your home folder (or
+  `SB_HOME`) it uses `~/.sb/run`, then `/tmp/sb-<uid>/run`.
+- **Docker**: Docker Desktop (`~/.docker/run/docker.sock`), Colima, OrbStack,
+  Rancher Desktop and Lima sockets are found and denied to agents unless the
+  office gives them Docker access.
+- **Updates**: there is no `/proc`; `sb update` and the supervisors use `ps`
+  and the installed binary's modification time to find old sb processes.
+  Dashboards reload themselves within seconds instead of being closed and
+  reopened (their pane cannot be read from outside on macOS), and `sb update`
+  says how many.
+- Everything else (herdr, offices, the hive, schedules, triggers, cost) is
+  the same code.
+
+CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and the whole `go test`
+suite on ubuntu-latest and macos-latest, and cross-builds for darwin on
+Linux. That covers the unit tests, the seatbelt profile (compiled and
+exercised by the real `sandbox-exec` on the macOS runner when it is allowed
+there) and the `ps`-based process code. **Not tested live on macOS**: a real
+herdr server and plugin link, agents running inside seatbelt end to end,
+Docker Desktop/Colima proxying, the SSH relay's peer check, voice/phone
+bridging, the `scripts/e2e*.sh` suites (they use bubblewrap and `setsid`),
+and where herdr and herdr-core keep their sockets and state on a Mac (sb
+assumes `~/.config/herdr`). If something misbehaves, `sb doctor` first, then
+open an issue.
 
 ## Use
 
@@ -1451,7 +1505,7 @@ that someone else staged.
 ## Development
 
 ```sh
-go test ./...                     # unit tests (guard tests ported from Scranton Branch)
+go test ./...                     # unit tests (guard tests ported from Scranton Branch); CI runs them on Linux and macOS
 scripts/sbtest.sh up              # isolated herdr server: HOME=/tmp/sbhome, session sbtest
 scripts/e2e.sh                    # end to end against it, with a fake claude herdr recognises
 scripts/e2e-bwrap.sh              # a fake Codex inside the real bubblewrap: tools, connectors, escapes, own server

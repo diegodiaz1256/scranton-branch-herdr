@@ -159,7 +159,7 @@ func SSHEnabled(h *hive.Hive, agent string) bool {
 // (short: a unix socket path has ~100 bytes).
 func SSHAgentSocket(h *hive.Hive, name string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(h.Root) + "\x00ssh\x00" + name))
-	return filepath.Join(hive.StateBase(), "run", "k"+hex.EncodeToString(sum[:7])+".sock")
+	return filepath.Join(hive.RunDir(), "k"+hex.EncodeToString(sum[:7])+".sock")
 }
 
 // UserSSHAgent is the human's ssh-agent socket (where the supervisor runs):
