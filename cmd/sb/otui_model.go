@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,10 +117,12 @@ type tuiOpts struct {
 
 // tuiModel is the whole program state.
 type tuiModel struct {
-	c    *herdr.Client
-	h    *hive.Hive
-	ctx  pluginCtx
-	dash bool
+	c      *herdr.Client
+	h      *hive.Hive
+	ctx    pluginCtx
+	dash   bool
+	self   *selfBin // the running sb, to notice an update
+	reexec bool     // quit to run the updated sb in its place
 
 	ld      *loader
 	loading bool
@@ -428,6 +431,10 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		m.clock = time.Time(msg)
 		if m.solo { // one dialog: what it needs was read at the start
 			return tick()
+		}
+		if m.dash && m.self != nil && m.modal == nil && !m.busy && m.self.changed() {
+			m.reexec = true
+			return tea.Quit
 		}
 		if cmd := m.followWorkspace(); cmd != nil {
 			return tea.Batch(cmd, tick())
@@ -1495,10 +1502,16 @@ func runOfficeTUI(c *herdr.Client, h *hive.Hive, ctx pluginCtx, o tuiOpts) error
 		m.hiresMode = true
 		m.nav = navHires
 	}
+	m.self = newSelfBin()
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	m.toast(m.jobs.finish(m.status))
 	if err != nil {
 		return err
+	}
+	if m.reexec {
+		// sb was updated: the dashboard goes on as the new version (what
+		// it starts is prepared by the new code).
+		return m.self.exec(os.Environ())
 	}
 	if m.after != "" {
 		return runActionFromLauncher(m.after)

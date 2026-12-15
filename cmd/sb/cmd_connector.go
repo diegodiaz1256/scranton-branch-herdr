@@ -120,6 +120,7 @@ func cmdMCPGateway(args []string) error {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 		t := time.NewTicker(30 * time.Second)
+		self := newSelfBin()
 		for {
 			select {
 			case <-sig:
@@ -128,6 +129,10 @@ func cmdMCPGateway(args []string) error {
 			case <-t.C:
 				if _, err := os.Stat(h.Root); err != nil {
 					ln.Close() // the office is gone
+					return
+				}
+				if self.changed() {
+					ln.Close() // sb was updated: the next call starts the new gateway
 					return
 				}
 			}

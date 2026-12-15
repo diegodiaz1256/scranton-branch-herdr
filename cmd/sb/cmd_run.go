@@ -62,7 +62,7 @@ func cmdRun(args []string) error {
 	}
 	pidFile := office.PidPath(h, name)
 	_ = os.MkdirAll(filepath.Dir(pidFile), 0o755)
-	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+" "+os.Getenv("HERDR_PANE_ID")+"\n"), 0o644)
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+" "+orDefaultStr(os.Getenv("HERDR_PANE_ID"), "-")+" "+office.SupervisorMarker+"\n"), 0o644)
 	defer os.Remove(pidFile)
 	tty := term.IsTerminal(0)
 	signal.Ignore(syscall.SIGTTOU, syscall.SIGTTIN)
@@ -164,6 +164,15 @@ func cmdRun(args []string) error {
 			fmt.Printf("\r\nsb: %s was prepared by an older sb, without its sandbox in the launch spec: not started. Run: sb restart %s\r\nPress a key to close.\r\n", name, name)
 			waitKey(tty, 0)
 			return errors.New("launch spec without a sandbox")
+		}
+		if spec.Kind == "claude" && spec.SessionID != "" && (started || spec.ResumeFirst) {
+			// Resumed under another account, Claude Code copied the session
+			// to a new id: go on with the copy, not the old one again.
+			if id := office.FollowClaudeForks(office.ClaudeProjects(), spec.SessionID); id != spec.SessionID {
+				h.Log(map[string]any{"kind": "session-fork-followed", "agent": name, "from": spec.SessionID, "to": id})
+				spec.SessionID = id
+				_ = office.SaveSpec(h, spec)
+			}
 		}
 		argv, note := spec.ArgvNote(started || spec.ResumeFirst, office.ClaudeTranscriptExists)
 		if note != "" {

@@ -138,7 +138,7 @@ func SupervisorPane(h *hive.Hive, name string) string {
 	if err != nil {
 		return ""
 	}
-	if f := strings.Fields(string(b)); len(f) > 1 {
+	if f := strings.Fields(string(b)); len(f) > 1 && f[1] != "-" && f[1] != SupervisorMarker {
 		return f[1]
 	}
 	return ""

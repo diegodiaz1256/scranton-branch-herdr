@@ -594,6 +594,15 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			HideFiles:     existing(hiddenFiles),
 			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
 		}
+		// npx and uvx (most stdio connectors) write their caches under the
+		// home folder, read-only in here: they get the agent's own. Not the
+		// human's caches: a package planted there would run outside.
+		for k, sub := range map[string]string{"npm_config_cache": ".npm", "UV_CACHE_DIR": ".uv-cache"} {
+			if _, set := env[k]; !set {
+				env[k] = filepath.Join(dir, sub)
+				_ = os.MkdirAll(env[k], 0o700)
+			}
+		}
 		switch mode {
 		case "bwrap":
 			wrap = append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)

@@ -152,6 +152,37 @@ func PidPath(h *hive.Hive, name string) string {
 // SupervisorAlive: is a supervisor for name running on this machine? While
 // it is, the agent is between two starts, not offline: a restart must wait
 // for it instead of opening a second pane on the same session.
+// Staleness of a running supervisor after sb was replaced on disk.
+const (
+	StaleNo     = iota
+	StaleAuto   // it reloads itself at the agent's next start
+	StaleManual // older than that: the human must q and start it
+)
+
+// SupervisorMarker: what a supervisor that reloads itself writes in its
+// pid file, after the pid and the pane.
+const SupervisorMarker = "self-update"
+
+// SupervisorStale: does name's running supervisor run a replaced sb?
+func SupervisorStale(h *hive.Hive, name string) int {
+	b, err := os.ReadFile(PidPath(h, name))
+	if err != nil {
+		return StaleNo
+	}
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return StaleNo
+	}
+	exe, err := os.Readlink(filepath.Join("/proc", f[0], "exe"))
+	if err != nil || !strings.HasSuffix(exe, " (deleted)") {
+		return StaleNo
+	}
+	if slices.Contains(f[1:], SupervisorMarker) {
+		return StaleAuto
+	}
+	return StaleManual
+}
+
 func SupervisorAlive(h *hive.Hive, name string) bool {
 	b, err := os.ReadFile(PidPath(h, name))
 	if err != nil {
@@ -267,6 +298,10 @@ func (s *LaunchSpec) ArgvNote(restart bool, transcript func(string) bool) ([]str
 			id = "latest"
 		}
 		return append(argv, "--resume", id), ""
+	case s.Kind == "pi" && id == "":
+		// herdr reports pi's session as a file, not an id; its own folder
+		// (PI_CODING_AGENT_DIR) holds only its sessions: the latest is its.
+		return append(argv, "--continue"), ""
 	case resumeFlags[s.Kind] != "" && id != "":
 		return append(argv, resumeFlags[s.Kind], id), ""
 	case resumeFlags[s.Kind] != "":
