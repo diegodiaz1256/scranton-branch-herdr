@@ -270,8 +270,8 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 			return itoa(open), false
 		}
 	case navHires:
-		if len(m.d.Hires) > 0 {
-			return itoa(len(m.d.Hires)), true
+		if n := len(m.d.Hires) + len(m.d.Asks); n > 0 {
+			return itoa(n), true
 		}
 	case navTasks:
 		if len(m.d.Tasks) > 0 {
@@ -466,6 +466,9 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		if len(m.d.Hires) > 0 {
 			b = []key.Binding{kb("y", "approve"), kb("n", "reject"), kb("e", "edit"), kb("Y", "approve all")}
 		}
+		if len(m.d.Asks) > 0 {
+			b = append([]key.Binding{kb("l", "allow"), kb("L", "always"), kb("d", "deny"), kb("v", "full request")}, b...)
+		}
 		b = append(b, kb("a", "hire"))
 	case navCost:
 		b = []key.Binding{kb("⏎", "go to agent"), kb("h", "halt")}
@@ -522,7 +525,7 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 	case navDelivs:
 		out = m.viewDelivs(x0, y0, w, h)
 	case navHires:
-		out = m.viewHires(x0, y0, w, h)
+		out = m.viewHiresAsks(x0, y0, w, h)
 	case navCost:
 		out = m.viewCost(x0, y0, w, h)
 	case navMemory:
@@ -659,6 +662,11 @@ func (m *tuiModel) viewAgents(x0, y0, w, h int) []string {
 		m.z.add(x, y0, vw(r1), 1, "nav:5")
 		m.z.add(x+vw(r1)+1, y0, vw(r2), 1, "hdr:approveall")
 		out = append(out, fit(line, w))
+		y0++
+		h--
+	}
+	if l := m.askBanner(x0, y0, w); l != "" {
+		out = append(out, l)
 		y0++
 		h--
 	}

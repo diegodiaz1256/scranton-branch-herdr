@@ -33,6 +33,17 @@ sudo apt install -y bubblewrap socat     # Fedora: dnf, Arch: pacman -S
 bin/sb sandbox                           # shows what agents will get
 ```
 
+Then `sb doctor` checks the whole setup without opening anything: the OS
+sandbox (bwrap and user namespaces), herdr's version and socket, that the
+plugin is linked to this checkout and enabled, the Alt shortcuts, each
+engine on PATH and whether its login file exists (only looked for, never
+read), that the `sb` on PATH and the agents' `~/.local/bin/sb` are this
+build, each office's connector gateway, and supervisors still running a
+replaced sb. Each problem comes with the command that fixes it; it exits
+with status 1 when a check fails (warnings do not), and `sb doctor --json`
+prints the checks for scripts. The dashboard's Setup view lists the same
+checks.
+
 Do not let herdr resume sb's agents itself (`herdr integration install
 claude` with `resume_agents_on_restore`): herdr would start a bare `claude
 --resume`, without sb's `--settings` and `--mcp-config`, so without the
@@ -85,6 +96,12 @@ model names one (`openai/gpt-5`), else every key. Setup → Variables: the
 office's environment variables (not secret), for every agent or the ones you
 list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
 Secrets an agent may use but never see: the Secrets view (`V`, below).
+
+A key or variable that cannot be read when the agent starts (an `op://`
+reference with 1Password locked, an `env:NAME` that is not set) is left out:
+a yellow line in the agent's pane names the variables (never a value) and a
+toast says so once per supervisor; fix it, then `r` restarts the agent.
+Secrets an agent may use but never see: Setup → Secrets & runners (below).
 
 **Updating sb.** After `./scripts/build.sh --install`, running processes still
 run the old binary. Supervisors switch to the new one at their agent's next
@@ -161,6 +178,16 @@ itself.
 A worktree agent can commit only to branches under `sb/<name>/`, its own:
 hooks, config and every other ref of the repository, other agents' branches
 included, stay read-only (`worktreeGitScope` has the details).
+
+`sb worktrees` lists every agent worktree of the office and every
+`sb/<name>/work` branch of the repositories it knows (the worktrees'
+records and the office's project), whether the agent was fired, whether the
+branch is merged into its base (the branch the project was on when the
+worktree was made), uncommitted changes, commits ahead and the age of its
+last commit (`--json` for scripts). `sb worktrees --prune` removes the
+worktree and the branch of fired agents whose branch is merged and clean,
+after listing them and a `y` (`--yes` skips the question); anything else is
+kept.
 
 ### Offices
 
@@ -494,12 +521,12 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 
 | View (1-9, 0, S, V, Tab) | Shows | Keys |
 |---|---|---|
-| 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `HALTED` by you, `breaker`, `limited`, `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons. `v` swaps the list for a graph: each agent a node (name, state, task; the orchestrator in the middle, you when you wrote), an edge for the mail between two of them with arrows and counts each way, and the selected agent's mail beside | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire · v graph (arrows or a click select, Esc back) |
+| 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `approval` (a permission request waits for you), `HALTED` by you, `breaker`, `limited`, `crashed` (its CLI keeps exiting), `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons. `v` swaps the list for a graph: each agent a node (name, state, task; the orchestrator in the middle, you when you wrote), an edge for the mail between two of them with arrows and counts each way, and the selected agent's mail beside | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire · v graph (arrows or a click select, Esc back) |
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
 | 3 Conversations | hive mail threads (waiting / answered / note, ● unread by you) and the selected thread as message bubbles, with a reply box. Opening one marks it read | Enter read · r reply as you · n new (to an agent or everyone) · u next unread · M mark all read · ← back |
 | 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · R replace · r answer its question · / search title, who, status · f filter by status · Esc clears |
 | 5 Deliverables | files under `research/`, newest first, with a preview: Markdown and HTML as formatted text, images as pixels | → scroll the preview · Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder · / search path · f filter by type · F by folder (an agent's, or research) · v order (newest, name, size) · Esc clears · H git history of the file (when its folder is in a git repository): commits with date, author and message, ↑↓ Enter shows that version in the preview |
-| 6 Hires | waiting hire requests (badge count) | y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
+| 6 Hires | **Approvals** on top: the workers' permission requests waiting for you (oldest first; the same requests the orchestrator's `human_permission` dialog asks, answered in the same file), then the waiting hire requests. The badge counts both; the Agents view shows a `⚑ N approval(s) waiting` line and the agent's pill reads `approval` | l allow the oldest once · L always allow (the rules Claude Code suggested, for that agent's session) · d deny (with a note for the agent) · v the whole request · y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | the plans' 5-hour and weekly usage windows; spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box. With the box empty it opens on **Top**: the concepts the office knows most about (names that recur across agents' `memory.md`, what they remembered and `research/`) and the memories that tie the most of them together, pinned ones first. **Map** is the same knowledge as a graph: concepts linked when they share a note (braille lines), agents (◆) and documents (▪) beside what they mention, the picked concept's links and who knows it in a card. **Newest** is the newest remembered items. A search lists its results; each shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why); on the map the concepts it names turn green | / search · Enter read · v Top / Map / Newest · on the map ←→↑↓ pick a concept (or click it), Enter its notes and related concepts · n remember something |
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
@@ -551,9 +578,20 @@ mail folders with each message parsed once, `tasks.json`, a shallow walk of
 `research/`). While it runs it also sets a `$sb_doing` sidebar token on
 each working agent (its current tool and target).
 
-Messages from you (`m`, the message actions, `sb send`) are one chat turn:
-newlines become spaces and text past 4000 characters is cut, with a
-warning. In every popup Esc cancels at once; folders accept `~` and paths
+`log.jsonl` is bounded: past 8 MB the writer rotates it to `log.1.jsonl`
+(three old files are kept: `log.1` newest to `log.3`) and the new file starts
+with a checkpoint of the open requests, so the router and the stall check
+read only the current file, and a long-running dashboard reads only the
+bytes added since its last tick. The views that show recent mail reach into
+`log.1.jsonl` right after a rotation.
+
+Messages from you (`m`, the message actions, `sb send`) are one chat turn.
+A message with several lines, or longer than 4000 characters, is written
+whole (lines kept, control characters removed) to
+`agents/<name>/inbox/attachments/human-<time>.md` in the agent's own folder,
+which it can read inside its sandbox, and the turn typed into its pane says
+how long it is, its first line and `read <that file>`. Those files are
+dropped after 30 days. A short one-line message is typed as is. In every popup Esc cancels at once; folders accept `~` and paths
 relative to the focused pane's folder.
 
 ### Agent panes never drop to a shell
@@ -561,6 +599,10 @@ relative to the focused pane's folder.
 Each agent pane runs `sb run <name>`, a small supervisor. If the CLI exits
 (`/exit`, Ctrl-D, a crash) it starts it again resuming the same session
 (Claude: `--resume <id>`), at most 3 times in 5 minutes before it asks.
+While it asks, the agent is `crashed`: a toast says so, the dashboard's pill
+and the herdr sidebar line (`✖ crashed`) show it, and Enter in its pane, `r`
+in the dashboard, `sb restart` or a message to it starts it again (and
+clears the mark).
 Press `q` or Ctrl-C during the 2-second pause to really quit: the agent goes
 offline, and a message to it (or `r` in the manage view, or `sb restart`)
 brings it back, resumed. You talk to an agent in its own pane; hive mail is
@@ -574,8 +616,12 @@ What herdr shows natively:
   `limited→15:00`), and `$sb_doing` (what it is doing now, set while the
   dashboard runs). The plugin's agent view sorts agents with mail first.
 - Toasts: mail written to `human` or flagged `needs_human` (it also lands in
-  `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), and
-  a stalled office.
+  `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), a
+  stalled office, a worker's permission request (answer it in the dashboard's
+  Hires view, or through the orchestrator) and a crash loop.
+- The sidebar line says `⚑ waits for your approval` on a worker with a
+  permission request, `⚑ N approval(s) waiting` on the orchestrator, and
+  `✖ crashed` on an agent whose CLI keeps exiting.
 - herdr's own agent states (idle, working, blocked, done) and notifications.
 
 ### Direct shortcuts (no prefix)
@@ -593,7 +639,14 @@ removes the block, `sb keys` lists them, Alt+K shows them in herdr. Alt+1..9
 goes to the agent with that number in the sidebar and the Agents view (the
 orchestrator is 1, the rest by name). A stopped one is started, its session
 resumed, if its office is open. They are left out when you have your own
-`[keys.indexed]`. Note that an Alt key bound here no longer reaches the
+`[keys.indexed]`. Past nine agents, Alt+J (*Office: go to an agent*) lists
+them all: type any part of a name, its display name or its role (the filter
+is fuzzy) and Enter goes there. Alt+N (*Office: next agent that needs you*)
+goes to the most urgent one: a permission request or a question waiting for
+you (the orchestrator when its approval dialog is open), then a crash loop,
+then mail an agent wrote to you, then an idle agent with unread mail; a
+toast says why. Pressed again from that agent's pane it goes on to the next.
+Note that an Alt key bound here no longer reaches the
 program in the pane (e.g. readline's Alt+D).
 
 | Key | Does |
@@ -604,6 +657,8 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+: | quick menu: everything, the focused agent's first; configurable (quick.json; Alt+Shift+. on a Spanish keyboard) |
 | Alt+k | shortcuts cheatsheet |
 | Alt+1..9 | go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed) |
+| Alt+j | go to any agent: type part of its name |
+| Alt+n | go to the next agent that needs you (approval, question, crash, mail for you, idle with mail) |
 | Alt+m | message the focused agent |
 | Alt+g | message the orchestrator (god) |
 | Alt+s | steer the focused agent mid-turn |
@@ -1246,8 +1301,12 @@ Cost / Limits shows, per provider, how much of the 5-hour window and of the
 week is used, with a bar, the percentage and "resets in 2h 05m". Claude's
 per-model weekly caps (Opus, Sonnet) show when the plan has them. Each
 provider says when it was last seen. A bar turns amber at 80% and red at
-95%. The header shows `5h 42% · wk 61%` when there is room. No credentials
-are read:
+95%. The header shows `5h 42% · wk 61%` when there is room. A herdr toast
+says so the first time a window passes 80% and again at 95% (once per level
+per window; a window that resets starts over). The router looks at most
+once a minute. Change the levels in Setup → office settings, *Usage alerts
+at* (`70,90`, or `off`), saved as `usage_alerts` in `office.json`. No
+credentials are read:
 
 - Claude: each Claude agent's own `settings.json` sets its status line to
   `sb statusline`. Claude Code passes it the plan's `rate_limits`; sb saves
@@ -1271,7 +1330,7 @@ An API-key account has no windows: the block then says none was seen yet.
 | OS sandbox | Claude Code uses its own sandbox, configured in `settings.json` (`failIfUnavailable`, no unsandboxed commands, `denyWrite` on control files, keys hidden). Other CLIs run inside bubblewrap on Linux or sandbox-exec on macOS; their supervisor (`sb run`) stays outside. Without a sandbox, sb fails closed. herdr's own socket and folder are hidden from every agent: whoever can talk to herdr can type into any pane. A wrapped CLI gets a socket that only lists agents, shows toasts and reports on its own pane. |
 | `sb hook claude`, `codex`, `gemini` | PreToolUse runs the tool guard: path containment, control files, other agents' folders, and git. It fails closed when the policy is unreadable, and refuses the shell when there is no OS sandbox. PostToolUse, UserPromptSubmit and SessionStart steer new mail into the running turn. Stop never blocks. It also feeds the activity and the cost ledger. |
 | Hive mail | Uses Scranton Branch's on-disk layout and message format. Ids come from a monotonic sequence, and outboxes are routed oldest first. |
-| Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. `sb watch` does the same job without the plugin. |
+| Router | Runs `sb route` from herdr's `[[events]]` hook on every agent state change, so there is no daemon. It moves outboxes to inboxes, wakes idle agents with `agent.prompt`, and puts the inbox count in the sidebar. A burst of events runs one pass at a time: a pass that finds another running leaves a mark and exits, and the running one makes one more pass for all of them (`hive/.route.lock`). `sb watch` does the same job without the plugin. |
 | `sb mcp` | Gives each agent the tools `hive_reply`, `hive_send`, `hive_inbox`, `hive_done`, `hive_roster`, `memory_wakeup`, `memory_search`, `memory_remember` and `task_cancel`. God also gets `hire_request`, `temp_request`, `archive_request` and `schedule`; an agent with a temp quota gets the two for temps. |
 | Shared memory | `memory.db`, SQLite with an FTS5 index in the hive (pure Go), always there; and, when MemPalace is installed, a semantic palace per office (`hive/palace`). See [Semantic memory](#semantic-memory-mempalace). |
 | Connectors | The office's MCP servers and REST APIs, kept outside the hive in `~/.local/state/scranton-branch-herdr/secrets/<office>/connectors.json` (0600, hidden from every agent by the sandbox and the guard; an older `hive/connectors.json` is moved there). Keyed ones run behind the office's MCP gateway (`sb mcp-gateway`); agents reach them through `sb connector-exec <id>` with a per-agent token and never hold a key. See Connectors. |

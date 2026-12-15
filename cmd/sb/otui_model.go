@@ -991,6 +991,9 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			}
 		}
 	case navHires:
+		if cmd, ok := m.askKey(k); ok { // approvals (otui_approvals.go)
+			return cmd, true
+		}
 		if p := m.selHire(); p != nil {
 			switch k {
 			case "y", "n", "e", "enter":
@@ -1522,6 +1525,7 @@ func helpText() []string {
 		"",
 		"Other views",
 		"  Hires             y approve · n reject · e edit · Y approve all",
+		"  Approvals (Hires) l allow once · L always allow · d deny (note) · v the whole request",
 		"  Cost              Enter go to the agent · h halt",
 		"  Memory            / search · n remember something · Enter read · z condensing",
 		"                    v top / map / newest · on the map ←→↑↓ pick a concept, Enter its notes",

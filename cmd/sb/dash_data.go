@@ -11,8 +11,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -478,20 +476,9 @@ func humanSize(n int64) string {
 	return fmt.Sprintf("%.1fM", float64(n)/(1<<20))
 }
 
-// logTail is the last 256 KiB of log.jsonl.
-func logTail(h *hive.Hive) []byte {
-	f, err := os.Open(filepath.Join(h.Root, "log.jsonl"))
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	const tail = 256 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > tail {
-		_, _ = f.Seek(st.Size()-tail, io.SeekStart)
-	}
-	b, _ := io.ReadAll(io.LimitReader(f, tail))
-	return b
-}
+// logTail is the last 256 KiB of log.jsonl (and of the file before it,
+// just after a rotation).
+func logTail(h *hive.Hive) []byte { return h.LogTail(256 << 10) }
 
 // readLogRuns: the runner events in log.jsonl (written by the gateway and
 // the human's side, never by an agent), for the Activity feed. Never a

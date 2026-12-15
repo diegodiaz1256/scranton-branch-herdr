@@ -68,6 +68,9 @@ func (h *Hive) AppendActivity(name string, a Activity) error {
 		return err
 	}
 	p := filepath.Join(dir, activityFile)
+	// One writer at a time (hook processes of one agent can overlap): the
+	// rotation's read-and-rewrite must not drop a line appended meanwhile.
+	defer activityLock(dir)()
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
@@ -99,6 +102,20 @@ func (h *Hive) AppendActivity(name string, a Activity) error {
 		}
 	}
 	return err
+}
+
+// activityLock flocks agents/<name>/.activity.lock (no-follow); it returns
+// the unlock. Without a lock file it locks nothing.
+func activityLock(dir string) func() {
+	f, err := os.OpenFile(filepath.Join(dir, ".activity.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX) != nil {
+		f.Close()
+		return func() {}
+	}
+	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
 }
 
 // ReadActivity returns an agent's newest max events, oldest first, read

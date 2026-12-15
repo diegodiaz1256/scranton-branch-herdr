@@ -119,10 +119,20 @@ sandbox ni protecciones. `sb` ya los reanuda.
 ## 8. Comprobar
 
 ```sh
+sb doctor              # todo de una vez; sale con error si algo falla
 sb sandbox             # debe empezar por "bwrap"
 herdr plugin list      # debe salir scranton-branch
 sb keys                # los atajos
 ```
+
+`sb doctor` mira el sandbox (bwrap y los espacios de usuario), la versión de
+herdr y su socket, que el plugin esté enlazado a esta copia y activado, los
+atajos, cada motor en el PATH y si existe su archivo de sesión (solo mira si
+está, nunca lo lee), que el `sb` del PATH y el de los agentes
+(`~/.local/bin/sb`) sean esta compilación, la pasarela de conectores de cada
+oficina y los supervisores que siguen con un sb viejo. Cada fallo trae el
+comando que lo arregla. `sb doctor --json` da lo mismo para scripts. La
+vista Setup del panel enseña las mismas comprobaciones.
 
 ## 9. Primera oficina
 
@@ -372,6 +382,29 @@ Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
   muestra sus modelos (`ollama/qwen3:30b`) y sb los configura solo para ese
   agente.
 
+## Lo que te avisa sb
+
+- **Permisos de los agentes.** Cuando un agente pide permiso para una
+  herramienta, sale un aviso de herdr y la petición aparece arriba en la
+  vista Hires del panel (`6`): `l` lo permite una vez, `L` siempre (en esa
+  sesión), `d` lo deniega con una nota y `v` muestra la petición entera. El
+  número de la barra lateral cuenta también estas peticiones.
+- **Un agente que se cae una y otra vez.** Tras 3 salidas en 5 minutos
+  espera: sale un aviso, el panel lo marca `crashed` y la barra lateral
+  `✖ crashed`. Enter en su panel, `r` en el panel de la oficina o
+  `sb restart <nombre>` lo arrancan otra vez.
+- **Límites del plan.** Un aviso cuando la ventana de 5 horas o la semanal
+  pasa del 80 % y otra vez del 95 % (una vez por ventana). Cambia los niveles
+  en Setup → ajustes de la oficina, *Usage alerts at* (`70,90` u `off`).
+- **Ir a un agente.** `Alt+J` lista todos los agentes (más de nueve
+  también): escribe parte del nombre y Enter. `Alt+N` va al que más te
+  necesita: un permiso o una pregunta, un agente caído, correo para ti, uno
+  parado con correo sin leer. Pulsado otra vez pasa al siguiente. Si ya
+  tenías los atajos, repite `sb keys install`.
+- **Mensajes largos.** Un mensaje tuyo con varias líneas o de más de 4000
+  caracteres se guarda entero en `agents/<nombre>/inbox/attachments/` y al
+  agente se le escribe una línea que le dice que lo lea.
+
 ## Cambiar el nombre de una oficina
 
 ```sh
@@ -470,6 +503,9 @@ carpeta las elimina para siempre, con su correo y su memoria.
 
 | Síntoma | Solución |
 |---|---|
+| No sabes qué falla | `sb doctor` lo dice, con el comando que lo arregla. |
+| Una línea amarilla «starts without …» en el panel de un agente | Una clave o variable no se pudo leer al arrancar (1Password bloqueado, un `env:NOMBRE` sin definir). Arréglala en Setup y pulsa `r` en el panel. |
+| Se acumulan worktrees de agentes despedidos | `sb worktrees` los lista; `sb worktrees --prune` borra los ya fusionados y limpios (pregunta antes). |
 | `Go is required` | Repite el paso 4. |
 | `sb: command not found` | Repite el paso 2 y abre una terminal nueva. |
 | El agente no arranca y habla del sandbox | `sb sandbox` dice qué falta. En Ubuntu 24.04 o posterior, mira abajo. |

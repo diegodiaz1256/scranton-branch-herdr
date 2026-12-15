@@ -49,8 +49,14 @@ func cmdRoute(args []string) error {
 	}
 	var first error
 	for i, h := range hives {
-		rep, err := office.RouteAndWake(c, h)
-		_, _ = phone.Sync(c, h, sbBin())
+		// A burst of route events: one pass runs, the others queue one
+		// more pass for it and return (office.Coalesced).
+		var rep office.RouteReport
+		var err error
+		office.Coalesced(h, func() {
+			rep, err = office.RouteAndWake(c, h)
+			_, _ = phone.Sync(c, h, sbBin())
+		})
 		if i == 0 && len(args) > 0 && args[0] == "--json" {
 			_ = json.NewEncoder(os.Stdout).Encode(rep)
 		}
@@ -121,6 +127,9 @@ func cmdSend(args []string) error {
 		}
 		if res.Truncated {
 			fmt.Fprintln(os.Stderr, "sb send: the message was cut to 4000 characters (newlines become spaces)")
+		}
+		if res.Attached != "" {
+			fmt.Fprintln(os.Stderr, "sb send: long or several lines: the whole text is in "+res.Attached+" and the agent was told to read it")
 		}
 		state := "typed in"
 		if !res.Delivered {

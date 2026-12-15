@@ -230,6 +230,18 @@ title = "Office: pause (again: resume) — no nudges or schedules, sessions stay
 contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "pause"]
 
+[[actions]]
+id = "jump"
+title = "Office: go to an agent (type part of its name)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "jump"]
+
+[[actions]]
+id = "next"
+title = "Office: next agent that needs you (approval, question, crash, mail, idle with mail)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "next"]
+
 # A Ctrl+click on a deliverable link (agents print
 # http://sb.localhost/<office>/<path>; file:// hyperlinks into an office
 # too) opens Office: manage on Deliverables with that file previewed. On a
@@ -371,6 +383,15 @@ placement = "popup"
 width = 100
 height = 24
 command = ["./bin/sb", "popup", "keys"]
+
+# Office: go to an agent (Alt+J): every agent, type to filter.
+[[panes]]
+id = "jump"
+title = "Go to an agent"
+placement = "popup"
+width = 104
+height = "70%"
+command = ["./bin/sb", "popup"]
 
 # The hire-review popup: opened by the router when an agent files a hire
 # request that waits for the human (y approve, n reject, e edit, Y all);

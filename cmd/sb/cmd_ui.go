@@ -104,6 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
 var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "closing-time",
+	"jump", "next",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -166,6 +167,9 @@ func cmdAction(args []string) error {
 }
 
 func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
+	if err, ok := quickwinAction(c, h, id, p); ok { // jump, next (cmd_jump.go)
+		return err
+	}
 	if d, ok := strings.CutPrefix(id, "agent-"); ok {
 		return goToAgent(c, h, atoiSafe(d))
 	}
@@ -316,6 +320,8 @@ func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
 	switch {
 	case res.Truncated:
 		toast(c, "Sent to "+res.Agent+", cut", "messages are cut to 4000 characters; newlines become spaces")
+	case res.Attached != "":
+		toast(c, "Sent to "+res.Agent+" as a file", "it reads the whole text in "+res.Attached)
 	case res.Delivered:
 		toast(c, "Sent to "+res.Agent, hive.Clean(body, 100))
 	default:

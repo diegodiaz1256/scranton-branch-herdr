@@ -77,7 +77,16 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		automate(c, h, HireBin, live, time.Now())
 	}
 	notifyHuman(c, h)
+	if h.CanRoute() {
+		UsageAlerts(c, h, time.Now()) // usagealerts.go
+	}
 	tasks := currentTasks(h)
+	asks := AsksBy(WaitingAsks(h))
+	nAsks := 0
+	for _, n := range asks {
+		nAsks += n
+	}
+	god := h.Office().Orchestrator
 	for _, name := range h.Members() {
 		a, ok := live[name]
 		if ok && h.CanRoute() && a.PaneID != "" {
@@ -92,6 +101,12 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			}
 		}
 		if !ok {
+			// A crash loop: its supervisor waits in the pane (approvals.go).
+			if _, crashed := Crashed(h, name); crashed {
+				if p := SupervisorPane(h, name); p != "" {
+					_ = c.ReportMetadata(p, map[string]any{"tokens": map[string]any{"sb_line": "✖ crashed: Enter in its pane, or r in Office: manage"}})
+				}
+			}
 			if startForMail(h, name) {
 				rep.Woken = append(rep.Woken, name)
 			}
@@ -104,7 +119,8 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
 		}
 		role, free := "", false
-		if r, err := h.Role(name); err == nil {
+		r, rerr := h.Role(name)
+		if rerr == nil {
 			role, free = ShortRole(r.Role), r.Sandbox == SandboxOff
 			tok["sb_role"] = role
 		}
@@ -116,6 +132,15 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		if free {
 			tok["sb_line"] = "⚠ no sandbox · " + tok["sb_line"].(string)
+		}
+		if asks[name] > 0 {
+			tok["sb_line"] = "⚑ waits for your approval (Office: manage, Hires) · " + tok["sb_line"].(string)
+		}
+		if name == god && nAsks > 0 {
+			tok["sb_line"] = "⚑ " + strconv.Itoa(nAsks) + " approval(s) waiting · " + tok["sb_line"].(string)
+		}
+		if _, crashed := Crashed(h, name); crashed {
+			tok["sb_line"] = "✖ crashed · " + tok["sb_line"].(string)
 		}
 		if SupervisorStale(h, name) == StaleManual {
 			// Its supervisor predates the self-update: the new sb (its
@@ -130,7 +155,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			tok[k] = v
 		}
 		meta := map[string]any{"tokens": tok}
-		if r, err := h.Role(name); err == nil {
+		if rerr == nil {
 			meta["display_agent"] = KeyPrefix(h, name) + AvatarOf(h, name).Prefix() + SidebarName(orDefault(r.Display, name), r.Orchestrator)
 		}
 		_ = c.ReportMetadata(a.PaneID, meta)

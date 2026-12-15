@@ -13,9 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +49,10 @@ type manageRow struct {
 	Cost, CostState string
 	// Icon: the agent's avatar prefix ("<glyph> ", internal/avatar).
 	Icon string
+	// Asking: its permission requests waiting for the human (approvals).
+	// Crashed: its CLI keeps exiting and its supervisor waits.
+	Asking  int
+	Crashed bool
 }
 
 // manageNote is one recent message for the human.
@@ -60,12 +62,18 @@ type manageNote struct {
 }
 
 func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
+	return manageRowsCost(c, h, office.ManageCost(h, time.Now()))
+}
+
+// manageRowsCost is manageRows with the costs already read (the dashboard
+// reads them once per tick).
+func manageRowsCost(c *herdr.Client, h *hive.Hive, costs map[string]office.CostInfo) []manageRow {
 	live, _ := office.LiveAgents(c, h)
 	if live == nil {
 		live = map[string]herdr.Agent{}
 	}
 	tasks := office.CurrentTasks(h)
-	costs := office.ManageCost(h, time.Now())
+	asks := office.AsksBy(office.WaitingAsks(h))
 	god := h.Office().Orchestrator
 	var rows []manageRow
 	for _, n := range office.Order(h) {
@@ -77,6 +85,8 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god,
 			HumanHalted: office.HumanHalted(h, n), Paused: h.AgentPaused(n), Cost: costs[n].Cell, CostState: costs[n].State,
 			Icon: avatar.For(n, r.Role, r.Kind, n == god, office.IconMode(h)).Prefix()}
+		row.Asking = asks[n]
+		_, row.Crashed = office.Crashed(h, n)
 		if b := office.WorktreeBranch(h, n); b != "" {
 			row.Task = strings.TrimSpace("[" + b + "] " + row.Task)
 		}
@@ -94,16 +104,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 // manageNotes reads the newest messages addressed to the human from the
 // tail of log.jsonl.
 func manageNotes(h *hive.Hive, max int) []manageNote {
-	f, err := os.Open(filepath.Join(h.Root, "log.jsonl"))
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	const tail = 256 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > tail {
-		_, _ = f.Seek(st.Size()-tail, io.SeekStart)
-	}
-	b, _ := io.ReadAll(f)
+	b := logTail(h)
 	var notes []manageNote
 	for _, line := range bytes.Split(b, []byte{'\n'}) {
 		var e struct {
@@ -1012,8 +1013,12 @@ func col(s string, w int) string {
 func rowState(r manageRow) string {
 	st := displayState(hive.Clean(r.State, 12))
 	switch {
+	case r.Crashed:
+		return "crashed"
 	case st == "offline":
 		return st
+	case r.Asking > 0:
+		return "approval"
 	case r.HumanHalted && st != "working" && st != "starting":
 		return "HALTED"
 	case r.Paused:
