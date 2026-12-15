@@ -141,7 +141,7 @@ La primera vez, Claude pregunta si confías en la carpeta del proyecto.
 | `Alt+e` | editar el agente que tienes delante |
 | `Alt+u` | abrir o cambiar de oficina |
 | `Alt+x` | todas las acciones |
-| `Alt+:` (teclado español) o `Alt+>` (americano) | acciones rápidas: las del agente en el que estás y todas las demás |
+| `Alt+:` (teclado español) o `Alt+>` (americano) | menú rápido: todo, primero lo del agente en el que estás; configurable (abajo) |
 | `Alt+k` | todos los atajos |
 
 Puedes tener varias oficinas abiertas a la vez, cada una en su propio
@@ -156,6 +156,46 @@ usando su nombre de siempre.
 Dentro del panel: `w` muestra la pantalla de todos los agentes a la vez, `e`
 edita el agente elegido, `,` abre los ajustes y lo que falta por instalar, y
 `?` la ayuda.
+
+### El menú rápido (`Alt+:`)
+
+Con teclado español es `Alt+:` (Alt+Mayús+.); con teclado americano,
+`Alt+>`. Es el sitio desde el que se hace todo: escribe para filtrar (cada
+palabra tiene que estar en el título, la sección o el id), ↑↓ y Enter.
+Arriba salen tus elementos fijados y los que más usas; luego **el agente
+en el que estás** (mensaje, mandarle el texto seleccionado, guiarlo,
+darle una tarea o programarle algo, interrumpir su turno con Esc,
+pausar/detener, reiniciar retomando la sesión o empezar una sesión nueva,
+cambiar modelo, esfuerzo, permisos, sandbox, nombre, rol, motor; su
+bandeja, tareas, entregables, notas de memoria, coste, pantalla y
+transcripción; una terminal en su carpeta, su worktree de git; moverlo
+en el orden de Alt; despedirlo), los demás agentes, la oficina, las vistas
+y tus elementos propios.
+
+Se configura en `~/.local/state/scranton-branch-herdr/quick.json`
+(`sb quick edit` lo abre en tu editor y lo comprueba; `sb quick list`
+muestra los ids). También desde el menú: *Customize this menu* fija, oculta
+y renombra sin tocar el archivo.
+
+```json
+{
+  "pin": ["agent.model"],
+  "hide": ["agent.fire"],
+  "rename": {"agent.restart": "Reiniciar a {agent}"},
+  "custom": [
+    {"id": "revisar", "title": "Que {agent} revise la selección", "prompt": "Revisa esto:\n\n{selection}"},
+    {"id": "tests", "title": "Pasar los tests en su carpeta", "shell": "go test ./... 2>&1 | tail -n 40"}
+  ]
+}
+```
+
+Cada elemento propio lleva uno de `prompt` (se escribe en la sesión del
+agente), `shell` (se ejecuta en un panel nuevo, en la carpeta del agente),
+`view` (una vista del panel) o `action` (una acción del plugin). En
+`shell`, el texto seleccionado llega en la variable `$SB_SELECTION`, nunca
+dentro del comando: unas comillas o un `$(...)` en la selección no se
+ejecutan. Si el archivo tiene un error, el menú lo dice en su primera línea
+y sigue funcionando.
 
 ### Enlaces a entregables
 
