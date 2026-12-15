@@ -128,6 +128,9 @@ func cmdSend(args []string) error {
 		if res.Truncated {
 			fmt.Fprintln(os.Stderr, "sb send: the message was cut to 4000 characters (newlines become spaces)")
 		}
+		if res.Attached != "" {
+			fmt.Fprintln(os.Stderr, "sb send: long or several lines: the whole text is in "+res.Attached+" and the agent was told to read it")
+		}
 		state := "typed in"
 		if !res.Delivered {
 			state = "queued until it is idle"

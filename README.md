@@ -504,9 +504,13 @@ read only the current file, and a long-running dashboard reads only the
 bytes added since its last tick. The views that show recent mail reach into
 `log.1.jsonl` right after a rotation.
 
-Messages from you (`m`, the message actions, `sb send`) are one chat turn:
-newlines become spaces and text past 4000 characters is cut, with a
-warning. In every popup Esc cancels at once; folders accept `~` and paths
+Messages from you (`m`, the message actions, `sb send`) are one chat turn.
+A message with several lines, or longer than 4000 characters, is written
+whole (lines kept, control characters removed) to
+`agents/<name>/inbox/attachments/human-<time>.md` in the agent's own folder,
+which it can read inside its sandbox, and the turn typed into its pane says
+how long it is, its first line and `read <that file>`. Those files are
+dropped after 30 days. A short one-line message is typed as is. In every popup Esc cancels at once; folders accept `~` and paths
 relative to the focused pane's folder.
 
 ### Agent panes never drop to a shell

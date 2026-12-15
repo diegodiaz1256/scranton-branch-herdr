@@ -302,6 +302,8 @@ func sendFromHuman(c *herdr.Client, h *hive.Hive, to, body string) error {
 	switch {
 	case res.Truncated:
 		toast(c, "Sent to "+res.Agent+", cut", "messages are cut to 4000 characters; newlines become spaces")
+	case res.Attached != "":
+		toast(c, "Sent to "+res.Agent+" as a file", "it reads the whole text in "+res.Attached)
 	case res.Delivered:
 		toast(c, "Sent to "+res.Agent, hive.Clean(body, 100))
 	default:

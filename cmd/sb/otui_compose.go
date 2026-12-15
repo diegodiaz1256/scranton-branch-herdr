@@ -58,6 +58,9 @@ func (m *tuiModel) chat(name, text string) tea.Cmd {
 		if res.Truncated {
 			s += " · cut to 4000 characters"
 		}
+		if res.Attached != "" {
+			s += " · whole text as a file it reads"
+		}
 		return statusMsg{text: s, reload: true}
 	})
 }
