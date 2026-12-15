@@ -281,6 +281,8 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		return m.schedClick(kind, rest, i, double)
 	case "vtab", "vrow", "vbtn", "vfin":
 		return m.secretsClick(kind, rest, i, double)
+	case "chg", "chgf", "chgrow":
+		return m.changesClick(kind, i, double)
 	case "skill", "skbtn":
 		return m.skillsClick(kind, rest, i, double)
 	}

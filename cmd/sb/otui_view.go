@@ -293,6 +293,10 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 		if n := m.setupMissing(); n > 0 {
 			return itoa(n), true
 		}
+	case navChanges:
+		if n := len(m.d.Rev.Requests); n > 0 {
+			return itoa(n), true
+		}
 	}
 	return "", false
 }
@@ -499,6 +503,8 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		case vtGrants:
 			b = []key.Binding{kb("v", "section"), kb("d", "revoke"), kb("D", "all of agent"), kb("r", "all for runner")}
 		}
+	case navChanges:
+		b = m.changesBindings()
 	}
 	return b, []key.Binding{kb(":", "actions"), kb("?", "help"), kb("q", "close")}
 }
@@ -520,6 +526,8 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 		out = m.viewSchedules(x0, y0, w, h)
 	case navSecrets:
 		out = m.viewSecrets(x0, y0, w, h)
+	case navChanges:
+		out = m.viewChanges(x0, y0, w, h)
 	case navTasks:
 		out = m.viewTasks(x0, y0, w, h)
 	case navDelivs:

@@ -48,6 +48,9 @@ type tuiData struct {
 	Mail        []logMsg            // the routed mail, oldest first (the agents graph)
 	Vault       vaultData           // secrets, runners, asks, grants: never a value
 	Asks        []office.PermAskReq // workers' permission requests waiting for the human
+
+	// The agents' branches, merge requests, pull requests (otui_changes.go).
+	Rev reviewData
 }
 
 // todayUSD is the office's spend today.
@@ -90,6 +93,10 @@ type loader struct {
 	screen    atomic.Bool // read the selected one's
 	stale     atomic.Bool // tasks.json was just changed: read it now
 	usageAt   time.Time   // when the usage windows were read (every 10s)
+
+	// The Changes view is open: its branches are read every changesEvery.
+	changes   atomic.Bool
+	changesAt time.Time
 }
 
 func newLoader(c *herdr.Client, h *hive.Hive) *loader {
@@ -135,6 +142,7 @@ func (l *loader) load(sel string) tuiData {
 		l.last.Usage, l.usageAt = cost.AllRateLimits(h, members), time.Now()
 	}
 	d.Usage = l.last.Usage
+	l.loadChanges(&d)
 	d.Goals, d.Branches = map[string]string{}, map[string]string{}
 	for _, n := range members {
 		if r, err := h.Role(n); err == nil {

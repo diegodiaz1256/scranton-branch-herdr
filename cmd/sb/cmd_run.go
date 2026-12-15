@@ -212,6 +212,16 @@ func cmdRun(args []string) error {
 			waitKey(tty, 0)
 			return err
 		}
+		if !office.SetupDone(h, name) {
+			// A new worktree: its setup (dependencies, a build) first, in the
+			// agent's sandbox; a failure is shown, the agent starts anyway.
+			fmt.Printf("\r\n\x1b[36msb: running %s's worktree setup…\x1b[0m\r\n", name)
+			if note, err := office.RunWorktreeHook(h, name, "setup", false); err != nil {
+				fmt.Printf("\r\n\x1b[33msb: worktree setup failed: %v\x1b[0m\r\n", err)
+			} else if note != "" {
+				fmt.Printf("\r\nsb: %s\r\n", note)
+			}
+		}
 		if argv = spec.Command(argv, sbBin()); len(spec.Wrap) > 0 && stopProxy == nil {
 			if stopProxy, err = herdr.ServeProxy(c, office.HerdrProxySocket(h, name), os.Getenv("HERDR_PANE_ID"),
 				map[string]func(){wakeGatewayCall: func() { office.GatewayStarter(h, sbBin()) }}); err != nil {
@@ -244,6 +254,11 @@ func cmdRun(args []string) error {
 				envWarned = true
 				toast(c, title, body)
 			}
+		}
+		// Its worktree's ports and name (wtsetup.go): parallel dev servers
+		// never collide.
+		for k, v := range office.WorktreeEnv(h, name) {
+			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 		if len(spec.Wrap) > 0 {
 			cmd.Env = append(cmd.Env, "HERDR_SOCKET_PATH="+office.HerdrProxySocket(h, name))

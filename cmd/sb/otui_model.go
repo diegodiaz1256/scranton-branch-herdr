@@ -45,13 +45,14 @@ const (
 	navSchedules
 	navSecrets
 	navSetup
+	navChanges
 	nNav
 )
 
 var navItems = [nNav]struct{ icon, name string }{
 	{"◉", "Agents"}, {"≋", "Activity"}, {"✉", "Conversations"}, {"≡", "Tasks"}, {"▤", "Deliverables"},
 	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"}, {"✦", "Skills"},
-	{"◷", "Schedules"}, {"⊠", "Secrets"}, {"◫", "Setup"},
+	{"◷", "Schedules"}, {"⊠", "Secrets"}, {"◫", "Setup"}, {"±", "Changes"},
 }
 
 // navGroups is the sidebar's order: what belongs together is together. Tab
@@ -61,7 +62,7 @@ var navGroups = []struct {
 	navs []int
 }{
 	{"Team", []int{navAgents, navActivity, navConvs}},
-	{"Work", []int{navTasks, navDelivs, navSchedules}},
+	{"Work", []int{navTasks, navDelivs, navSchedules, navChanges}},
 	{"Staff and money", []int{navHires, navCost}},
 	{"Know-how", []int{navMemory, navConns, navSkills}},
 	{"This office", []int{navSecrets, navSetup}},
@@ -205,6 +206,8 @@ type tuiModel struct {
 
 	// Secrets (otui_secrets.go).
 	sv secretsView
+	// Changes: branches, files, diffs and review comments (otui_changes.go).
+	ch changesView
 }
 
 func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiModel {
@@ -275,6 +278,7 @@ func (m *tuiModel) reload() tea.Cmd {
 	}
 	m.ld.wall.Store(m.nav == navAgents && m.wall)
 	m.ld.screen.Store(m.nav == navAgents)
+	m.ld.changes.Store(m.nav == navChanges)
 	return m.ld.loadCmd(m.gen, sel)
 }
 
@@ -321,6 +325,8 @@ func (m *tuiModel) listLen(nav int) int {
 		return len(m.vaultRows())
 	case navSetup:
 		return len(m.setupItems())
+	case navChanges:
+		return len(m.d.Rev.Changes)
 	}
 	return 0
 }
@@ -345,6 +351,9 @@ func (m *tuiModel) moveSel(d int) {
 	switch m.nav {
 	case navTasks:
 		m.taskRow[m.taskCol] += d
+	case navChanges:
+		m.changesMove(d)
+		return
 	case navConvs:
 		if m.convOpen {
 			m.scrollConv(d)
@@ -400,6 +409,10 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 	if m.nav == navSecrets {
 		m.refreshVault()
 	}
+	if m.nav == navChanges && m.ld != nil {
+		m.ld.changes.Store(true)
+		return m.reload()
+	}
 	if m.nav == navSetup {
 		return m.checkSetup()
 	}
@@ -438,6 +451,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	if m.filterMsg(msg) {
+		return nil
+	}
+	if m.changesMsg(msg) {
 		return nil
 	}
 	switch msg := msg.(type) {
@@ -774,6 +790,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 			m.convOpen, m.prevOpen = false, false
 			return nil
 		}
+		if m.nav == navChanges && m.changesBack() {
+			return nil
+		}
 		if m.escFilters() {
 			return nil
 		}
@@ -807,6 +826,8 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return m.setNav(navSchedules)
 	case "V":
 		return m.setNav(navSecrets)
+	case "C":
+		return m.setNav(navChanges)
 	case "P":
 		return m.globalKey(k)
 	case "up", "k":
@@ -1052,6 +1073,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		return m.schedKey(k)
 	case navSecrets:
 		return m.secretsKey(k)
+	case navChanges:
+		return m.changesKey(k)
 	}
 	return nil, false
 }
@@ -1320,7 +1343,8 @@ var engineKinds = []string{"claude", "codex", "gemini", "opencode", "qwen", "kim
 func (m *tuiModel) openHire() {
 	fields := []field{textField("Name", "", "a-z, 0-9, _ - (up to 32)"), textField("Role", "", "what it does, e.g. backend dev"),
 		textField("Goal", "", "standing goal (optional)"), engineField("claude"), modelField("claude", ""), effortField(),
-		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>/work")}
+		textField("Folder", tilde(orDefaultStr(m.project, m.ctx.cwd())), "~ and relative paths are fine"), toggleField("Own worktree", false, "git folders only: branch sb/<name>/work"),
+		textField(fWTSetup, "", "own worktree: a command run in it first, e.g. npm ci (optional)"), textField(fWTTeardown, "", "own worktree: run before it is removed (optional)")}
 	m.modal = newForm("Hire an agent", fields, func(m *tuiModel, v []string) tea.Cmd {
 		if m.h == nil {
 			m.modal.err = "no office open"
@@ -1341,6 +1365,11 @@ func (m *tuiModel) openHire() {
 		}
 		o := office.HireOpts{Name: v[0], Role: v[1], Goal: v[2], Kind: v[3], Cwd: cwd, Workspace: m.ctx.WorkspaceID, SbBin: sbBin(), Timeout: 60 * time.Second, Model: md.val(fModel), Effort: md.val(fEffort),
 			Worktree: md.val("Own worktree") == "y" && office.IsGitRepo(cwd)}
+		if o.Worktree {
+			if err := office.SetAgentWorktreeSettings(m.h, o.Name, md.val(fWTSetup), md.val(fWTTeardown)); err != nil {
+				return md.fail(fWTSetup, err.Error())
+			}
+		}
 		m.status = "hiring " + o.Name + "…"
 		return m.run(func() statusMsg {
 			res, err := office.Hire(m.c, m.h, o)
@@ -1480,6 +1509,7 @@ func helpText() []string {
 	return []string{
 		"In the office view",
 		"  1-9 0, Tab        views; S for Schedules, V for Secrets (or click the sidebar)",
+		"  1-9 0, Tab        views; S for Schedules, C for Changes (or click the sidebar)",
 		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
 		"  :                 every action, type to filter",
 		"  a                 hire an agent",
@@ -1521,6 +1551,14 @@ func helpText() []string {
 		"  → Space           scroll the preview · ← back to the list",
 		"  / f F v           search path · filter by type · by folder · order (Esc clears)",
 		"  H                 its git history: ↑↓ a commit, Enter shows that version",
+		"",
+		"Changes (C): agents working in a worktree",
+		"  Enter → ←         an agent's files · a file's diff · back",
+		"  in a diff         ↑↓ line · space marks a range · c comment · R send all comments",
+		"                    s side by side or unified · n N next or previous file · [ ] hunk",
+		"  m p t X           merge (merge, squash or rebase; tests first) · pull request (gh) · test the merged result · decline god's request",
+		"  K                 its turn checkpoints (one per turn, the last 20): pick one to roll its files back",
+		"  u                 run the agent's worktree setup again (sb worktree config sets it; ports: PORT, SB_PORT_BASE)",
 
 		"",
 		"Other views",
@@ -1556,6 +1594,8 @@ func navKey(i int) string {
 		return "S"
 	case navSecrets:
 		return "V"
+	case navChanges:
+		return "C"
 	case navSetup:
 		return ","
 	}

@@ -71,6 +71,7 @@ sb connectors catalog                    # presets: GitHub, Linear, Slack, Notio
 sb connectors add github --preset github --agent jim   # asks for the token (or --set KEY=op://…)
 sb office list | open <name> | close     # offices of this herdr session
 sb office rename <old> <new> [--close]   # rename a closed office
+sb merge kim --squash --test "go test ./..." # land a worktree branch (or --pr: gh)
 sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
 ```
@@ -188,6 +189,77 @@ last commit (`--json` for scripts). `sb worktrees --prune` removes the
 worktree and the branch of fired agents whose branch is merged and clean,
 after listing them and a `y` (`--yes` skips the question); anything else is
 kept.
+
+**Reviewing and landing an agent's work.** The **Changes** view (`C`) lists
+every agent with a worktree: commits ahead of and behind its base, lines
+added and deleted, files, what is not committed yet, god's merge request, the
+pull request's CI state, conflicts with other agents. Enter opens its files,
+Enter again a file's diff (side by side when the window is 140 columns or
+wider; `s` switches). In a diff, ↑↓ move, space marks a range, `c` writes a
+comment on it, `R` sends every comment to the agent as one hive message
+(file:line, the quoted lines, your comment), or as a note into its current
+turn when it is working and the review is short. `m` merges, `p` opens a
+pull request, `t` only tests the merged result, `X` declines god's request,
+`u` reruns the worktree setup, `K` lists its turn checkpoints. From a shell:
+
+```sh
+sb merge jim [--squash|--rebase|--pr] [--base main] [--test RUNNER|CMD] [--force] [--dry-run] [--cleanup|--keep]
+sb merge jim --ask-description   # asks jim to write PR.md in its folder first
+sb merge requests | reject jim | overlaps | pr-checks jim
+```
+
+The merge is tried in a temporary worktree at the base's tip (the base's
+upstream is fetched, never pulled, and you are told when it is ahead):
+conflicts are listed and nothing moves; else the tests run there (a runner
+from *Secrets & runners* by name, with its secrets, or a shell command) and a
+failure stops it unless `--force`. Only then does the base move, by a
+fast-forward to the tested result (where the base is checked out, git
+refuses to overwrite your uncommitted changes). Modes: a merge commit
+(default), `--squash` (one commit, the message from the agent's `PR.md` or
+its commit subjects), `--rebase` (its commits replayed, linear history).
+`--pr` pushes the branch to the base's remote and runs `gh pr create`,
+title and body from the agent's `PR.md` (first line the title) or drafted
+from its commits; sb then polls `gh pr checks` every minute and shows
+✓/✗/◷ CI on the agent's row. After a landed merge the cards for that branch
+(a `branch` field, or the agent's own cards in progress) are marked done, god
+is told, and sb offers to delete the worktree and branch. Only you merge:
+agents cannot (sandbox), and god's `merge_request {agent, mode}` tool only
+files a request that waits in the Changes view (badge on the sidebar); its
+`branch_diff {agent, stat_only?}` tool reads a branch (60 KB at most).
+
+**Conflicts between agents.** Every minute the dashboard compares the
+agents' branches pairwise: files both changed, and which of them would
+conflict when both are merged (a three-way merge into a throwaway index,
+cached by the branches' commits). The Changes view warns on both rows, and
+god gets one mail per new conflict with a suggested merge order (the
+smallest change first, then the other merges the base and resolves).
+
+**Worktree setup, teardown and ports.** `sb worktree config --setup "npm ci"
+--teardown "docker compose down" --env-template .env.example --ports 10`
+sets the office's commands (a repository may commit the same keys in
+`.sb/worktree.json`; the hire and edit forms set an agent's own, which win).
+The setup runs once in a new worktree before the agent starts, in a sandbox
+like the agent's, its output in `agents/<name>/worktree-setup.log`; it runs
+again when the command changes, or with `u` / `sb worktree setup <name>`.
+The teardown runs before the worktree is removed. Each worktree agent gets
+`SB_AGENT`, `SB_WORKTREE` and its own block of ports (`PORT` =
+`SB_PORT_BASE`, `SB_PORT_COUNT`, from 20000 up, kept until its worktree is
+removed), so parallel dev servers never collide; the env template is copied
+from your checkout to the worktree (`.env.example` becomes `.env`) with
+`${PORT}`, `${SB_PORT_BASE}`, `${SB_PORT_COUNT}`, `${SB_AGENT}` filled in.
+`sb worktree env <name>` prints what it gets.
+
+**Checkpoints.** At the end of each turn of a worktree agent (its Stop hook)
+its files, uncommitted and untracked included, are snapshotted on a private
+ref `refs/sb/<name>/turn-N` (a commit built in a throwaway index: the working
+tree, index and branch are untouched; a turn without changes makes none; the
+last 20 stay). Inside the sandbox the hook cannot write `refs/sb/`, so it
+queues the turn in the worktree's git folder and sb files it when it next
+reads them. `K` in the Changes view (or `sb worktree checkpoints|rollback
+<name> [N]`) rolls the files back to a turn after a confirm: what came after
+is removed, the state before is kept as a new checkpoint (so it can be
+undone), the branch and its commits stay, and the agent is told. A working
+agent must be halted first.
 
 ### Offices
 
@@ -520,6 +592,8 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 (type to filter), `?` the full key list.
 
 | View (1-9, 0, S, V, Tab) | Shows | Keys |
+
+| View (1-9, 0, S, C, Tab) | Shows | Keys |
 |---|---|---|
 | 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `approval` (a permission request waits for you), `HALTED` by you, `breaker`, `limited`, `crashed` (its CLI keeps exiting), `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons. `v` swaps the list for a graph: each agent a node (name, state, task; the orchestrator in the middle, you when you wrote), an edge for the mail between two of them with arrows and counts each way, and the selected agent's mail beside | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire · v graph (arrows or a click select, Esc back) |
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
@@ -533,6 +607,9 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
 | S Schedules | what runs when: next run, rule, who gets it; the selected one in full, and the temps at work. `v` switches to the Triggers section: each trigger, its last result, the history | n new · e edit · p pause/resume · r run now · d remove · Enter details · v triggers (there: n new · p on/off · t test · d remove) |
 | V Secrets | the vault in four sections (v or ←→ switch, / searches each): **Secrets** (state `set` / `NO VALUE` / reference, who may use it, the runners that use it; never a value), **Runners** (on/off, usable or why not, approval, secrets, last run), **Requests** (runs and proposals waiting for you, with what changed since your last yes, then the vault's history from the office log) and **Grants** (what you approved, per agent and runner, current or stale). The badge counts what waits for you, else secrets with no value | Secrets: n add · e edit (name, note, agents) · r new value · w who (tick agents) · t test (resolves? how long; never the value) · u used by · y copy the name · R rename · D copy to another office · I import a .env · d remove. Runners: n add · e edit · r run now · A run as an agent · p switch off/on · m approval · s secrets (tick them) · h history · R rename · C duplicate · d remove. Requests: y approve (a proposal: review and add) · a always · n decline · e edit a proposal and add it. Grants: d revoke · D all of the agent · r all for the runner. Anywhere: L lock every runner · X export the metadata · F the secret folder |
+
+| S Schedules | what runs when: next run, rule, who gets it; the selected one in full, and the temps at work | n new · e edit · p pause/resume · r run now · d remove · Enter details |
+| C Changes | agents working in a worktree: commits ahead/behind, lines, files, uncommitted, god's merge request, PR CI, conflicts, turn checkpoints; then a file list and a colored diff, side by side when wide | Enter files / diff · in a diff ↑↓ space mark · c comment · R send the review · s split · n N file · m merge · p PR · t test · X decline · u setup · K checkpoints |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
 own worktree), `o` start the orchestrator, `O` offices (open, create, close,

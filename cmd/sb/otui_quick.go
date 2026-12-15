@@ -16,7 +16,7 @@ import (
 // viewNav: the views the quick menu opens (sb action view-<name>).
 var viewNav = map[string]int{"agents": navAgents, "activity": navActivity, "conversations": navConvs, "tasks": navTasks,
 	"deliverables": navDelivs, "hires": navHires, "cost": navCost, "memory": navMemory, "connectors": navConns,
-	"skills": navSkills, "schedules": navSchedules, "secrets": navSecrets, "setup": navSetup}
+	"skills": navSkills, "schedules": navSchedules, "secrets": navSecrets, "setup": navSetup, "changes": navChanges}
 
 // after: the popup closes and the action runs where the human is.
 func after(id string) func(m *tuiModel) tea.Cmd {

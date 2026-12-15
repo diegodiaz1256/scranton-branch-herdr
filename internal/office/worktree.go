@@ -172,6 +172,7 @@ func rollbackWorktree(h *hive.Hive, name, made string) {
 		_, _ = git(m.Repo, "branch", "-D", m.Branch)
 	}
 	_ = os.Remove(worktreeMeta(h, name))
+	releasePorts(h, name)
 }
 
 // Worktree is the agent's worktree path, "" when it has none.
@@ -194,6 +195,12 @@ func RemoveWorktree(h *hive.Hive, name string, force bool) error {
 	if err != nil {
 		return fmt.Errorf("worktree %s: its repository is unknown", path)
 	}
+	if !force && len(dirtyFiles(path)) > 0 {
+		return fmt.Errorf("worktree %s has changes that are not committed: commit them, or remove it with force", path)
+	}
+	if _, err := RunWorktreeHook(h, name, "teardown", true); err != nil {
+		h.Log(map[string]any{"kind": "worktree-teardown-failed", "agent": name, "error": err.Error()})
+	}
 	args := []string{"worktree", "remove", path}
 	if force {
 		args = []string{"worktree", "remove", "--force", path}
@@ -203,6 +210,8 @@ func RemoveWorktree(h *hive.Hive, name string, force bool) error {
 	}
 	dropRefsKeep(m.Repo, name)
 	_ = os.Remove(worktreeMeta(h, name))
+	_ = os.Remove(setupDonePath(h, name))
+	releasePorts(h, name)
 	return nil
 }
 

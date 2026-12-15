@@ -180,6 +180,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 	more := automationTools(c, h, self, isGod) // temps, schedules, task changes
 	if isGod {
 		more = append(more, manageTools(c, h, self)...) // mcp_manage.go
+		more = append(more, reviewTools(c, h, self)...) // mcp_review.go
 	}
 	tools = append(tools, more...)
 	srv := &mcp.Server{Name: "sb", Version: version, Tools: tools,
