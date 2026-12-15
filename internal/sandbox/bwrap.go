@@ -131,6 +131,9 @@ func clean(xs []string) []string {
 func BwrapArgs(p Profile, exists func(string) bool) []string {
 	args := []string{
 		"--die-with-parent",
+		// Its own process ids: no reading another process's environment
+		// (a runner's secrets, the gateway) through /proc.
+		"--unshare-pid",
 		"--ro-bind", "/", "/",
 		"--dev", "/dev",
 		"--proc", "/proc",

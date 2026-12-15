@@ -26,8 +26,8 @@ func TestReadOnlyExceptWritable(t *testing.T) {
 		WritableFiles: []string{"/home/u/.pi/agent/auth.json"},
 		Home:          "/home/u",
 	}, in([]string{"/home/u/.ssh", "/home/u/.aws", "/home/u/.pi/agent/auth.json"}))
-	if !reflect.DeepEqual(a[:10], []string{"--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}) {
-		t.Fatal(a[:10])
+	if !reflect.DeepEqual(a[:11], []string{"--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}) {
+		t.Fatal(a[:11])
 	}
 	if got := pairs(a, "--bind-try"); !reflect.DeepEqual(got, []string{"/home/u/office/hive/agents/jim", "/home/u/office/hive", "/home/u/project"}) {
 		t.Fatal(got)
