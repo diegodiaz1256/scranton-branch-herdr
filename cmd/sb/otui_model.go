@@ -429,6 +429,9 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		if m.solo { // one dialog: what it needs was read at the start
 			return tick()
 		}
+		if cmd := m.followWorkspace(); cmd != nil {
+			return tea.Batch(cmd, tick())
+		}
 		return tea.Batch(m.reload(), tick())
 	case machineMsg:
 		m.machine = msg.items
@@ -1501,4 +1504,22 @@ func runOfficeTUI(c *herdr.Client, h *hive.Hive, ctx pluginCtx, o tuiOpts) error
 		return runActionFromLauncher(m.after)
 	}
 	return nil
+}
+
+// followWorkspace: the office of this pane's workspace changed (another one
+// was opened here, from a popup or the CLI): the view goes to it.
+func (m *tuiModel) followWorkspace() tea.Cmd {
+	if m.h == nil || m.c == nil || m.ctx.WorkspaceID == "" || m.busy {
+		return nil
+	}
+	s := office.Session(m.c)
+	n := hive.OfficeForWorkspace(s, m.ctx.WorkspaceID)
+	if n == "" || n == m.h.Name() {
+		return nil
+	}
+	h, err := hive.Open(hive.OfficeRoot(s, n))
+	if err != nil {
+		return nil
+	}
+	return m.opened(officeMsg{h: h, text: "this workspace shows office " + n + " now"})
 }
