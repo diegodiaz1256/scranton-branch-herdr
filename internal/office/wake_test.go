@@ -77,3 +77,13 @@ func TestWakeOnce(t *testing.T) {
 		t.Fatalf("typed %d times", n)
 	}
 }
+
+func TestRecentMail(t *testing.T) {
+	now := time.Now()
+	if !recentMail(hive.Message{CreatedAt: now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)}, now) {
+		t.Fatal("new mail")
+	}
+	if recentMail(hive.Message{CreatedAt: now.Add(-time.Hour).UTC().Format(time.RFC3339Nano)}, now) || recentMail(hive.Message{}, now) {
+		t.Fatal("old mail")
+	}
+}

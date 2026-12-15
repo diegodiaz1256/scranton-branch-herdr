@@ -2,9 +2,12 @@ package office
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"scranton-branch-herdr/internal/herdr"
@@ -82,9 +85,13 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	for _, name := range h.Members() {
 		a, ok := live[name]
 		if !ok {
+			if startForMail(h, name) {
+				rep.Woken = append(rep.Woken, name)
+			}
 			continue
 		}
 		pending := h.Pending(name)
+		h.MarkSeen(name, "started", h.Unseen(name, "started", pending)) // read while it ran: no start later
 		tok := map[string]any{"sb_inbox": nil, "sb_task": nil}
 		if len(pending) > 0 {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
@@ -269,4 +276,46 @@ func wake(c *herdr.Client, h *hive.Hive, name, pane string, pending []hive.Messa
 	}
 	h.MarkSeen(name, "nudged", fresh)
 	return true, nil
+}
+
+// startForMail starts an offline agent that has new mail, resuming its
+// session (the app's worker wake): the orchestrator writes to a worker that
+// is not running, and it comes up and reads it. Not one the human halted or
+// paused, nor one the breaker halted; once per message; the start runs in
+// its own process (`sb restart`), so the router does not wait for it.
+func startForMail(h *hive.Hive, name string) bool {
+	if HireBin == "" || !h.CanRoute() {
+		return false
+	}
+	pending := h.Pending(name)
+	if len(pending) == 0 || HumanHalted(h, name) || h.AutoPaused(name) || Halted(h, name) || SupervisorAlive(h, name) {
+		return false
+	}
+	defer h.Lock("wake-" + name)()
+	fresh := h.Unseen(name, "started", pending)
+	if len(fresh) == 0 {
+		return false
+	}
+	h.MarkSeen(name, "started", fresh)
+	// Only new mail: what waited unread when the human stopped it, or came
+	// with an imported office, does not start it again by itself.
+	if !slices.ContainsFunc(fresh, func(m hive.Message) bool { return recentMail(m, time.Now()) }) {
+		return false
+	}
+	cmd := exec.Command(HireBin, "restart", name)
+	cmd.Env = append(os.Environ(), "SB_HIVE="+h.Root)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		h.Log(map[string]any{"kind": "wake-failed", "agent": name, "error": err.Error()})
+		return false
+	}
+	_ = cmd.Process.Release()
+	h.Log(map[string]any{"kind": "start-for-mail", "agent": name, "pending": len(pending)})
+	return true
+}
+
+// recentMail: m was written in the last few minutes.
+func recentMail(m hive.Message, now time.Time) bool {
+	t, err := time.Parse(time.RFC3339Nano, m.CreatedAt)
+	return err == nil && now.Sub(t) < 10*time.Minute
 }

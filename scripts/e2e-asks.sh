@@ -61,4 +61,6 @@ check "god's own prompts stay in god's pane" "wait_for 'grep -q \"^DECISION .*{}
 idle; SB stop god >/dev/null 2>&1; H pane close "$G" >/dev/null 2>&1; sleep 2
 H pane run "$J" 'PERM Bash {"command": "npm x"}' >/dev/null
 check "without god, the worker's pane asks" "wait_for '[ \$(decisions) = 5 ]' && grep ^DECISION $jl | tail -1 | grep -q '{}'"
+SB send god --from jim --act request --subject wake "are you there" >/dev/null 2>&1; SB route >/dev/null 2>&1
+check "mail to an offline agent starts it" "wait_for \"H agent list | python3 -c \\\"import json,sys; sys.exit(not any(a.get('name')=='god' for a in json.load(sys.stdin)['result']['agents']))\\\"\" 160"
 exit $((fails > 0))
