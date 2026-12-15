@@ -142,6 +142,14 @@ func (m *tuiModel) isTemp(name string) bool {
 
 // schedKey: the Schedules view's keys.
 func (m *tuiModel) schedKey(k string) (tea.Cmd, bool) {
+	if k == "v" { // the Triggers section and back
+		m.trig.on = !m.trig.on
+		m.trigLoad(true)
+		return nil, true
+	}
+	if m.trig.on {
+		return m.trigKey(k)
+	}
 	if k == "n" || k == "+" {
 		m.schedForm(nil)
 		return nil, true
@@ -188,6 +196,9 @@ func (m *tuiModel) schedKey(k string) (tea.Cmd, bool) {
 
 // schedClick: a click on a row or a button of the view.
 func (m *tuiModel) schedClick(kind, rest string, i int, double bool) tea.Cmd {
+	if m.trig.on {
+		return m.trigClick(kind, rest, i, double)
+	}
 	if kind == "schbtn" {
 		cmd, _ := m.schedKey(rest)
 		return cmd
@@ -215,6 +226,9 @@ func (m *tuiModel) schedDetail(s office.Schedule) []string {
 }
 
 func (m *tuiModel) viewSchedules(x0, y0, w, h int) []string {
+	if m.trig.on {
+		return m.viewTriggers(x0, y0, w, h)
+	}
 	cw := w - 4
 	now := time.Now()
 	toggle := "Pause"
@@ -226,7 +240,7 @@ func (m *tuiModel) viewSchedules(x0, y0, w, h int) []string {
 		office1 = "Resume office"
 	}
 	btns, zs := flowButtons([]btnSpec{{"n", "New", "schbtn:n", true}, {"e", "Edit", "schbtn:e", false}, {"p", toggle, "schbtn:p", false},
-		{"r", "Run now", "schbtn:r", false}, {"d", "Remove", "schbtn:d", false}, {"P", office1, "g:P", false}}, cw)
+		{"r", "Run now", "schbtn:r", false}, {"d", "Remove", "schbtn:d", false}, {"P", office1, "g:P", false}, {"v", "Triggers", "schbtn:v", false}}, cw)
 	head := stDim.Render(clip("Runs while the office is open. A missed run happens once, late; it never piles up.", cw))
 	if m.d.Paused {
 		head = fg(colBlocked).Render(clip("The office is paused: nothing runs until you resume it (P).", cw))

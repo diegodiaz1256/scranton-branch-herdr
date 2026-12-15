@@ -77,6 +77,8 @@ func ClaudeSettings(o ClaudeOpts) map[string]any {
 			"Stop":             []any{entry("")},
 			"SessionStart":     []any{entry("")},
 			"Notification":     []any{entry("")},
+			// A turn that ended on an API error: the breaker's error-storm arm.
+			"StopFailure": []any{entry("")},
 			// It waits for the human: a day.
 			"PermissionRequest": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": o.HookCommand, "timeout": 86400}}}},
 		},

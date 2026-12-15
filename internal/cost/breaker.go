@@ -187,6 +187,7 @@ func Reset(h *hive.Hive, name string, now time.Time) State {
 		s.Repeat, s.RepeatKey, s.SinceProgress, s.Steered = 0, "", 0, ""
 		s.LiftDay, s.LiftUSD, s.LiftWork, s.LiftOffice = day, s.USD, s.Work, s.OfficeUSD
 		s.Limited = nil
+		s.Errors, s.Signal, s.Level, s.LevelAt, s.StopReq, s.LastProgress = nil, "", 0, time.Time{}, false, now
 	})
 	h.Log(map[string]any{"kind": "breaker-reset", "agent": name})
 	return s
@@ -221,18 +222,16 @@ func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) Hoo
 			r.Block = HaltText(name, s.Reason)
 			return r
 		}
-		if s.SinceProgress > 0 || s.Limited != nil {
-			// A prompt went in: a conversation is progress, and the agent
-			// runs again, so a limit no longer holds it.
-			Update(h, name, func(s *State) { s.SinceProgress, s.Limited = 0, nil })
-		}
+		// A prompt went in: a conversation is progress, and the agent
+		// runs again, so a limit no longer holds it.
+		Update(h, name, func(s *State) { s.SinceProgress, s.Limited, s.LastProgress = 0, nil, now })
 		return r
 	case "SessionStart":
 		if tp := str("transcript_path"); tp != "" {
 			Update(h, name, func(s *State) { s.Transcript = tp })
 		}
 		return r
-	case "PostToolUse", "Stop", "SubagentStop":
+	case "PostToolUse", "Stop", "SubagentStop", "StopFailure":
 	default:
 		return r
 	}
@@ -242,6 +241,12 @@ func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) Hoo
 		if event == "PostToolUse" {
 			tool := str("tool_name")
 			s.OnTool(tool, p["tool_input"])
+			if s.SinceProgress == 0 {
+				s.LastProgress = now
+			}
+		}
+		if event == "StopFailure" {
+			s.NoteError(now) // the turn ended on an API error
 		}
 		tp := str("transcript_path")
 		if event == "SubagentStop" {
@@ -259,6 +264,9 @@ func Hook(h *hive.Hive, name, event string, p map[string]any, now time.Time) Hoo
 			s.Limited = nil // a tool ran: the agent is not stopped by a limit
 		}
 		v = Evaluate(caps, *s, now)
+		if !v.Halt && v.Steer == "" {
+			v = signalStep(h, name, caps, s, str("cwd"), now)
+		}
 		if v.Halt {
 			halt(h, name, s, v.Why, now)
 			v.Why = s.Reason

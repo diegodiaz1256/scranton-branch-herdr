@@ -108,6 +108,10 @@ func RunClock(c *herdr.Client, h *hive.Hive, clk Clock, pass func()) {
 	}
 }
 
+// Reexec: a long-lived sb process (the trigger listener) continues as the
+// new sb when one was installed over it; lock is its flock, kept across.
+func Reexec(lock *os.File) { reexec(lock) }
+
 // reexec: a new sb was installed over this one. Continue as the new one.
 func reexec(lock *os.File) {
 	exe, err := os.Readlink("/proc/self/exe")

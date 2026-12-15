@@ -128,6 +128,11 @@ type Office struct {
 	// `sb memory condense --off`). Condense has its settings.
 	MemoryCondense *bool     `json:"memory_condense,omitempty"`
 	Condense       *Condense `json:"condense,omitempty"`
+	// GracefulClose: closing the office (and stop-all) runs closing time
+	// first: every agent saves its work and ACKs (office/closing.go).
+	// ClosingTimeoutSecs: how long it waits for the ACKs (0: 300).
+	GracefulClose      bool `json:"graceful_close,omitempty"`
+	ClosingTimeoutSecs int  `json:"closing_timeout_secs,omitempty"`
 	// Spend caps and the runaway breaker (caps.go).
 	Caps
 	// Temps (automation.go).

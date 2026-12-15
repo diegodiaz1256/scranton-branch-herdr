@@ -45,6 +45,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "manage"]
 
 [[actions]]
+id = "closing-time"
+title = "Office: closing time (every agent saves its work and ACKs, then the office closes)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "closing-time"]
+
+[[actions]]
 id = "apply-update"
 title = "Office: apply the sb update (idle agents restart resumed, gateways and dashboards reload)"
 contexts = ["workspace", "pane"]

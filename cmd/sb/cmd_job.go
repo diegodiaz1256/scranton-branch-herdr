@@ -33,6 +33,11 @@ type job struct {
 	God     bool
 	Focus   bool // open: go to its orchestrator's pane
 	Close   bool // rename: close the office first
+	// close, stop-all: closing time first (Graceful), or never (Now); by
+	// default the office's graceful_close says. closing-time: a graceful
+	// close.
+	Graceful bool `json:",omitempty"`
+	Now      bool `json:",omitempty"`
 }
 
 // jobResult is its outcome: what happened, or why it did not.
@@ -61,8 +66,14 @@ func registerJobCmd() {
 
 func (j job) run(c *herdr.Client) (string, error) {
 	h := &hive.Hive{Root: j.Root}
+	graceful := !j.Now && (j.Graceful || office.GracefulByDefault(h))
 	switch j.Do {
+	case "closing-time":
+		return closingJob(c, h, false)
 	case "stop-all":
+		if graceful {
+			return closingJob(c, h, true)
+		}
 		stopped, err := office.StopAll(c, h)
 		if err != nil {
 			return "", fmt.Errorf("stop all: %w", err)
@@ -75,6 +86,9 @@ func (j job) run(c *herdr.Client) (string, error) {
 		}
 		return j.Agent + " fired, archived in " + dst, nil
 	case "close":
+		if graceful {
+			return closingJob(c, h, false)
+		}
 		stopped, err := office.CloseOffice(c, h)
 		if err != nil {
 			return "", fmt.Errorf("close %s: %w", h.Name(), err)

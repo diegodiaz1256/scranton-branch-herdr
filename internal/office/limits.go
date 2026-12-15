@@ -160,6 +160,10 @@ type CostInfo struct {
 	State  string
 	Until  time.Time // limited: until when
 	Reason string    // halted: why; limited: the notice
+	// Trip: the signal breaker's step in force ("steer: error storm: …"),
+	// "" when no signal holds (cost/signals.go); Trips: its last steps.
+	Trip  string
+	Trips []cost.Trip
 }
 
 // ManageCost is the COST column of Office: manage, for every agent of the
@@ -183,6 +187,10 @@ func ManageCost(h *hive.Hive, now time.Time) map[string]CostInfo {
 		case s.LimitedAt(now):
 			ci.State, ci.Until, ci.Reason = "limited", s.Limited.Until, s.Limited.Text
 		}
+		if t := s.LastTrip(); t != nil {
+			ci.Trip = t.Action + ": " + t.Why
+		}
+		ci.Trips = s.Trips
 		if l := limitLabel(s, now); l != "" {
 			ci.Cell = strings.TrimSpace(ci.Cell + " " + l)
 		}

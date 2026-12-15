@@ -123,6 +123,7 @@ type tuiModel struct {
 	ctx    pluginCtx
 	dash   bool
 	self   *selfBin // the running sb, to notice an update
+	trig   trigView // the Schedules view's Triggers section (otui_triggers.go)
 	reexec bool     // quit to run the updated sb in its place
 
 	ld      *loader
@@ -336,6 +337,10 @@ func (m *tuiModel) clampSel() {
 
 // moveSel moves the current view's selection by d.
 func (m *tuiModel) moveSel(d int) {
+	if m.nav == navSchedules && m.trig.on {
+		m.trig.sel = clampInt(m.trig.sel+d, 0, max(len(m.trig.list)-1, 0))
+		return
+	}
 	switch m.nav {
 	case navTasks:
 		m.taskRow[m.taskCol] += d
@@ -1418,6 +1423,7 @@ func (m *tuiModel) paletteItems() []menuItem {
 		}},
 		menuItem{"Runs and proposals waiting for you", "V", func(m *tuiModel) tea.Cmd { m.setNav(navSecrets); m.setVaultTab(vtRequests); return nil }},
 		menuItem{"Stop every agent", "x", func(m *tuiModel) tea.Cmd { return m.globalKey("x") }},
+		menuItem{"Closing time: agents save their work, then the office closes", "", func(m *tuiModel) tea.Cmd { return m.closingTime() }},
 		menuItem{"Keys and help", "?", func(m *tuiModel) tea.Cmd { m.modal = newText("Keys", helpText()); return nil }},
 		menuItem{"Quit", "q", func(m *tuiModel) tea.Cmd { return tea.Quit }},
 	)
@@ -1503,7 +1509,8 @@ func helpText() []string {
 		"                    v top / map / newest · on the map ←→↑↓ pick a concept, Enter its notes",
 		"  Connectors        n add · e edit · g grants · t test · d remove · v catalog",
 		"  Skills            n add · e agents · d remove · Enter read · R reload",
-		"  Schedules         n new · e edit · p pause or resume · r run now · d remove",
+		"  Schedules         n new · e edit · p pause or resume · r run now · d remove · v triggers",
+		"  Triggers (S v)    n new · p on or off · t test · d remove · ⏎ details · v schedules",
 		"",
 		"Secrets (V): v or ←→ switch Secrets · Runners · Requests · Grants; / searches",
 		"  Secrets           n add · e edit · r new value · w who · t test · u used by",

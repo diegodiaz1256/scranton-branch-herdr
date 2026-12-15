@@ -356,6 +356,70 @@ closed: an interval that passed meanwhile runs once when it opens, a calendar
 time or a one-off only if it is less than 6 hours late. A run is skipped while
 the previous one is still unread or its temp still works.
 
+### Triggers: work from outside
+
+A trigger turns something outside the office into a request to an agent
+(`--make message`, the default), a task card (`task`, the default for
+issues) or a temp for one job (`--to temp` or `temp:<agent>`). The text comes
+from a template filled with the payload's fields (`{{issue.title}}`,
+`{{_json}}` for all of it) and reaches the agent fenced as external data,
+from the sender `trigger`; answers go to god, like a schedule's.
+
+```sh
+sb trigger add webhook --to jim --template "Deploy {{service}} at {{sha}}"   # prints its URL (with a secret token)
+sb trigger add webhook --auth hmac            # X-SB-Signature: sha256=<hex HMAC-SHA256 of the body>
+sb trigger add webhook --auth github --make task   # GitHub's webhook secret (X-Hub-Signature-256)
+sb trigger add github --repo acme/app --label agent --to jim      # polled with gh every 2 min
+sb trigger add linear --label agent --team ENG                    # key in the vault: sb secret set LINEAR_API_KEY
+sb trigger add slack --to god                 # Socket Mode; tokens in the vault (below)
+sb trigger [list] | show <id> | on <id> | off <id> | rm <id> | test <id> [JSON] | history [<id>] | listen [ADDR]
+```
+
+- **Webhook**: `POST http://127.0.0.1:8787/hooks/<id>/<token>` (or
+  `/hooks/<id>` with a signature header). A wrong token or signature gets a
+  bare 401 and goes in the history; at most 20 fires a minute per trigger;
+  bodies up to 1 MiB; GitHub's `ping` is answered and fires nothing. The
+  listener binds to 127.0.0.1. To reach it from outside, run a tunnel to
+  that port (cloudflared, ngrok, `tailscale funnel`); sb opens none.
+  `sb trigger listen 0.0.0.0:8787` binds elsewhere (it warns).
+- **GitHub / Linear**: every open issue with the label fires once. When the
+  card it made changes status (or the agent answers the request it made), a
+  comment goes back to the issue ("task h-4 is now doing (jim)"). GitHub uses
+  your `gh` login, or a `GH_TOKEN` from the vault (`--key-secret NAME`).
+- **Slack**: create a Slack app with Socket Mode on, an app-level token
+  (`connections:write`) and a bot token (`app_mentions:read`, `im:history`,
+  `chat:write`), subscribe to `app_mention` and `message.im`, then
+  `sb secret set SLACK_APP_TOKEN` and `sb secret set SLACK_BOT_TOKEN`. A
+  mention or a DM goes to the trigger's agent, or to the one it starts with
+  (`jim: check the build`); the bot answers in the thread, and every reply of
+  that agent is posted to the same thread. `--channels C1,C2` limits it.
+
+The triggers, their tokens, what they fired and their history (last 200)
+live in the office's secrets folder, which no agent can read. Tokens for
+Slack, Linear and GitHub are read from the vault when used and never
+written elsewhere. One process per open office, `sb trigger serve` (under a
+lock), serves the webhooks, keeps the Slack sockets and polls; the router
+starts it while a trigger is on, it ends when the office closes, and it
+continues as the new sb after an update. In Office: manage, `S` then `v`
+shows the **Triggers** section: `n` new, `p` on/off, `t` test, `d` remove,
+Enter details and history. A paused office fires nothing (the history says
+so).
+
+### Closing time
+
+`sb office close --graceful` (or `sb stop-all --graceful`, the **Office:
+closing time** action, or *Closing time* in the dashboard's `:` menu) asks
+every running agent, by hive mail, to finish its step, commit its work in
+progress on its branch when it works in a worktree, write its state and
+next steps in `memory.md`, and answer `ACK` with `hive_reply`. Busy agents
+get it at their next step, idle ones are woken. sb waits for every ACK
+(an agent whose pane went away is not waited for), at most
+`closing_timeout_secs` (default 300; `--timeout 2m`), printing or toasting
+the progress, then closes. `sb office close --cancel` stops a closing time
+that waits and tells the agents to go on. `sb office graceful on` (or
+*Graceful close* in the office settings) makes it the default for close and
+stop-all; `--now` skips it.
+
 ### Pause, and changing your mind
 
 `sb pause` (or `P` in Office: manage, or the **Office: pause** action) pauses
@@ -440,7 +504,7 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 | 8 Memory | the shared memory with a search box. With the box empty it opens on **Top**: the concepts the office knows most about (names that recur across agents' `memory.md`, what they remembered and `research/`) and the memories that tie the most of them together, pinned ones first. **Map** is the same knowledge as a graph: concepts linked when they share a note (braille lines), agents (◆) and documents (▪) beside what they mention, the picked concept's links and who knows it in a card. **Newest** is the newest remembered items. A search lists its results; each shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why); on the map the concepts it names turn green | / search · Enter read · v Top / Map / Newest · on the map ←→↑↓ pick a concept (or click it), Enter its notes and related concepts · n remember something |
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
-| S Schedules | what runs when: next run, rule, who gets it; the selected one in full, and the temps at work | n new · e edit · p pause/resume · r run now · d remove · Enter details |
+| S Schedules | what runs when: next run, rule, who gets it; the selected one in full, and the temps at work. `v` switches to the Triggers section: each trigger, its last result, the history | n new · e edit · p pause/resume · r run now · d remove · Enter details · v triggers (there: n new · p on/off · t test · d remove) |
 | V Secrets | the vault in four sections (v or ←→ switch, / searches each): **Secrets** (state `set` / `NO VALUE` / reference, who may use it, the runners that use it; never a value), **Runners** (on/off, usable or why not, approval, secrets, last run), **Requests** (runs and proposals waiting for you, with what changed since your last yes, then the vault's history from the office log) and **Grants** (what you approved, per agent and runner, current or stale). The badge counts what waits for you, else secrets with no value | Secrets: n add · e edit (name, note, agents) · r new value · w who (tick agents) · t test (resolves? how long; never the value) · u used by · y copy the name · R rename · D copy to another office · I import a .env · d remove. Runners: n add · e edit · r run now · A run as an agent · p switch off/on · m approval · s secrets (tick them) · h history · R rename · C duplicate · d remove. Requests: y approve (a proposal: review and add) · a always · n decline · e edit a proposal and add it. Grants: d revoke · D all of the agent · r all for the runner. Anywhere: L lock every runner · X export the metadata · F the secret folder |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
@@ -1016,6 +1080,14 @@ the last good settings stay in force and `sb limits` says so):
 | `runaway_repeat` | 8 | The same tool call with the same input N times in a row steers; 2N halts. Negative: off |
 | `runaway_tool_calls` | 0 (off) | N tool calls without progress (no file written, no hive message, no human prompt) steers; 2N halts |
 | `limit_wait_secs` | 900 / 120 | How long a limit without a reset time pauses nudges (usage limit / 429 or overload) |
+| `error_storm` | 5 | N API errors (not usage limits: transcript error records and `StopFailure` hooks) within `error_window_secs` (300) trip the signal breaker. Negative: off |
+| `token_velocity_per_min` | 0 (off) | More work tokens a minute than this (over the last 5 minutes) trips it |
+| `no_progress_mins` | 0 (off) | This long without a file written, a hive message or a human prompt while spending trips it; a newer file in the agent's folder or worktree (a shell wrote it) counts as progress |
+| `breaker_ladder` | `steer` | How far a signal trip climbs, one step per `ladder_step_secs` (120) while it holds: `steer` (warn, then a note in the turn), `halt` (then a halt, as a cap) or `stop` (then the router closes its pane) |
+
+Every step of a signal trip is logged (`breaker-trip`), toasted, kept per
+agent and shown at the bottom of Cost / Limits and in `sb limits`; a signal
+that clears resets the ladder, and `sb limits reset` clears it too.
 
 `sb limits` lists the caps and each agent's spend today and state.
 

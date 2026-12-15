@@ -399,6 +399,8 @@ func (m *tuiModel) openSettings() {
 		toggleField("God: fire", pw.Fire, "fire an agent (its folder is archived)"),
 		toggleField("God: folders", pw.Folders, "change an agent's folder and the folders it may write in"),
 		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
+		withHint(selectField("Breaker ladder", []string{"steer", "halt", "stop"}, orDefaultStr(o.BreakerLadder, "steer")), "a breaker signal (error storm, token velocity, no progress) warns, steers, then halts or stops the agent"),
+		toggleField("Graceful close", o.GracefulClose, "closing and stop-all run closing time first: agents save their work and ACK"),
 	}, func(m *tuiModel, v []string) tea.Cmd {
 		project := o.Project
 		if strings.TrimSpace(v[0]) == "" {
@@ -431,6 +433,7 @@ func (m *tuiModel) openSettings() {
 		p := hive.GodPowers{Start: v[4] == "y", Edit: v[5] == "y", Pause: v[6] == "y", Fire: v[7] == "y", Folders: v[8] == "y", Perms: v[9] == "y"}
 		return m.saveOffice("office settings saved", func(o *hive.Office) {
 			o.Project, o.AutoApproveHires, o.CostCapUSD, o.OfficeCapUSD = project, auto, caps[0], caps[1]
+			o.BreakerLadder, o.GracefulClose = v[10], v[11] == "y"
 			if p != o.Powers() {
 				o.GodPowers = &p
 			}

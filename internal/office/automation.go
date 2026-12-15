@@ -35,7 +35,15 @@ func automate(c *herdr.Client, h *hive.Hive, sbBin string, live map[string]herdr
 	}
 	RunDue(c, h, sbBin, live, now)
 	EnsureClock(c, h, sbBin)
+	if TriggerStarter != nil {
+		TriggerStarter(c, h, sbBin)
+	}
 }
+
+// TriggerStarter starts the office's trigger listener (`sb trigger serve`,
+// internal/trigger) when it has triggers on and none runs; set by the
+// binary (this package cannot import that one).
+var TriggerStarter func(c *herdr.Client, h *hive.Hive, sbBin string)
 
 // taskRequest is agents/<id>/task-requests/*.json: cancel a card or a
 // request, or replace it.

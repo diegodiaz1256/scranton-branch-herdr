@@ -23,7 +23,7 @@ func registerAgentCmds() {
 	register("orchestrator", "start the orchestrator (god) agent", cmdOrchestrator)
 	register("sandbox", "show which OS sandbox agents would get here", cmdSandbox)
 	register("fire", "fire an agent: close its pane, archive its folder (sb fire <name> [--remove-worktree [--force]])", cmdFire)
-	register("stop-all", "stop every agent of the office; folders, mail and memory stay", cmdStopAll)
+	register("stop-all", "stop every agent of the office; folders, mail and memory stay (--graceful: closing time first)", cmdStopAll)
 }
 
 // openHive opens the hive of the office this command is for (officeRoot).
@@ -393,12 +393,16 @@ func cmdFire(args []string) error {
 }
 
 func cmdStopAll(args []string) error {
-	if len(args) != 0 {
-		return errors.New("usage: sb stop-all")
+	mode, rest, err := parseClose("stop-all", args)
+	if err != nil || len(rest) != 0 {
+		return errors.New("usage: sb stop-all [--graceful|--now] [--timeout 5m]")
 	}
 	c, h, err := openHive()
 	if err != nil {
 		return err
+	}
+	if mode.gracefulFor(h) {
+		return gracefulClose(c, h, mode.timeout, true)
 	}
 	stopped, err := office.StopAll(c, h)
 	if err != nil {

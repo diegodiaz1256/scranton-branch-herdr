@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"scranton-branch-herdr/internal/cost"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/memory"
@@ -79,6 +80,17 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	tasks := currentTasks(h)
 	for _, name := range h.Members() {
 		a, ok := live[name]
+		if ok && h.CanRoute() && a.PaneID != "" {
+			// The top of a "stop" breaker ladder (cost/signals.go): the
+			// agent was halted, now its pane closes.
+			if why, stop := cost.TakeStop(h, name); stop {
+				MarkStopped(h, name)
+				_ = c.PaneClose(a.PaneID)
+				h.Log(map[string]any{"kind": "breaker-stop", "agent": name, "reason": why})
+				_ = c.Notify(name+" stopped by the office breaker", why)
+				continue
+			}
+		}
 		if !ok {
 			if startForMail(h, name) {
 				rep.Woken = append(rep.Woken, name)

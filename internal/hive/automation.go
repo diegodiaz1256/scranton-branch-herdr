@@ -40,10 +40,20 @@ func (a Automation) QuotaOf(agent string) int {
 // the orchestrator.
 const Scheduler = "scheduler"
 
+// Trigger is the sender of what an inbound trigger (webhook, Slack,
+// GitHub, Linear) asks for. An answer to one goes to the orchestrator; sb
+// also reads it from the sender's outbox/.sent (a Slack thread gets it).
+const Trigger = "trigger"
+
+// ClosingTime is the sender of the closing-time brief. An answer to it (the
+// agent's ACK) is filed by the router and delivered to nobody: sb reads it
+// from the agent's outbox/.sent.
+const ClosingTime = "closing-time"
+
 // Reserved: names that are addresses or senders, never agents.
 func Reserved(name string) bool {
 	switch name {
-	case "human", "broadcast", "system", Scheduler:
+	case "human", "broadcast", "system", Scheduler, Trigger, ClosingTime:
 		return true
 	}
 	return false

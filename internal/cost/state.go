@@ -55,6 +55,18 @@ type State struct {
 	LiftOffice float64 `json:"lift_office,omitempty"`
 
 	Limited *LimitState `json:"limited,omitempty"`
+
+	// The signal arms (signals.go): recent API errors, work-token samples,
+	// the last progress, the ladder and its last steps.
+	Errors       []time.Time `json:"errors,omitempty"`
+	Samples      []Sample    `json:"samples,omitempty"`
+	LastProgress time.Time   `json:"last_progress,omitempty"`
+	LastScan     time.Time   `json:"last_scan,omitempty"`
+	Signal       string      `json:"signal,omitempty"`
+	Level        int         `json:"level,omitempty"`
+	LevelAt      time.Time   `json:"level_at,omitempty"`
+	StopReq      bool        `json:"stop_req,omitempty"`
+	Trips        []Trip      `json:"trips,omitempty"`
 }
 
 func stateDir(h *hive.Hive) string { return filepath.Join(h.Root, ".cost") }

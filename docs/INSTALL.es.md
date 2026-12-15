@@ -269,6 +269,48 @@ pregunta en *Requests* de la vista Secrets (`y` ejecutar, `a` siempre para ese a
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
+### Disparadores (webhooks, Slack, GitHub, Linear)
+
+Un disparador convierte algo de fuera en una petición a un agente, una
+tarjeta de tareas o un temporal. El texto externo llega marcado como datos
+de fuera, no como órdenes.
+
+```sh
+sb trigger add webhook --to jim       # imprime la URL con su token secreto
+sb trigger add webhook --auth github --make task   # firma X-Hub-Signature-256
+sb trigger add github --repo acme/app --label agent --to jim   # con gh, cada 2 min
+sb secret set LINEAR_API_KEY && sb trigger add linear --label agent
+sb secret set SLACK_APP_TOKEN && sb secret set SLACK_BOT_TOKEN && sb trigger add slack
+sb trigger list | history | test <id> | off <id>
+```
+
+El servidor de webhooks escucha solo en `127.0.0.1:8787`. Para recibir
+llamadas de fuera usa un túnel a ese puerto (cloudflared, ngrok,
+`tailscale funnel`). Los tokens de Slack y Linear se leen del almacén de
+secretos; los disparadores y su historial viven en la carpeta `secrets/`,
+que ningún agente lee. En el panel: `S` y luego `v`.
+
+### Hora de cerrar
+
+`sb office close --graceful` (o la acción **Office: closing time**) pide a
+cada agente que guarde su trabajo (commit en su rama si trabaja en un
+worktree), apunte en `memory.md` dónde lo deja y conteste ACK; cierra
+cuando todos contestan o a los 5 minutos. `sb office graceful on` lo hace
+por defecto; `--now` cierra sin esperar.
+
+### Disyuntor por señales
+
+Además de los topes de gasto, el disyuntor vigila tormentas de errores de
+la API, la velocidad de tokens y el tiempo sin progreso:
+
+```sh
+sb limits set token_velocity_per_min 20000
+sb limits set no_progress_mins 20
+sb limits set breaker_ladder halt      # steer (por defecto), halt o stop
+```
+
+Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
+
 ## Cambiar el nombre de una oficina
 
 ```sh
