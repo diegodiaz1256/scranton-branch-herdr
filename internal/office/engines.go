@@ -106,6 +106,60 @@ func installCodex(h *hive.Hive, name, sbBin string, env map[string]string) (stri
 	return home, hive.WriteNoFollow(h.Root, filepath.Join(home, "config.toml"), []byte(b.String()), 0o600)
 }
 
+// installPi writes the agent's own pi folder (PI_CODING_AGENT_DIR) and
+// returns it: sb's tools and the agent's connectors in mcp.json (pi speaks
+// MCP since 0.99), the human's pi login linked (a token pi refreshes stays
+// fresh for both), their default provider, model and custom models copied.
+// The human's own ~/.pi is never changed.
+func installPi(h *hive.Hive, name, sbBin string, env map[string]string) (string, error) {
+	home := filepath.Join(h.AgentDir(name), ".pi-agent")
+	if err := hive.SafeDir(h.Root, home, true); err != nil {
+		return "", err
+	}
+	user, _ := os.UserHomeDir()
+	userPi := filepath.Join(user, ".pi", "agent")
+	if v := os.Getenv("PI_CODING_AGENT_DIR"); v != "" && !strings.HasPrefix(v, h.Root+string(filepath.Separator)) {
+		userPi = v
+	}
+	if _, err := os.Stat(filepath.Join(userPi, "auth.json")); err == nil {
+		_ = os.Remove(filepath.Join(home, "auth.json"))
+		_ = os.Symlink(filepath.Join(userPi, "auth.json"), filepath.Join(home, "auth.json"))
+	}
+	for _, f := range []string{"settings.json", "models.json", "models-store.json"} {
+		if b, err := os.ReadFile(filepath.Join(userPi, f)); err == nil {
+			if err := hive.WriteNoFollow(h.Root, filepath.Join(home, f), b, 0o600); err != nil {
+				return "", err
+			}
+		}
+	}
+	servers := mcpServersFor(h, name, sbBin, env)
+	for id, v := range servers {
+		s, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id == "sb" {
+			s["exposure"] = "direct" // the hive's tools in plain sight
+			s["description"] = "Scranton Branch office: mail with the other agents, the roster, shared memory"
+			continue
+		}
+		// A connector's tools are found with tool_search and then called like
+		// any tool: pi's default (codemode) needs the model to write a script,
+		// which many models served through a compatible endpoint get wrong.
+		s["exposure"] = "deferred"
+		s["description"] = "Connector " + id + ": the office's " + id + " tools"
+	}
+	b, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	// 0600: a remote connector's headers may hold its token.
+	if err := hive.WriteNoFollow(h.Root, filepath.Join(home, "mcp.json"), append(b, '\n'), 0o600); err != nil {
+		return "", err
+	}
+	return home, nil
+}
+
 // installGemini writes the agent's Gemini system settings; their path.
 func installGemini(h *hive.Hive, name, sbBin string, env map[string]string) (string, error) {
 	dir := filepath.Join(h.AgentDir(name), ".gemini-hive")
@@ -175,6 +229,12 @@ func engineBridge(h *hive.Hive, kind, name, sbBin string, env map[string]string)
 			args = append(args, "--dangerously-bypass-hook-trust")
 		}
 		return map[string]string{"CODEX_HOME": home, "CODEX_NON_INTERACTIVE": "1"}, args, nil
+	case "pi":
+		home, err := installPi(h, name, sbBin, env)
+		if err != nil {
+			return nil, nil, err
+		}
+		return map[string]string{"PI_CODING_AGENT_DIR": home}, nil, nil
 	case "gemini":
 		p, err := installGemini(h, name, sbBin, env)
 		if err != nil {

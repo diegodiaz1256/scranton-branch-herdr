@@ -99,7 +99,8 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 			}},
 		{Name: "agent_edit", Description: "Change an agent. Give only what changes. An idle agent restarts with it, a busy one gets it at its next start. Its folders and permission mode need their own powers; its sandbox only the human changes.",
 			InputSchema: mcp.Obj([]string{"name"}, map[string]any{"name": mcp.Str("the agent's name"),
-				"role": mcp.Str("what it does"), "goal": mcp.Str("its standing goal"), "instructions": mcp.Str("how it should work (replaces the current ones)"),
+				"display": mcp.Str("the name shown for it (sidebar, tabs); its real name, the one mail goes to, stays. Empty: its real name again"),
+				"role":    mcp.Str("what it does"), "goal": mcp.Str("its standing goal"), "instructions": mcp.Str("how it should work (replaces the current ones)"),
 				"engine": mcp.Str("claude, codex, gemini... (a new session)"), "model": mcp.Str("model id or alias"), "effort": mcp.Str("low, medium, high, xhigh, max"),
 				"permissions": mcp.Str("auto, manual, acceptEdits or never"), "folders": mcp.Str("other folders it may write in, comma separated (replaces them)"),
 				"cwd": mcp.Str("its folder (a new session)")}),
@@ -122,6 +123,7 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 					}
 					return false
 				}
+				set("display", &e.Display)
 				set("role", &e.Role)
 				set("goal", &e.Goal)
 				set("instructions", &e.Instructions)
@@ -147,6 +149,25 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 				}
 				logged("edit", n)
 				return msg, nil
+			}},
+		{Name: "agent_order", Description: "The order agents are listed in, and their Alt+1..9 keys: the names given come first, in that order, the rest after them.",
+			InputSchema: mcp.Obj([]string{"names"}, map[string]any{"names": mcp.Str("agent names, comma separated, first first")}),
+			Handler: func(a map[string]any) (string, error) {
+				if err := may("edit", func(p hive.GodPowers) bool { return p.Edit }); err != nil {
+					return "", err
+				}
+				var names []string
+				for _, n := range strings.Split(str(a, "names"), ",") {
+					if n = strings.TrimSpace(n); n != "" {
+						names = append(names, n)
+					}
+				}
+				order, err := office.SetOrder(h, names)
+				if err != nil {
+					return "", err
+				}
+				logged("order", strings.Join(order, " "))
+				return "order: " + strings.Join(order, ", "), nil
 			}},
 		{Name: "office_pause", Description: "Pause or resume one agent, or the whole office (no nudges, schedules or temps; the human's chat still goes through).",
 			InputSchema: mcp.Obj([]string{"on"}, map[string]any{"name": mcp.Str("the agent (leave out: the whole office)"), "on": map[string]any{"type": "boolean", "description": "true pauses, false resumes"}}),

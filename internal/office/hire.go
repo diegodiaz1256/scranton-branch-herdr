@@ -60,7 +60,7 @@ var ErrNoSandbox = errors.New("no OS sandbox available")
 // controlFiles inside each agent's hive folder: what configures its CLI,
 // its hooks and its guard (toolGuard.ts AGENT_CONTROL_FILES + sb's own).
 var controlFiles = []string{"settings.json", "mcp.json", "guard.json", "role.json", "identity.md", "sandbox.sb",
-	".codex/config.toml", ".gemini-hive", ".pi-agent/extensions", ".pi-agent/extensions.json",
+	".codex/config.toml", ".gemini-hive", ".pi-agent/extensions", ".pi-agent/extensions.json", ".pi-agent/mcp.json", ".pi-agent/settings.json", ".pi-agent/models.json", ".pi-agent/trust.json",
 	".opencode/plugin", ".opencode/plugins", ".opencode/opencode.json"}
 
 // ControlPatterns: every agent's controls (`*` = any agent), the hive's bin/
