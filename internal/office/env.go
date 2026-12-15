@@ -182,6 +182,9 @@ func SetEnv(h *hive.Hive, name, value string, agents []string) error {
 			return fmt.Errorf("bad agent name %q", hive.Clean(a, 40))
 		}
 	}
+	if _, secret := SecretByName(h, name); secret && value != "" {
+		return fmt.Errorf("%s is a secret (sb secret): a plain variable of that name would put it in every agent's environment", name)
+	}
 	vs := slices.DeleteFunc(LoadEnv(h), func(v EnvVar) bool { return v.Name == name })
 	if value != "" {
 		vs = append(vs, EnvVar{Name: name, Value: value, Agents: agents})
@@ -193,8 +196,12 @@ func SetEnv(h *hive.Hive, name, value string, agents []string) error {
 // stored (references unresolved).
 func AgentEnv(h *hive.Hive, name, kind, model string) map[string]string {
 	out := map[string]string{}
+	secret := map[string]bool{} // never, even if env.json was edited by hand
+	for _, s := range LoadSecrets(h) {
+		secret[s.Name] = true
+	}
 	for _, v := range LoadEnv(h) {
-		if (len(v.Agents) == 0 || slices.Contains(v.Agents, name)) && !reservedEnv(v.Name) {
+		if (len(v.Agents) == 0 || slices.Contains(v.Agents, name)) && !reservedEnv(v.Name) && !secret[v.Name] {
 			out[v.Name] = v.Value
 		}
 	}

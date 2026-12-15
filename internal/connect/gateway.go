@@ -131,6 +131,11 @@ func (g *Gateway) handle(conn net.Conn) {
 		refuse("unknown or revoked token")
 		return
 	}
+	if hi.Connector == office.RunnersID {
+		writeLine(conn, map[string]any{"ok": true})
+		g.serveRunners(agent, r, conn)
+		return
+	}
 	all, err := office.LoadConnectors(g.H)
 	if err != nil {
 		refuse("cannot read the office's connectors")

@@ -175,6 +175,36 @@ siempre (las webs en el navegador).
 - Sin ratón: selecciona la ruta y elige *Office: open a deliverable link*
   en la paleta de comandos, o ejecuta `sb open <enlace|ruta>`.
 
+### Secretos y runners
+
+Los agentes pueden USAR un secreto sin VERLO nunca. En el panel: `,` →
+*Secrets & runners*. Un secreto es un valor que escribes una vez (se guarda
+0600 en la carpeta `secrets/`, que ningún agente puede leer) o una
+referencia de 1Password `op://bóveda/elemento/campo` (se lee con `op` al
+usarla). No se vuelve a mostrar y nunca entra en el entorno, los archivos,
+el prompt ni la salida de un agente.
+
+Un **runner** es un comando tuyo (tests contra una base de datos, una
+migración, un despliegue) con los secretos que recibe. El agente lo pide
+por su nombre (`runner_run`); no puede cambiar el comando ni añadir
+argumentos. Se ejecuta en la carpeta del agente, dentro de un sandbox como
+el suyo, con los secretos solo en el entorno de ese proceso, y la salida
+vuelve con cada secreto tapado (`***`, también en base64, URL y JSON).
+
+```sh
+sb secret set STRIPE_KEY            # el valor por la entrada estándar, sin eco
+sb runner add deploy --secret STRIPE_KEY -- ./deploy.sh
+sb runner asks                      # lo que espera tu respuesta
+sb runner approve run-…             # o deny
+```
+
+Por defecto (`on-change`) te pregunta otra vez si el agente cambió archivos
+desde la última vez que lo permitiste: aparece un aviso de herdr y la
+pregunta en *Secrets & runners* (`y` ejecutar, `a` siempre para ese agente,
+`n` no). Un agente también puede **proponer** un runner (`runner_propose`):
+tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
+secretos que falten; el agente solo sabe si dijiste que sí o que no.
+
 ## Traer tus oficinas del otro equipo
 
 En el equipo viejo:

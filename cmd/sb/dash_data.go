@@ -31,16 +31,7 @@ type logMsg struct {
 // readLogMsgs returns the routed messages in the last 256 KiB of log.jsonl,
 // oldest first.
 func readLogMsgs(h *hive.Hive) []logMsg {
-	f, err := os.Open(filepath.Join(h.Root, "log.jsonl"))
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	const tail = 256 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > tail {
-		_, _ = f.Seek(st.Size()-tail, io.SeekStart)
-	}
-	b, _ := io.ReadAll(io.LimitReader(f, tail))
+	b := logTail(h)
 	var out []logMsg
 	for _, line := range bytes.Split(b, []byte{'\n'}) {
 		var e struct {
@@ -188,6 +179,7 @@ func loadNow(h *hive.Hive, members []string, msgs []logMsg, max int) (map[string
 			feed = append(feed, it)
 		}
 	}
+	feed = append(feed, readLogRuns(h)...)
 	for i := range msgs {
 		m := &msgs[i]
 		if n, ok := now[m.From]; ok {
@@ -484,4 +476,57 @@ func humanSize(n int64) string {
 		return fmt.Sprintf("%.1fK", float64(n)/1024)
 	}
 	return fmt.Sprintf("%.1fM", float64(n)/(1<<20))
+}
+
+// logTail is the last 256 KiB of log.jsonl.
+func logTail(h *hive.Hive) []byte {
+	f, err := os.Open(filepath.Join(h.Root, "log.jsonl"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	const tail = 256 << 10
+	if st, err := f.Stat(); err == nil && st.Size() > tail {
+		_, _ = f.Seek(st.Size()-tail, io.SeekStart)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, tail))
+	return b
+}
+
+// readLogRuns: the runner events in log.jsonl (written by the gateway and
+// the human's side, never by an agent), for the Activity feed. Never a
+// secret: who, which runner, exit code, duration.
+func readLogRuns(h *hive.Hive) []feedItem {
+	var out []feedItem
+	for _, line := range bytes.Split(logTail(h), []byte{'\n'}) {
+		if !bytes.Contains(line, []byte(`"kind":"runner`)) {
+			continue
+		}
+		var e struct {
+			Kind, Ts, Agent, Runner, Sandbox string
+			Exit                             int
+			Ms                               int64
+			Allow                            bool
+		}
+		if json.Unmarshal(line, &e) != nil {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339Nano, e.Ts)
+		it := feedItem{At: at, Agent: hive.Clean(e.Agent, 32), Kind: "runner"}
+		r := hive.Clean(e.Runner, 40)
+		switch e.Kind {
+		case "runner":
+			it.Detail = fmt.Sprintf("ran runner %s: exit %d in %s (sandbox %s)", r, e.Exit, shortDur(time.Duration(e.Ms)*time.Millisecond), orDefaultStr(e.Sandbox, "none"))
+		case "runner-asked":
+			it.Detail = "asks you to approve runner " + r
+		case "runner-proposed":
+			it.Detail = "proposes runner " + r
+		case "runner-answer", "runner-proposal":
+			it.Detail = map[bool]string{true: "you approved runner ", false: "you declined runner "}[e.Allow] + r
+		default:
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }

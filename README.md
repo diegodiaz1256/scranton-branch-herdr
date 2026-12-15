@@ -83,6 +83,7 @@ read, and never shown again; a value can also be `env:NAME` or
 model names one (`openai/gpt-5`), else every key. Setup → Variables: the
 office's environment variables (not secret), for every agent or the ones you
 list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
+Secrets an agent may use but never see: Setup → Secrets & runners (below).
 
 **Your shell's environment.** herdr inherits the shell it was started from,
 every export of `~/.zshrc` included. Agents do not: they get the system's
@@ -649,6 +650,60 @@ sb connectors test gh · show gh · list · log · remove gh
   256 KB and masked; the log keeps who, what, method, path and status.
 - **Test** starts the server (or calls the API) with its keys in sb's own
   process and saves the result: the list shows reachable or failing.
+
+## Secrets and runners
+
+The environment vault of Scranton Branch (`envVault.ts`): agents can USE a
+secret but never SEE it. A secret is a value you type once (stored 0600 in
+`secrets/<office>/vault-values.json`, a folder every sandbox hides) or a
+1Password reference `op://vault/item/field` (read with `op` when used,
+never stored). It is never shown again (lists say `set · last changed …`),
+and it never goes in an agent's environment, files, prompt or output.
+
+A **runner** is a command you define (tests against a database, a
+migration, a deploy) with the secrets it gets. An agent asks for it by name
+with sb's MCP tool `runner_run {name}`; it cannot change the command, add
+arguments or read the environment. The office's gateway runs it in the
+agent's own folder, inside a sandbox like the agent's (bubblewrap or
+Seatbelt: it writes only where the agent may, and every office's secrets,
+your keys and cloud logins and herdr's sockets are hidden), with the
+secrets in that process's environment only. The output comes back with
+every secret masked (raw, base64, URL- and JSON-encoded), capped at 200 KB,
+and the run is logged in Activity (who, which, exit code, duration; never a
+value).
+
+```sh
+sb secret set STRIPE_KEY [--agent jim]...      # the value from stdin, never argv (no echo on a terminal)
+sb secret set DATABASE_URL --op                # stdin: op://Dev/db/url
+sb secret list · rm NAME
+sb runner add deploy --secret STRIPE_KEY [--approval always|on-change|never] [--timeout 600] -- ./deploy.sh
+sb runner list · rm NAME · run NAME [--agent jim]
+sb runner asks · approve ID [--always] · deny ID
+```
+
+- **Approval.** `on-change` (the default) asks you again whenever the
+  agent's folder changed since you last allowed it: a fingerprint of every
+  file's path, size, mtime, ctime and inode (no agent can set a ctime back;
+  inside `.git` only config, hooks, info and HEAD count, and no git runs on
+  the agent's repository). `always` asks every time, `never` never.
+  The question shows up as a herdr toast and in Setup → Secrets & runners
+  (`WAITING …`, with the command and the start of the script it runs):
+  `y` runs it, `a` allows it for that agent until the runner changes, `n`
+  declines. The agent's call waits 45 s for you; after that it is told the
+  answer will come to its inbox, and calls again.
+- **Proposals.** When a task needs a secret no runner provides, an agent
+  calls `runner_propose {name, command, secrets_needed, why}`. Nothing
+  changes until you review it in Setup → Secrets & runners: edit the
+  command, the secrets or the approval, and type the value of any secret
+  that does not exist yet (masked; the agent hears only yes or no). From the
+  shell: `sb runner asks`, `sb secret set` the missing ones, then
+  `sb runner approve ID`.
+- **Scope.** `--agent` limits a secret to some agents: their runners may use
+  it, the others' may not. `runner_list` shows an agent the runners and the
+  secret names it may use, never a value.
+- **Run now** (Setup) and `sb runner run NAME` run it for you, in the
+  office's project folder, without a sandbox; `--agent jim` runs it as jim
+  would.
 
 ## Skills
 

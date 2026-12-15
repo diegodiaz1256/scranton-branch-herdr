@@ -219,6 +219,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 		"Hive mail: handle it oldest first, one step per message. If two messages are about the same thing, the later one wins; a cancel never reverts finished or approved work without asking.",
 		"Write in the language of whoever wrote to you. A summary in this terminal is one line.",
 		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request, temp_request (a temp for one job), archive_request, schedule, task_cancel (also replaces)", false: ", task_cancel"}[r.Orchestrator]+".",
+		"SECRETS: you never see the human's secrets (API keys, passwords, database URLs); never look for, print or ask for one. A command that needs one is a RUNNER: runner_list shows them, runner_run(name) runs one in your folder and returns its output with secrets masked as ***; if none fits, runner_propose(name, command, secrets_needed, why) and the human decides.",
 		"YOUR HIVE FOLDER: "+dir+" (memory.md is yours). Never write into another agent's folder. Protocol details, only if needed: "+filepath.Join(h.Root, "PROTOCOL.md")+".",
 		"DELIVERABLE LINKS: when you hand the human a file (in "+filepath.Join(h.Root, "research")+" or your hive folder), print its link, the path from "+h.Root+" after "+h.DeliverableURL("")+", e.g. "+h.DeliverableURL("research/2026-01-31-topic/report.md")+". A Ctrl+click on it opens the office's Deliverables view on that file.")
 	if fence != "" {

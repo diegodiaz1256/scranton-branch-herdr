@@ -81,16 +81,19 @@ func Bridge(h *hive.Hive, agent, id string, in io.Reader, out io.Writer) error {
 }
 
 // dial connects and presents the token; one wake-up when nobody listens.
-func (b *bridge) dial() (net.Conn, *bufio.Reader, error) {
-	tok, err := os.ReadFile(office.AgentTokenPath(b.h, b.agent))
+func (b *bridge) dial() (net.Conn, *bufio.Reader, error) { return dialGateway(b.h, b.agent, b.id) }
+
+// dialGateway connects to the office's gateway as agent, for connector id.
+func dialGateway(h *hive.Hive, agent, id string) (net.Conn, *bufio.Reader, error) {
+	tok, err := os.ReadFile(office.AgentTokenPath(h, agent))
 	if err != nil {
-		return nil, nil, fmt.Errorf("no gateway token for %s (restart the agent): %v", b.agent, err)
+		return nil, nil, fmt.Errorf("no gateway token for %s (restart the agent): %v", agent, err)
 	}
-	conn, err := net.DialTimeout("unix", office.GatewaySocket(b.h), 3*time.Second)
+	conn, err := net.DialTimeout("unix", office.GatewaySocket(h), 3*time.Second)
 	if err != nil && WakeGateway != nil {
-		WakeGateway(b.h)
+		WakeGateway(h)
 		for i := 0; i < 50 && err != nil; i++ {
-			if conn, err = net.DialTimeout("unix", office.GatewaySocket(b.h), 3*time.Second); err != nil {
+			if conn, err = net.DialTimeout("unix", office.GatewaySocket(h), 3*time.Second); err != nil {
 				time.Sleep(100 * time.Millisecond)
 			}
 		}
@@ -99,7 +102,7 @@ func (b *bridge) dial() (net.Conn, *bufio.Reader, error) {
 		return nil, nil, fmt.Errorf("the office's MCP gateway is not running (sb connectors sync starts it): %v", err)
 	}
 	cwd, _ := os.Getwd()
-	writeLine(conn, hello{Token: strings.TrimSpace(string(tok)), Connector: b.id, Cwd: cwd})
+	writeLine(conn, hello{Token: strings.TrimSpace(string(tok)), Connector: id, Cwd: cwd})
 	r := bufio.NewReaderSize(conn, 64<<10)
 	_ = conn.SetReadDeadline(time.Now().Add(75 * time.Second)) // op read may ask the human
 	line, err := r.ReadBytes('\n')

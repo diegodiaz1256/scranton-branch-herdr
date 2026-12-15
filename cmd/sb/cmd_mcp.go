@@ -175,13 +175,14 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				return "Hire request processed; the answer ([hired] or [hire refused]) is in your inbox now.", nil
 			}})
 	}
+	tools = append(tools, runnerTools(h, self)...)
 	more := automationTools(c, h, self, isGod) // temps, schedules, task changes
 	if isGod {
 		more = append(more, manageTools(c, h, self)...) // mcp_manage.go
 	}
 	tools = append(tools, more...)
 	srv := &mcp.Server{Name: "sb", Version: version, Tools: tools,
-		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*)" + map[bool]string{true: ", hiring (hire_request)", false: ""}[isGod] + toolNames(more) + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
+		Instructions: "Scranton Branch hive for herdr: mail between agents (hive_*), the live roster, shared memory (memory_*), runners with secrets you never see (runner_*)" + map[bool]string{true: ", hiring (hire_request)", false: ""}[isGod] + toolNames(more) + ". Protocol: " + filepath.Join(h.Root, "PROTOCOL.md")}
 	if isGod {
 		srv.Tools = append(srv.Tools, mcp.Tool{Name: "human_permission", Description: "Ask the human whether a worker may do what it is waiting for (a [permission] message names the id). sb shows the question and takes the answer itself: you do not decide, summarize or answer it. Call it at once; it returns when they answered.",
 			InputSchema: mcp.Obj([]string{"id"}, map[string]any{"id": mcp.Str("the request's id, perm-...")}),

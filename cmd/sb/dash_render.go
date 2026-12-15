@@ -245,6 +245,8 @@ func kindMark(k string) string {
 		return "✉ mail"
 	case "start":
 		return "○ start"
+	case "runner":
+		return "⚙ runner"
 	}
 	return k
 }

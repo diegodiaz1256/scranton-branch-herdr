@@ -84,6 +84,10 @@ func installCodex(h *hive.Hive, name, sbBin string, env map[string]string) (stri
 		}
 		cmd, _ := s["command"].(string)
 		fmt.Fprintf(&b, "\n[mcp_servers.%s]\ncommand = %s\n", tomlStr(id), tomlStr(cmd))
+		if id == "sb" {
+			// runner_run waits for the run (up to an hour) and the human's approval.
+			b.WriteString("tool_timeout_sec = 3800\n")
+		}
 		if args, ok := s["args"].([]string); ok {
 			q := make([]string, len(args))
 			for i, a := range args {
