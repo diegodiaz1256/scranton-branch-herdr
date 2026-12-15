@@ -177,11 +177,12 @@ siempre (las webs en el navegador).
 
 ### Secretos y runners
 
-Los agentes pueden USAR un secreto sin VERLO nunca. En el panel: `,` →
-*Secrets & runners*. Un secreto es un valor que escribes una vez (se guarda
-0600 en la carpeta `secrets/`, que ningún agente puede leer) o una
-referencia de 1Password `op://bóveda/elemento/campo` (se lee con `op` al
-usarla). No se vuelve a mostrar y nunca entra en el entorno, los archivos,
+Los agentes pueden USAR un secreto sin VERLO nunca. En el panel: la vista
+**Secrets** (`V`, o `,` → *Secrets & runners*). Un secreto es un valor que
+escribes una vez (se guarda 0600 en la carpeta `secrets/`, que ningún
+agente puede leer), una referencia de 1Password `op://bóveda/elemento/campo`
+(se lee con `op` al usarla) o `env:NOMBRE`, una variable del entorno donde
+corre sb (se lee al usarla). No se vuelve a mostrar y nunca entra en el entorno, los archivos,
 el prompt ni la salida de un agente.
 
 Un **runner** es un comando tuyo (tests contra una base de datos, una
@@ -196,11 +197,34 @@ sb secret set STRIPE_KEY            # el valor por la entrada estándar, sin eco
 sb runner add deploy --secret STRIPE_KEY -- ./deploy.sh
 sb runner asks                      # lo que espera tu respuesta
 sb runner approve run-…             # o deny
+sb secret import .env               # cada NOMBRE=valor; el archivo queda, bórralo tú
+sb runner grants                    # lo que aprobaste; sb runner revoke --agent jim
 ```
+
+La vista **Secrets** tiene cuatro secciones (`v` o ←→ cambia, `/` busca):
+
+- **Secrets**: `n` añadir · `e` editar (nombre, nota, agentes) · `r` valor
+  nuevo · `w` quién (marcas los agentes) · `t` probar (¿se resuelve? cuántos
+  caracteres; nunca el valor) · `u` dónde se usa · `y` copiar el nombre ·
+  `R` renombrar (los runners lo siguen) · `D` copiar a otra oficina · `I`
+  importar un `.env` · `d` quitar.
+- **Runners**: `n` añadir · `e` editar · `r` ejecutar ahora · `A` ejecutar
+  como un agente (en su carpeta y su sandbox) · `p` apagar/encender · `m`
+  aprobación · `s` secretos (marcas) · `h` historial · `R` renombrar · `C`
+  duplicar · `d` quitar.
+- **Requests**: lo que espera tu respuesta (con lo que cambió desde tu
+  último sí) y después el historial del log de la oficina: `y` aprobar (una
+  propuesta: revisar y añadir) · `a` siempre · `n` no · `e` editar la
+  propuesta y añadirla.
+- **Grants**: lo que aprobaste por agente y runner: `d` revocar · `D` todo
+  el agente · `r` todo el runner.
+- En cualquier sección: `L` bloquea todos los runners (nadie los ejecuta,
+  tú tampoco) · `X` exporta los metadatos (nunca un valor) · `F` la carpeta
+  de secretos.
 
 Por defecto (`on-change`) te pregunta otra vez si el agente cambió archivos
 desde la última vez que lo permitiste: aparece un aviso de herdr y la
-pregunta en *Secrets & runners* (`y` ejecutar, `a` siempre para ese agente,
+pregunta en *Requests* de la vista Secrets (`y` ejecutar, `a` siempre para ese agente,
 `n` no). Un agente también puede **proponer** un runner (`runner_propose`):
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.

@@ -1,8 +1,9 @@
 package main
 
-// Setup → Secrets & runners (office/vault.go): secret variables (a value
-// typed once, never shown again, or a 1Password reference), the runners
-// that use them, and what agents wait for: a run to approve, a runner they
+// The vault's dialogs (office/vault.go), opened from the Secrets view
+// (otui_secrets.go): a secret variable (a value typed once, never shown
+// again, a 1Password reference or a variable of sb's own environment), a
+// runner, and what agents wait for: a run to approve, a runner they
 // propose.
 
 import (
@@ -41,57 +42,23 @@ func splitNames(s string) []string {
 	return out
 }
 
-// openVault lists everything; Enter on a row acts on it.
+// openVault: the Secrets view (Setup's row and older shortcuts land here).
 func (m *tuiModel) openVault() {
 	if m.h == nil {
 		return
 	}
-	h := m.h
-	var items []menuItem
-	for _, a := range office.RunnerAsks(h) {
-		a := a
-		t := "WAITING  " + a.Agent + " wants to run " + a.Runner.Name
-		if a.Kind == "propose" {
-			t = "WAITING  " + a.Agent + " proposes runner " + a.Runner.Name
-		}
-		items = append(items, menuItem{t, "", func(m *tuiModel) tea.Cmd { m.openRunnerAsk(a); return nil }})
-	}
-	for _, v := range office.LoadSecrets(h) {
-		v := v
-		items = append(items, menuItem{"secret   " + v.Name + " · " + secretState(h, v) + " · " + whoFor(v.Agents), "", func(m *tuiModel) tea.Cmd { m.openSecretMenu(v); return nil }})
-	}
-	items = append(items, menuItem{"+ Add a secret", "", func(m *tuiModel) tea.Cmd { m.openSecretForm(nil); return nil }})
-	for _, r := range office.LoadRunners(h) {
-		r := r
-		t := "runner   " + r.Name + " · " + r.Approval + " · " + r.Command
-		if len(r.Secrets) > 0 {
-			t += " [" + strings.Join(r.Secrets, ", ") + "]"
-		}
-		items = append(items, menuItem{t, "", func(m *tuiModel) tea.Cmd { m.openRunnerMenu(r); return nil }})
-	}
-	items = append(items, menuItem{"+ Add a runner", "", func(m *tuiModel) tea.Cmd { m.openRunnerForm(nil, nil); return nil }})
-	m.modal = newMenu("Secrets & runners of office "+hive.Clean(h.Name(), 32), items)
+	m.modal = nil
+	m.setNav(navSecrets)
 }
 
-func backToVault(m *tuiModel) { m.openVault() }
+// backToVault: Esc in a vault dialog goes back to the view.
+func backToVault(m *tuiModel) { m.refreshVault() }
 
-func (m *tuiModel) openSecretMenu(v office.SecretVar) {
-	m.modal = newMenu("Secret "+v.Name, []menuItem{
-		{"Change its value or who may use it", "e", func(m *tuiModel) tea.Cmd { m.openSecretForm(&v); return nil }},
-		{"Remove it (runners that use it stop working)", "d", func(m *tuiModel) tea.Cmd {
-			m.modal = newConfirm("Remove secret "+v.Name, "Its value is forgotten. Runners that use it stop working until it is set again.", func(m *tuiModel) tea.Cmd {
-				if err := office.RemoveSecret(m.h, v.Name); err != nil {
-					return m.run(func() statusMsg { return failed(err.Error()) })
-				}
-				m.status = "secret " + v.Name + " removed"
-				m.openVault()
-				return nil
-			})
-			m.modal.ok = "Remove"
-			return nil
-		}},
-	})
-	m.modal.back = backToVault
+// vaultDone: a vault dialog saved; the view shows the outcome.
+func (m *tuiModel) vaultDone(status string) {
+	m.status, m.bad = status, false
+	m.modal = nil
+	m.refreshVault()
 }
 
 // openSecretForm adds (nil) or changes a secret. The value box is masked
@@ -101,7 +68,7 @@ func (m *tuiModel) openSecretForm(v *office.SecretVar) {
 	if v != nil {
 		name, kind, agents, note = v.Name, v.Kind, strings.Join(v.Agents, ","), v.Note
 		ph = "set · empty keeps it"
-		if v.Kind == "op" {
+		if v.Kind != "secret" {
 			ph = v.Ref
 		}
 	}
@@ -111,28 +78,31 @@ func (m *tuiModel) openSecretForm(v *office.SecretVar) {
 	}
 	m.modal = newForm(title, []field{
 		withHint(textField("Name", name, "STRIPE_KEY"), "the environment variable a runner gets"),
-		withHint(selectField("Kind", []string{"secret", "op"}, kind), "secret: a value stored on this computer (0600, no agent can read it) · op: a 1Password reference, read when used"),
-		withHint(secretField("Value", "", ph), "secret: the value · op: op://vault/item/field"),
+		withHint(selectField("Kind", []string{"secret", "op", "env"}, kind), "secret: a value stored on this computer (0600, no agent can read it) · op: a 1Password reference · env: a variable of the shell sb runs in; both read when used"),
+		withHint(secretField("Value", "", ph), "secret: the value · op: op://vault/item/field · env: env:NAME"),
 		withHint(textField("Agents", agents, "every agent"), "whose runners may use it: names, comma separated (empty: every agent)"),
 		textField("Note", note, "optional"),
 	}, func(m *tuiModel, vals []string) tea.Cmd {
 		md := m.modal
 		n, val := strings.TrimSpace(md.val("Name")), md.named("Value").value()
-		if v != nil && n != v.Name {
-			if _, taken := office.SecretByName(m.h, n); taken {
-				return md.fail("Name", n+" exists already")
+		if v != nil && n != v.Name { // renamed: its value and runners follow
+			if err := office.RenameSecret(m.h, v.Name, n); err != nil {
+				return md.fail("Name", err.Error())
 			}
 		}
 		var err error
-		if md.val("Kind") == "op" {
+		switch md.val("Kind") {
+		case "op":
 			if strings.TrimSpace(val) == "" && v != nil && v.Kind == "op" {
 				val = v.Ref
 			}
 			err = office.SetOpSecret(m.h, n, val, splitNames(md.val("Agents")), md.val("Note"))
-		} else {
-			if val == "" && v != nil && n != v.Name { // renamed: carry the value over
-				val = office.SecretValue(m.h, v.Name)
+		case "env":
+			if strings.TrimSpace(val) == "" && v != nil && v.Kind == "env" {
+				val = v.Ref
 			}
+			err = office.SetEnvRefSecret(m.h, n, strings.TrimPrefix(strings.TrimSpace(val), "env:"), splitNames(md.val("Agents")), md.val("Note"))
+		default:
 			err = office.SetSecret(m.h, n, val, splitNames(md.val("Agents")), md.val("Note"))
 		}
 		if err != nil {
@@ -142,49 +112,37 @@ func (m *tuiModel) openSecretForm(v *office.SecretVar) {
 			}
 			return md.fail(label, err.Error())
 		}
-		if v != nil && n != v.Name {
-			_ = office.RemoveSecret(m.h, v.Name)
-		}
-		m.status = "secret " + n + " saved: no agent ever sees it"
-		m.openVault()
+		m.vaultDone("secret " + n + " saved: no agent ever sees it")
 		return nil
 	})
 	m.modal.ok = "Save"
 	m.modal.back = backToVault
 }
 
-func (m *tuiModel) openRunnerMenu(r office.Runner) {
-	m.modal = newMenu("Runner "+r.Name, []menuItem{
-		{"Run it now (in the office's project folder, output masked)", "r", func(m *tuiModel) tea.Cmd { return m.runRunnerNow(r) }},
-		{"Edit it", "e", func(m *tuiModel) tea.Cmd { m.openRunnerForm(&r, nil); return nil }},
-		{"Remove it", "d", func(m *tuiModel) tea.Cmd {
-			m.modal = newConfirm("Remove runner "+r.Name, "Agents can no longer run it. Its secrets stay.", func(m *tuiModel) tea.Cmd {
-				if err := office.RemoveRunner(m.h, r.Name); err != nil {
-					return m.run(func() statusMsg { return failed(err.Error()) })
-				}
-				m.status = "runner " + r.Name + " removed"
-				m.openVault()
-				return nil
-			})
-			m.modal.ok = "Remove"
-			return nil
-		}},
-	})
-	m.modal.back = backToVault
-}
-
 // runRunnerNow runs it for the human and shows the masked output.
-func (m *tuiModel) runRunnerNow(r office.Runner) tea.Cmd {
+func (m *tuiModel) runRunnerNow(r office.Runner, agent string) tea.Cmd {
 	h := m.h
 	m.modal = nil
 	m.status = "running " + r.Name + "…"
 	return m.run(func() statusMsg {
-		res, err := connect.ExecRunner(h, r, connect.HumanPlace(h), "")
+		place := connect.HumanPlace(h)
+		if agent != "" {
+			var err error
+			if place, err = office.RunnerSandbox(h, agent); err != nil {
+				return failed("runner " + r.Name + ": " + err.Error())
+			}
+		}
+		res, err := connect.ExecRunner(h, r, place, agent)
 		if err != nil {
 			return failed("runner " + r.Name + ": " + err.Error())
 		}
-		title := fmt.Sprintf("Runner %s · exit %d · %s", r.Name, res.Exit, res.Duration.Round(time.Millisecond))
-		return statusMsg{text: fmt.Sprintf("runner %s: exit %d", r.Name, res.Exit), report: newText(title, strings.Split(strings.TrimRight(res.Output, "\n"), "\n"))}
+		title := fmt.Sprintf("Runner %s · exit %d · %s · sandbox %s", r.Name, res.Exit, res.Duration.Round(time.Millisecond), res.Mode)
+		if agent != "" {
+			title += " · as " + agent
+		}
+		lines := []string{"in " + place.Cwd + " · secrets masked as ***", ""}
+		lines = append(lines, strings.Split(strings.TrimRight(res.Output, "\n"), "\n")...)
+		return statusMsg{text: fmt.Sprintf("runner %s: exit %d", r.Name, res.Exit), reload: true, report: newText(title, lines)}
 	})
 }
 
@@ -203,7 +161,7 @@ func (m *tuiModel) openRunnerForm(r *office.Runner, ask *office.RunnerAsk) {
 		withHint(textField("Name", cur.Name, "test-db"), "what agents call: runner_run(name)"),
 		withHint(textField("Command", cur.Command, "npm run migrate"), "a shell line, run in the agent's folder inside its sandbox"),
 		textField("Description", cur.Description, "optional: one line agents see"),
-		withHint(textField("Secrets", strings.Join(cur.Secrets, ","), "STRIPE_KEY,DATABASE_URL"), "the secrets it gets in its environment"),
+		withHint(textField("Secrets", strings.Join(cur.Secrets, ","), "STRIPE_KEY,DATABASE_URL"), "the secrets it gets in its environment"+knownSecrets(m.h)),
 		withHint(selectField("Approval", []string{office.ApproveOnChange, office.ApproveAlways, office.ApproveNever}, cur.Approval), "on-change: ask again after the agent changed files · always: every run · never"),
 		withHint(textField("Timeout", timeout, "600"), "seconds (default 600, at most 3600)"),
 	}
@@ -222,7 +180,7 @@ func (m *tuiModel) openRunnerForm(r *office.Runner, ask *office.RunnerAsk) {
 	m.modal = newForm(title, fs, func(m *tuiModel, vals []string) tea.Cmd {
 		md := m.modal
 		nr := office.Runner{Name: md.val("Name"), Command: md.val("Command"), Description: md.val("Description"),
-			Secrets: splitNames(md.val("Secrets")), Approval: md.val("Approval")}
+			Secrets: splitNames(md.val("Secrets")), Approval: md.val("Approval"), Disabled: cur.Disabled}
 		if t := md.val("Timeout"); t != "" {
 			n, err := strconv.Atoi(t)
 			if err != nil {
@@ -238,8 +196,7 @@ func (m *tuiModel) openRunnerForm(r *office.Runner, ask *office.RunnerAsk) {
 			if err := office.AnswerProposal(m.h, ask.ID, true, &nr, values); err != nil {
 				return md.fail("Command", err.Error())
 			}
-			m.status = "runner " + nr.Name + " added: " + ask.Agent + " hears of it"
-			m.openVault()
+			m.vaultDone("runner " + nr.Name + " added: " + ask.Agent + " hears of it")
 			return nil
 		}
 		if r != nil && nr.Name != r.Name {
@@ -253,8 +210,7 @@ func (m *tuiModel) openRunnerForm(r *office.Runner, ask *office.RunnerAsk) {
 		if r != nil && nr.Name != r.Name {
 			_ = office.RemoveRunner(m.h, r.Name)
 		}
-		m.status = "runner " + nr.Name + " saved"
-		m.openVault()
+		m.vaultDone("runner " + nr.Name + " saved")
 		return nil
 	})
 	m.modal.ok = "Save"
@@ -267,7 +223,7 @@ func (m *tuiModel) openRunnerForm(r *office.Runner, ask *office.RunnerAsk) {
 // openRunnerAsk shows what an agent waits for, with the code the command
 // runs when it can tell (a script it names, a package.json script).
 func (m *tuiModel) openRunnerAsk(a office.RunnerAsk) {
-	lines := askText(a)
+	lines := append(askText(a), askDiff(m.h, a)...)
 	if code := runnerCode(a.Cwd, a.Runner.Command); len(code) > 0 {
 		lines = append(append(lines, "", "The code it runs:"), code...)
 	}
@@ -287,10 +243,11 @@ func (m *tuiModel) openRunnerAsk(a office.RunnerAsk) {
 			}
 			if err != nil {
 				m.status, m.bad = err.Error(), true
-			} else {
-				m.status = map[bool]string{true: "approved", false: "declined"}[allow] + ": " + a.Agent + " hears of it"
+				m.modal = nil
+				m.refreshVault()
+				return nil
 			}
-			m.openVault()
+			m.vaultDone(map[bool]string{true: "approved", false: "declined"}[allow] + ": " + a.Agent + " hears of it")
 			return nil
 		}
 	}

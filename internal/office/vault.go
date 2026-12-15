@@ -9,6 +9,9 @@ package office
 //           written once by the human, never shown again.
 //   op      DATABASE_URL = op://Vault/Item/field: a 1Password reference,
 //           read with `op` at the moment it is used; nothing kept.
+//   env     CI_TOKEN = env:CI_TOKEN: read from the environment of the
+//           office's gateway (the human's shell) at the moment it is
+//           used; nothing kept.
 //
 // Secret and op values never enter an agent's environment (AgentEnv reads
 // env.json only), files, prompt or output. An agent uses them through a
@@ -45,8 +48,8 @@ import (
 // SecretVar is one secret or 1Password variable. Never its value.
 type SecretVar struct {
 	Name    string    `json:"name"`
-	Kind    string    `json:"kind"`          // secret | op
-	Ref     string    `json:"ref,omitempty"` // op: the op:// reference (not secret)
+	Kind    string    `json:"kind"`          // secret | op | env
+	Ref     string    `json:"ref,omitempty"` // op: the op:// reference, env: env:NAME (neither is secret)
 	Agents  []string  `json:"agents,omitempty"`
 	Note    string    `json:"note,omitempty"`
 	Changed time.Time `json:"changed"`
@@ -72,6 +75,10 @@ type Runner struct {
 	Secrets     []string `json:"secrets,omitempty"`
 	Approval    string   `json:"approval"`
 	TimeoutSec  int      `json:"timeout_sec,omitempty"`
+	// Disabled: the human switched it off; nobody runs it (not even the
+	// human) until it is switched on. Not part of Def: switching it back
+	// on keeps what was approved.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // Timeout is the runner's limit (default 10 minutes, at most an hour).
@@ -327,6 +334,12 @@ func RemoveRunner(h *hive.Hive, name string) error {
 // RunnerUsable: every secret the runner needs exists and agent may use it
 // ("" = the human: all of them). The error names what is missing.
 func RunnerUsable(h *hive.Hive, r Runner, agent string) error {
+	if RunnersLocked(h) {
+		return errors.New("the human locked every runner of this office")
+	}
+	if r.Disabled {
+		return errors.New("the human switched it off")
+	}
 	for _, s := range r.Secrets {
 		v, ok := SecretByName(h, s)
 		switch {
@@ -581,7 +594,8 @@ func AnswerRun(h *hive.Hive, id string, allow, always bool) error {
 // AnswerProposal is the human's answer to a proposed runner. yes: edited
 // is the runner as the human left it (they may change the command, the
 // secrets and the approval); values are the secrets they entered for the
-// ones missing ("op://…" stores a 1Password reference). The agent never
+// ones missing ("op://…" stores a 1Password reference, "env:NAME" a
+// variable of the gateway's environment). The agent never
 // sees a value: it hears only yes or no.
 func AnswerProposal(h *hive.Hive, id string, allow bool, edited *Runner, values map[string]string) error {
 	a, ok := RunnerAskByID(h, id)
@@ -610,6 +624,8 @@ func AnswerProposal(h *hive.Hive, id string, allow bool, edited *Runner, values 
 				err = fmt.Errorf("give a value for the secret %s (or remove it from the runner)", s)
 			case strings.HasPrefix(v, "op://"):
 				err = SetOpSecret(h, s, v, nil, "added for runner "+r.Name)
+			case strings.HasPrefix(v, "env:"):
+				err = SetEnvRefSecret(h, s, strings.TrimPrefix(v, "env:"), nil, "added for runner "+r.Name)
 			default:
 				err = SetSecret(h, s, values[s], nil, "added for runner "+r.Name)
 			}

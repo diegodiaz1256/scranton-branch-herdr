@@ -16,7 +16,7 @@ import (
 // viewNav: the views the quick menu opens (sb action view-<name>).
 var viewNav = map[string]int{"agents": navAgents, "activity": navActivity, "conversations": navConvs, "tasks": navTasks,
 	"deliverables": navDelivs, "hires": navHires, "cost": navCost, "memory": navMemory, "connectors": navConns,
-	"skills": navSkills, "schedules": navSchedules, "setup": navSetup}
+	"skills": navSkills, "schedules": navSchedules, "secrets": navSecrets, "setup": navSetup}
 
 // after: the popup closes and the action runs where the human is.
 func after(id string) func(m *tuiModel) tea.Cmd {
@@ -49,7 +49,7 @@ func (m *tuiModel) quickMenu(target string) []menuItem {
 	}
 	for _, v := range []struct{ id, title string }{{"deliverables", "Deliverables: the files agents made"}, {"tasks", "Tasks"},
 		{"conversations", "Conversations (mail)"}, {"activity", "Activity"}, {"memory", "Shared memory"}, {"cost", "Cost / Limits and usage windows"},
-		{"connectors", "Connectors"}, {"skills", "Skills"}, {"schedules", "Schedules"}, {"hires", "Hires to review"}, {"agents", "Agents (list and graph)"}, {"setup", "Setup (API keys, variables, god powers…)"}} {
+		{"connectors", "Connectors"}, {"skills", "Skills"}, {"schedules", "Schedules"}, {"secrets", "Secrets & runners (approve runs, grants)"}, {"hires", "Hires to review"}, {"agents", "Agents (list and graph)"}, {"setup", "Setup (API keys, variables, god powers…)"}} {
 		items = append(items, menuItem{"Open " + v.title, "", after("view-" + v.id)})
 	}
 	return items

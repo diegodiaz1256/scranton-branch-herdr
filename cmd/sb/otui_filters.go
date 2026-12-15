@@ -313,6 +313,9 @@ func (m *tuiModel) escFilters() bool {
 		m.vf.delivIn.SetValue("")
 		m.vf.delivType, m.vf.delivAgent, m.sel[navDelivs] = "", "", 0
 		m.status = "deliverables: every file"
+	case m.nav == navSecrets && strings.TrimSpace(m.sv.in.Value()) != "":
+		m.sv.in.SetValue("")
+		m.sel[navSecrets] = 0
 	case m.nav == navTasks && m.taskFiltered():
 		m.vf.taskIn.SetValue("")
 		m.vf.taskStatus = ""
@@ -326,7 +329,8 @@ func (m *tuiModel) escFilters() bool {
 
 // blurFilters: a click elsewhere leaves the search boxes.
 func (m *tuiModel) blurFilters() {
-	m.vf.taskFocus, m.vf.delivFocus = false, false
+	m.vf.taskFocus, m.vf.delivFocus, m.sv.focus = false, false, false
+	m.sv.in.Blur()
 	m.vf.taskIn.Blur()
 	m.vf.delivIn.Blur()
 }

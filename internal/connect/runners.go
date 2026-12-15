@@ -7,7 +7,7 @@ package connect
 // folder (the agent's own), the sandbox (like the agent's) and the secrets
 // (the runner's, resolved now, in the command's environment only); the
 // answer has every secret value masked. A run the human must approve is
-// asked in Setup → Secrets & runners (and `sb runner approve`), with a herdr
+// asked in the dashboard's Secrets view (and `sb runner approve`), with a herdr
 // toast; the gateway waits for the answer a little, then tells the agent to
 // call again when the human answered.
 
@@ -72,10 +72,18 @@ func resolveSecrets(h *hive.Hive, r office.Runner, agent string) (map[string]str
 	out := map[string]string{}
 	for _, n := range r.Secrets {
 		v, _ := office.SecretByName(h, n)
-		if v.Kind == "op" {
+		switch v.Kind {
+		case "op":
 			s, err := Resolve(v.Ref)
 			if err != nil {
 				return nil, fmt.Errorf("1Password could not read %s: %v", n, err)
+			}
+			out[n] = s
+			continue
+		case "env":
+			s, err := Resolve(v.Ref)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %v", n, err)
 			}
 			out[n] = s
 			continue
@@ -83,6 +91,28 @@ func resolveSecrets(h *hive.Hive, r office.Runner, agent string) (map[string]str
 		out[n] = office.SecretValue(h, n)
 	}
 	return out, nil
+}
+
+// TestSecret checks that a secret can be read now (a stored value is
+// there, a 1Password reference resolves, an env:NAME is set) and says how
+// long it is: never the value, never a part of it.
+func TestSecret(h *hive.Hive, name string) (string, error) {
+	v, ok := office.SecretByName(h, name)
+	if !ok {
+		return "", fmt.Errorf("no secret named %s", hive.Clean(name, 40))
+	}
+	if v.Kind == "secret" {
+		s := office.SecretValue(h, name)
+		if s == "" {
+			return "", fmt.Errorf("%s has no value stored", name)
+		}
+		return fmt.Sprintf("%s: stored, %d characters", name, len(s)), nil
+	}
+	s, err := Resolve(v.Ref)
+	if err != nil {
+		return "", fmt.Errorf("%s does not resolve: %s", name, Mask(err.Error(), []string{s}))
+	}
+	return fmt.Sprintf("%s: %s resolves, %d characters", name, v.Ref, len(s)), nil
 }
 
 // runnerEnv: a clean environment (no SB_ or HERDR_ handles), the plain
@@ -277,7 +307,7 @@ func RunnerRun(h *hive.Hive, agent, name string) (string, error) {
 			return "", err
 		}
 		h.Log(map[string]any{"kind": "runner-asked", "agent": agent, "runner": r.Name, "id": ask.ID})
-		notifyHuman(h, "sb: "+agent+" wants to run "+r.Name, "Approve or decline in Setup → Secrets & runners, or sb runner approve "+ask.ID)
+		notifyHuman(h, "sb: "+agent+" wants to run "+r.Name, "Approve or decline in the dashboard's Secrets view (V), or sb runner approve "+ask.ID)
 		ans, ok := office.WaitRunnerAnswer(h, ask.ID, RunnerAskWait)
 		switch {
 		case !ok:
@@ -311,7 +341,7 @@ func RunnerPropose(h *hive.Hive, agent string, req RunnerRequest) (string, error
 		return "", err
 	}
 	h.Log(map[string]any{"kind": "runner-proposed", "agent": agent, "runner": r.Name, "id": ask.ID})
-	notifyHuman(h, "sb: "+agent+" proposes runner "+r.Name, "Review it in Setup → Secrets & runners, or sb runner proposals")
+	notifyHuman(h, "sb: "+agent+" proposes runner "+r.Name, "Review it in the dashboard's Secrets view (V), or sb runner proposals")
 	msg := "Proposed runner " + r.Name + " (" + ask.ID + "). The human reviews the exact command"
 	if len(missing) > 0 {
 		msg += " and enters " + strings.Join(missing, ", ")

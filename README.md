@@ -84,7 +84,7 @@ read, and never shown again; a value can also be `env:NAME` or
 model names one (`openai/gpt-5`), else every key. Setup → Variables: the
 office's environment variables (not secret), for every agent or the ones you
 list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
-Secrets an agent may use but never see: Setup → Secrets & runners (below).
+Secrets an agent may use but never see: the Secrets view (`V`, below).
 
 **Updating sb.** After `./scripts/build.sh --install`, running processes still
 run the old binary. Supervisors switch to the new one at their agent's next
@@ -428,7 +428,7 @@ for its menu; the wheel scrolls what is under it; a click outside a
 dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a command palette with every action
 (type to filter), `?` the full key list.
 
-| View (1-9, 0, S, Tab) | Shows | Keys |
+| View (1-9, 0, S, V, Tab) | Shows | Keys |
 |---|---|---|
 | 1 Agents | roster: avatar, name (★ god), role, engine, state pill (`working`, `idle`, `blocked`, `HALTED` by you, `breaker`, `limited`, `offline`), what it does now (`▸ Bash go test · 2m13s`), cost today, unread; the selected agent's detail: portrait, goal, worktree branch, sandbox, cost, what it said, its last mail each way, recent activity, buttons. `v` swaps the list for a graph: each agent a node (name, state, task; the orchestrator in the middle, you when you wrote), an edge for the mail between two of them with arrows and counts each way, and the selected agent's mail beside | Enter focus its pane · m message · t steer mid-turn · h halt/unhalt · r restart (resumed) · i inbox · f fire · v graph (arrows or a click select, Esc back) |
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
@@ -441,11 +441,12 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 | 9 Connectors | installed connectors with their state (ready, needs secret, reachable, failing) and grants, the selected one's details (secrets masked); v switches to the preset catalog | n add · e edit · g grants · t test · d remove · Enter details · v catalog |
 | 0 Skills | office and bundled skills, who gets each, the selected SKILL.md | n add · e agents · d remove · Enter read |
 | S Schedules | what runs when: next run, rule, who gets it; the selected one in full, and the temps at work | n new · e edit · p pause/resume · r run now · d remove · Enter details |
+| V Secrets | the vault in four sections (v or ←→ switch, / searches each): **Secrets** (state `set` / `NO VALUE` / reference, who may use it, the runners that use it; never a value), **Runners** (on/off, usable or why not, approval, secrets, last run), **Requests** (runs and proposals waiting for you, with what changed since your last yes, then the vault's history from the office log) and **Grants** (what you approved, per agent and runner, current or stale). The badge counts what waits for you, else secrets with no value | Secrets: n add · e edit (name, note, agents) · r new value · w who (tick agents) · t test (resolves? how long; never the value) · u used by · y copy the name · R rename · D copy to another office · I import a .env · d remove. Runners: n add · e edit · r run now · A run as an agent · p switch off/on · m approval · s secrets (tick them) · h history · R rename · C duplicate · d remove. Requests: y approve (a proposal: review and add) · a always · n decline · e edit a proposal and add it. Grants: d revoke · D all of the agent · r all for the runner. Anywhere: L lock every runner · X export the metadata · F the secret folder |
 
 Everywhere: `a` hire (a form: name, role, goal, engine, folder with `~`,
 own worktree), `o` start the orchestrator, `O` offices (open, create, close,
 export, import), `i` your next unread message, `N` new conversation, `s`
-memory, `c` connectors, `P` pause / resume the office, `x` stop every agent (confirm), `q` / Esc close
+memory, `c` connectors, `V` secrets, `P` pause / resume the office, `x` stop every agent (confirm), `q` / Esc close
 (Esc does not close the dashboard tab). In a text box Enter sends and Ctrl+J
 breaks the line.
 
@@ -699,9 +700,10 @@ sb connectors test gh · show gh · list · log · remove gh
 
 The environment vault of Scranton Branch (`envVault.ts`): agents can USE a
 secret but never SEE it. A secret is a value you type once (stored 0600 in
-`secrets/<office>/vault-values.json`, a folder every sandbox hides) or a
+`secrets/<office>/vault-values.json`, a folder every sandbox hides), a
 1Password reference `op://vault/item/field` (read with `op` when used,
-never stored). It is never shown again (lists say `set · last changed …`),
+never stored) or `env:NAME`, a variable of the environment sb runs in (read
+when used, never stored). It is never shown again (lists say `set · last changed …`),
 and it never goes in an agent's environment, files, prompt or output.
 
 A **runner** is a command you define (tests against a database, a
@@ -719,25 +721,42 @@ value).
 ```sh
 sb secret set STRIPE_KEY [--agent jim]...      # the value from stdin, never argv (no echo on a terminal)
 sb secret set DATABASE_URL --op                # stdin: op://Dev/db/url
-sb secret list · rm NAME
+sb secret set CI_TOKEN --env                   # stdin: CI_TOKEN (read from sb's environment)
+sb secret list · test NAME · rename OLD NEW · rm NAME
+sb secret import .env [--agent jim] [--replace] # every NAME=value; the file stays, delete it yourself
+sb secret export vault.json                    # names, kinds, references, runners: never a value
 sb runner add deploy --secret STRIPE_KEY [--approval always|on-change|never] [--timeout 600] -- ./deploy.sh
 sb runner list · rm NAME · run NAME [--agent jim]
+sb runner off|on NAME · rename OLD NEW · lock · unlock
 sb runner asks · approve ID [--always] · deny ID
+sb runner grants · revoke [--agent jim] [--runner deploy]
 ```
+
+All of it is in the dashboard's **Secrets** view (`V`, or Setup → Secrets &
+runners, or **Open Secrets** in the quick menu): see the table above. A
+switched-off runner, or every runner while they are locked (`L`), does not
+run for anyone, you included; what was approved stays for when it is back
+on. Renaming a secret moves its value and the runners that use it follow
+(which asks you again: their command now gets another variable); renaming a
+runner keeps what you approved. A test says only whether a secret resolves
+and how long it is. Copying a secret to another office (`D`) copies its
+value or reference into that office's vault. The export and the history
+never hold a value.
 
 - **Approval.** `on-change` (the default) asks you again whenever the
   agent's folder changed since you last allowed it: a fingerprint of every
   file's path, size, mtime, ctime and inode (no agent can set a ctime back;
   inside `.git` only config, hooks, info and HEAD count, and no git runs on
   the agent's repository). `always` asks every time, `never` never.
-  The question shows up as a herdr toast and in Setup → Secrets & runners
-  (`WAITING …`, with the command and the start of the script it runs):
+  The question shows up as a herdr toast and in the Secrets view's Requests
+  (`WAITING …`, with the command, the start of the script it runs and what
+  changed since your last yes):
   `y` runs it, `a` allows it for that agent until the runner changes, `n`
   declines. The agent's call waits 45 s for you; after that it is told the
   answer will come to its inbox, and calls again.
 - **Proposals.** When a task needs a secret no runner provides, an agent
   calls `runner_propose {name, command, secrets_needed, why}`. Nothing
-  changes until you review it in Setup → Secrets & runners: edit the
+  changes until you review it in the Secrets view's Requests: edit the
   command, the secrets or the approval, and type the value of any secret
   that does not exist yet (masked; the agent hears only yes or no). From the
   shell: `sb runner asks`, `sb secret set` the missing ones, then
@@ -745,9 +764,13 @@ sb runner asks · approve ID [--always] · deny ID
 - **Scope.** `--agent` limits a secret to some agents: their runners may use
   it, the others' may not. `runner_list` shows an agent the runners and the
   secret names it may use, never a value.
-- **Run now** (Setup) and `sb runner run NAME` run it for you, in the
-  office's project folder, without a sandbox; `--agent jim` runs it as jim
-  would.
+- **Run now** (`r` in Runners) and `sb runner run NAME` run it for you, in
+  the office's project folder, without a sandbox; `A` (or `--agent jim`)
+  runs it as jim would, in jim's folder and sandbox. The output shows
+  masked.
+- **No agent-environment mode.** A secret never goes in an agent's own
+  environment (an agent could print it): use a plain variable (Setup →
+  Variables) for what is not secret.
 
 ## Skills
 

@@ -203,7 +203,7 @@ func (m *tuiModel) setupItems() []setupItem {
 			setupItem{name: "Variables", value: envSummary(m.h), edit: func(m *tuiModel) { m.openEnv() },
 				help: "Environment variables of the agents (not secret), at their next start. NAME=value, one per line; @agent,agent at the end limits one to them."},
 			setupItem{name: "Secrets & runners", value: vaultSummary(m.h), edit: func(m *tuiModel) { m.openVault() },
-				help: "Secrets agents can use but never see. A runner is a command you define (tests against a database, a deploy) with the secrets it gets: an agent runs it by name and gets the output with every secret masked. Approve runs and proposals here."},
+				help: "Secrets agents can use but never see. A runner is a command you define (tests against a database, a deploy) with the secrets it gets: an agent runs it by name and gets the output with every secret masked. The Secrets view (V) has them all: Enter goes there."},
 			setupItem{name: "Phone app", value: map[bool]string{true: "on: the agents are in Herdr Mobile", false: "off"}[o.Phone], edit: func(m *tuiModel) { m.togglePhone() },
 				help: "Shows this office in herdr's phone app. The phone gets in over SSH: whoever can do that controls this computer as you do. Use a key and a private network such as Tailscale, never an open port."})
 	}

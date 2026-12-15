@@ -46,6 +46,7 @@ type tuiData struct {
 	Live        map[string][]string // what panes show now (the selected agent's; all on the wall)
 	Usage       []cost.RateLimits   // the plans' 5-hour and weekly windows, Claude first
 	Mail        []logMsg            // the routed mail, oldest first (the agents graph)
+	Vault       vaultData           // secrets, runners, asks, grants: never a value
 }
 
 // todayUSD is the office's spend today.
@@ -140,6 +141,7 @@ func (l *loader) load(sel string) tuiData {
 		d.Branches[n] = office.WorktreeBranch(h, n)
 	}
 	d.Conns, _ = office.LoadConnectors(h)
+	d.Vault = loadVault(h)
 	d.ConnStates = loadConnStates(h, d.Conns)
 	d.Live = map[string][]string{}
 	for _, r := range d.Rows {

@@ -43,6 +43,7 @@ const (
 	navConns
 	navSkills
 	navSchedules
+	navSecrets
 	navSetup
 	nNav
 )
@@ -50,7 +51,7 @@ const (
 var navItems = [nNav]struct{ icon, name string }{
 	{"◉", "Agents"}, {"≋", "Activity"}, {"✉", "Conversations"}, {"≡", "Tasks"}, {"▤", "Deliverables"},
 	{"✚", "Hires"}, {"$", "Cost / Limits"}, {"◈", "Memory"}, {"⇄", "Connectors"}, {"✦", "Skills"},
-	{"◷", "Schedules"}, {"◫", "Setup"},
+	{"◷", "Schedules"}, {"⊠", "Secrets"}, {"◫", "Setup"},
 }
 
 // navGroups is the sidebar's order: what belongs together is together. Tab
@@ -63,7 +64,7 @@ var navGroups = []struct {
 	{"Work", []int{navTasks, navDelivs, navSchedules}},
 	{"Staff and money", []int{navHires, navCost}},
 	{"Know-how", []int{navMemory, navConns, navSkills}},
-	{"This office", []int{navSetup}},
+	{"This office", []int{navSecrets, navSetup}},
 }
 
 // navStep is the view d places after (before) nav in the sidebar.
@@ -200,6 +201,9 @@ type tuiModel struct {
 
 	// Searches, filters, the graph and file history (otui_filters.go).
 	vf viewFilters
+
+	// Secrets (otui_secrets.go).
+	sv secretsView
 }
 
 func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiModel {
@@ -209,6 +213,7 @@ func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiMo
 	m.memIn.Prompt = "⌕ "
 	m.memIn.Placeholder = "search what the office knows"
 	m.vf = newViewFilters()
+	m.sv = newSecretsView()
 	if h != nil {
 		m.ld = newLoader(c, h)
 		m.d.Session = h.Name()
@@ -310,6 +315,8 @@ func (m *tuiModel) listLen(nav int) int {
 		return len(m.sk.list)
 	case navSchedules:
 		return len(m.d.Schedules)
+	case navSecrets:
+		return len(m.vaultRows())
 	case navSetup:
 		return len(m.setupItems())
 	}
@@ -384,6 +391,9 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 	if m.nav == navSkills {
 		m.loadSkills()
 	}
+	if m.nav == navSecrets {
+		m.refreshVault()
+	}
 	if m.nav == navSetup {
 		return m.checkSetup()
 	}
@@ -404,7 +414,7 @@ func fileExt(p string) string {
 // typing: a text box has the keys.
 func (m *tuiModel) typing() bool {
 	return (m.nav == navConvs && m.replying) || (m.nav == navMemory && m.memFocus) ||
-		(m.nav == navTasks && m.vf.taskFocus) || (m.nav == navDelivs && m.vf.delivFocus)
+		(m.nav == navTasks && m.vf.taskFocus) || (m.nav == navDelivs && m.vf.delivFocus) || (m.nav == navSecrets && m.sv.focus)
 }
 
 // Update handles one message; a popup with nothing left to ask closes.
@@ -773,6 +783,8 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return m.setNav(navSkills)
 	case "S":
 		return m.setNav(navSchedules)
+	case "V":
+		return m.setNav(navSecrets)
 	case "P":
 		return m.globalKey(k)
 	case "up", "k":
@@ -1013,6 +1025,8 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		return m.setupKey(k)
 	case navSchedules:
 		return m.schedKey(k)
+	case navSecrets:
+		return m.secretsKey(k)
 	}
 	return nil, false
 }
@@ -1039,6 +1053,9 @@ func (m *tuiModel) typingKey(msg tea.KeyMsg) tea.Cmd {
 	k := msg.String()
 	if m.nav == navTasks || m.nav == navDelivs {
 		return m.filterTypingKey(msg)
+	}
+	if m.nav == navSecrets {
+		return m.vaultTypingKey(msg)
 	}
 	if m.nav == navMemory {
 		switch k {
@@ -1387,6 +1404,19 @@ func (m *tuiModel) paletteItems() []menuItem {
 		menuItem{"Add a connector", "", func(m *tuiModel) tea.Cmd { m.nav = navConns; m.openConnector(); return nil }},
 		menuItem{map[bool]string{true: "Resume the office", false: "Pause the office"}[m.d.Paused], "P", func(m *tuiModel) tea.Cmd { return m.toggleOfficePause() }},
 		menuItem{"New schedule", "S n", func(m *tuiModel) tea.Cmd { m.nav = navSchedules; m.schedForm(nil); return nil }},
+		menuItem{"Add a secret", "V n", func(m *tuiModel) tea.Cmd {
+			m.setNav(navSecrets)
+			m.setVaultTab(vtSecrets)
+			m.openSecretForm(nil)
+			return nil
+		}},
+		menuItem{"Add a runner", "V n", func(m *tuiModel) tea.Cmd {
+			m.setNav(navSecrets)
+			m.setVaultTab(vtRunners)
+			m.openRunnerForm(nil, nil)
+			return nil
+		}},
+		menuItem{"Runs and proposals waiting for you", "V", func(m *tuiModel) tea.Cmd { m.setNav(navSecrets); m.setVaultTab(vtRequests); return nil }},
 		menuItem{"Stop every agent", "x", func(m *tuiModel) tea.Cmd { return m.globalKey("x") }},
 		menuItem{"Keys and help", "?", func(m *tuiModel) tea.Cmd { m.modal = newText("Keys", helpText()); return nil }},
 		menuItem{"Quit", "q", func(m *tuiModel) tea.Cmd { return tea.Quit }},
@@ -1422,7 +1452,7 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 func helpText() []string {
 	return []string{
 		"In the office view",
-		"  1-9 0, Tab        views; S for Schedules (or click the sidebar)",
+		"  1-9 0, Tab        views; S for Schedules, V for Secrets (or click the sidebar)",
 		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
 		"  :                 every action, type to filter",
 		"  a                 hire an agent",
@@ -1475,6 +1505,15 @@ func helpText() []string {
 		"  Skills            n add · e agents · d remove · Enter read · R reload",
 		"  Schedules         n new · e edit · p pause or resume · r run now · d remove",
 		"",
+		"Secrets (V): v or ←→ switch Secrets · Runners · Requests · Grants; / searches",
+		"  Secrets           n add · e edit · r new value · w who · t test · u used by",
+		"                    y copy the name · R rename · D copy to an office · I import .env · d remove",
+		"  Runners           n add · e edit · r run now · A run as an agent · p switch off/on",
+		"                    m approval · s secrets · h history · R rename · C duplicate · d remove",
+		"  Requests          y approve (or review a proposal) · a always · n decline · e edit and add",
+		"  Grants            d revoke · D all of the agent · r all for the runner",
+		"  Anywhere here     L lock or unlock every runner · X export metadata · F the secret folder",
+		"",
 		"Writing",
 		"  Enter sends or goes on · Ctrl+J breaks the line · Tab next field",
 		"  Ctrl+S sends from any field · Esc cancels",
@@ -1486,6 +1525,8 @@ func navKey(i int) string {
 	switch i {
 	case navSchedules:
 		return "S"
+	case navSecrets:
+		return "V"
 	case navSetup:
 		return ","
 	}

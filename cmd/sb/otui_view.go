@@ -287,6 +287,8 @@ func (m *tuiModel) navBadge(i int) (string, bool) {
 		if on > 0 {
 			return itoa(on), false
 		}
+	case navSecrets:
+		return m.vaultBadge()
 	case navSetup:
 		if n := m.setupMissing(); n > 0 {
 			return itoa(n), true
@@ -480,6 +482,17 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		b = []key.Binding{kb("⏎", "edit or install"), kb("R", "look again")}
 	case navSchedules:
 		b = []key.Binding{kb("n", "new"), kb("e", "edit"), kb("p", "pause"), kb("r", "run now"), kb("d", "remove"), kb("⏎", "details")}
+	case navSecrets:
+		switch m.sv.tab {
+		case vtSecrets:
+			b = []key.Binding{kb("v", "section"), kb("n", "add"), kb("e", "edit"), kb("r", "new value"), kb("w", "who"), kb("t", "test"), kb("/", "search")}
+		case vtRunners:
+			b = []key.Binding{kb("v", "section"), kb("n", "add"), kb("e", "edit"), kb("r", "run"), kb("p", "off/on"), kb("m", "approval"), kb("/", "search")}
+		case vtRequests:
+			b = []key.Binding{kb("v", "section"), kb("y", "approve"), kb("a", "always"), kb("n", "decline"), kb("⏎", "details")}
+		case vtGrants:
+			b = []key.Binding{kb("v", "section"), kb("d", "revoke"), kb("D", "all of agent"), kb("r", "all for runner")}
+		}
 	}
 	return b, []key.Binding{kb(":", "actions"), kb("?", "help"), kb("q", "close")}
 }
@@ -499,6 +512,8 @@ func (m *tuiModel) mainView(x0, y0, w, h int) []string {
 		out = m.viewConvs(x0, y0, w, h)
 	case navSchedules:
 		out = m.viewSchedules(x0, y0, w, h)
+	case navSecrets:
+		out = m.viewSecrets(x0, y0, w, h)
 	case navTasks:
 		out = m.viewTasks(x0, y0, w, h)
 	case navDelivs:
