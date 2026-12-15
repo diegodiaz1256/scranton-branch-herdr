@@ -323,3 +323,47 @@ func (h *Hive) Name() string {
 	}
 	return DefaultOffice
 }
+
+// CheckNewOfficeName: may an office in session take this name? The rules
+// of a new office: herdr's name rule, not "default" (the hive before
+// offices), and no office (or leftover folder) by that name.
+func CheckNewOfficeName(session, name string) error {
+	if !NameRe.MatchString(name) {
+		return errors.New("office name must match [a-z][a-z0-9_-]{0,31}")
+	}
+	if name == DefaultOffice {
+		return errors.New(`"default" is the office from before offices: pick another name`)
+	}
+	if OfficeExists(session, name) {
+		return errors.New("there is an office called " + name + " already")
+	}
+	if _, err := os.Lstat(filepath.Dir(OfficeRoot(session, name))); err == nil {
+		return errors.New(filepath.Dir(OfficeRoot(session, name)) + " exists: pick another name, or move that folder away")
+	}
+	return nil
+}
+
+// RenameOfficeState moves what offices.json says about office from to
+// office to: the workspaces bound to it, the open list and the active
+// office. It returns the workspaces bound to it.
+func RenameOfficeState(session, from, to string) ([]string, error) {
+	var ws []string
+	err := updateState(session, func(s *officesState) {
+		for k, v := range s.Bindings {
+			if v == from {
+				s.Bindings[k] = to
+				ws = append(ws, k)
+			}
+		}
+		if s.Active == from {
+			s.Active = to
+		}
+		for i, n := range s.Open {
+			if n == from {
+				s.Open[i] = to
+			}
+		}
+	})
+	sort.Strings(ws)
+	return ws, err
+}

@@ -467,6 +467,8 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 			return tea.Batch(cmd, m.reload())
 		}
 		return cmd
+	case renamedMsg:
+		return m.renamed(msg)
 	case statusMsg:
 		m.status, m.bad = msg.text, msg.fail
 		if msg.op {

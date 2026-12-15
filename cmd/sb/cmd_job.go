@@ -23,15 +23,16 @@ import (
 
 // job is what to do; Root is the office it is about.
 type job struct {
-	Do      string // close | open | stop-all | fire
+	Do      string // close | open | stop-all | fire | rename
 	Root    string
 	Agent   string // fire
 	Closing string // open: the office to close first
-	Name    string // open
+	Name    string // open; rename: the new name
 	Project string
 	WS      string
 	God     bool
 	Focus   bool // open: go to its orchestrator's pane
+	Close   bool // rename: close the office first
 }
 
 // jobResult is its outcome: what happened, or why it did not.
@@ -79,6 +80,8 @@ func (j job) run(c *herdr.Client) (string, error) {
 			return "", fmt.Errorf("close %s: %w", h.Name(), err)
 		}
 		return fmt.Sprintf("office %s closed, %d agent(s) stopped", h.Name(), len(stopped)), nil
+	case "rename":
+		return renameOffice(c, h.Name(), j.Name, j.Close)
 	case "open":
 		if j.Closing != "" {
 			if _, err := office.CloseOffice(c, &hive.Hive{Root: hive.OfficeRoot(office.Session(c), j.Closing)}); err != nil {

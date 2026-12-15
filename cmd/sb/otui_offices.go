@@ -2,7 +2,7 @@ package main
 
 // Offices in the TUI: the picker (which one is open, how many agents, its
 // project, last use), and its dialogs to open, create, close, export and
-// import one. It is a dialog over the dashboard (O) and the whole of the
+// import one, and to rename a closed one. It is a dialog over the dashboard (O) and the whole of the
 // Office: open popup. Several offices run side by side: opening another
 // while one runs asks whether it keeps running.
 
@@ -126,6 +126,9 @@ func (m *tuiModel) officesBody(cw, room int) ([]string, []bz) {
 		if m.off.isRunning(o.Name) {
 			specs = append(specs, btnSpec{"c", "Close", "ob:c", false})
 		}
+		if o.Name != hive.DefaultOffice {
+			specs = append(specs, btnSpec{"r", "Rename", "ob:r", false})
+		}
 		specs = append(specs, btnSpec{"e", "Export", "ob:e", false})
 	} else {
 		specs[0].primary = true
@@ -224,6 +227,10 @@ func (m *tuiModel) officesKey(k string) tea.Cmd {
 	case "e":
 		if o != nil {
 			m.openExport(o.Name)
+		}
+	case "r", "R":
+		if o != nil {
+			m.openRenameOffice(o.Name)
 		}
 	default:
 		if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && int(k[0]-'1') < n {
@@ -567,4 +574,113 @@ func (m *tuiModel) openImportForm(app *transfer.AppOffice) {
 	if app != nil {
 		m.modal.focusField(1)
 	}
+}
+
+// renamedMsg: an office was renamed (err: it was not). lines are the
+// outcome, then its warnings.
+type renamedMsg struct {
+	from, to, oldRoot, root string
+	lines                   []string
+	err                     string
+}
+
+// openRenameOffice asks for an office's new name, with the rules of a new
+// office. A running office is closed first, after a question.
+func (m *tuiModel) openRenameOffice(name string) {
+	if name == hive.DefaultOffice {
+		m.showOffices(office.ErrRenameDefault.Error())
+		return
+	}
+	cn := hive.Clean(name, 32)
+	f := textField("New name", name, "a-z, 0-9, _ - (up to 32)")
+	f.hint = "Its agents keep their names; their folders, worktrees and sessions move with it."
+	m.modal = newForm("Rename "+cn, []field{f}, func(m *tuiModel, v []string) tea.Cmd {
+		bad := func(s string) tea.Cmd { m.modal.err = s; m.modal.focusField(0); return nil }
+		to := strings.TrimSpace(v[0])
+		if !hive.NameRe.MatchString(to) {
+			return bad("Name: start with a lowercase letter, then a-z, 0-9, _ or - (32 at most).")
+		}
+		if to == name {
+			return bad(cn + " has that name already.")
+		}
+		if m.c != nil {
+			if err := hive.CheckNewOfficeName(office.Session(m.c), to); err != nil {
+				return bad(err.Error() + ".")
+			}
+		}
+		if m.off.isRunning(name) {
+			m.confirmRenameRunning(name, to)
+			return nil
+		}
+		return m.renameOfficeCmd(name, to, false)
+	})
+	m.modal.ok = "Rename"
+	m.modal.tag = "rename-office"
+	m.modal.back = backToOffices
+}
+
+// confirmRenameRunning: the office runs; renaming it closes it first.
+func (m *tuiModel) confirmRenameRunning(name, to string) {
+	cn, ct := hive.Clean(name, 32), hive.Clean(to, 32)
+	m.modal = newConfirm("Rename "+cn, cn+" is open. Close it and rename it to "+ct+"? Its agents stop; folders, mail and memory stay and move with it. Open it again as "+ct+".",
+		func(m *tuiModel) tea.Cmd { return m.renameOfficeCmd(name, to, true) })
+	m.modal.ok = "Close and rename"
+	m.modal.tag = "rename-running"
+	m.modal.back = backToOffices
+}
+
+// renameOfficeCmd renames the office in a job of its own (closing it
+// closes panes, maybe the one this popup is over).
+func (m *tuiModel) renameOfficeCmd(name, to string, closeIt bool) tea.Cmd {
+	m.status = "renaming " + name + " to " + to + "…"
+	if closeIt {
+		m.status = "closing " + name + ", " + m.status
+	}
+	s := office.Session(m.c)
+	j := job{Do: "rename", Root: hive.OfficeRoot(s, name), Name: to, Close: closeIt}
+	return m.jobs.track(func() tea.Msg {
+		text, err := j.detached()
+		msg := renamedMsg{from: name, to: to, oldRoot: j.Root, root: hive.OfficeRoot(s, to)}
+		if err != nil {
+			msg.err = err.Error()
+			return msg
+		}
+		msg.lines = strings.Split(strings.TrimSpace(text), "\n")
+		return msg
+	})
+}
+
+// renamed: the view follows the office to its new folder when it was the
+// one shown, and the picker shows the outcome.
+func (m *tuiModel) renamed(msg renamedMsg) tea.Cmd {
+	if msg.err != "" {
+		m.status, m.bad = msg.err, true
+		return m.openOffices(msg.err)
+	}
+	var cmds []tea.Cmd
+	if m.h != nil && filepath.Clean(m.h.Root) == filepath.Clean(msg.oldRoot) {
+		h := &hive.Hive{Root: msg.root}
+		m.h = h
+		m.gen++
+		m.ld, m.loading = newLoader(m.c, h), false
+		m.d = tuiData{Session: h.Name()}
+		m.previews = map[string]preview{}
+		cmds = append(cmds, m.reload())
+	}
+	head, notes := "office "+msg.from+" is now "+msg.to, []string(nil)
+	if len(msg.lines) > 0 && msg.lines[0] != "" {
+		head = msg.lines[0]
+	}
+	for _, l := range msg.lines[min(1, len(msg.lines)):] {
+		notes = append(notes, strings.TrimPrefix(l, "warning: "))
+	}
+	m.status, m.bad = head, false
+	md := newReport("Renamed "+hive.Clean(msg.from, 32), []string{hive.Clean(head, 600)}, notes)
+	md.btns = []modalBtn{{"o", "Open it", true, func(m *tuiModel) tea.Cmd { return m.askOpenOffice(msg.to, "", true) }}}
+	m.modal = md
+	m.off.loaded = false
+	if c := m.c; c != nil {
+		cmds = append(cmds, func() tea.Msg { return loadOffices(c) })
+	}
+	return tea.Batch(cmds...)
 }
