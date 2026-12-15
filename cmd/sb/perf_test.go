@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"scranton-branch-herdr/internal/testsock"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func bigOffice(tb testing.TB) (*herdr.Client, *hive.Hive) {
 		}
 	}
 	log.Close()
-	sock := filepath.Join(tb.TempDir(), "h.sock")
+	sock := testsock.Path(tb, "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		tb.Fatal(err)

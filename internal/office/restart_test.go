@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"scranton-branch-herdr/internal/testsock"
 	"strconv"
 	"sync"
 	"testing"
@@ -19,7 +20,7 @@ import (
 // fakeSock answers the socket API with handler; it records every method.
 func fakeSock(t *testing.T, handler func(method string, params map[string]any) any) (*herdr.Client, func() []string) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "h.sock")
+	sock := testsock.Path(t, "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

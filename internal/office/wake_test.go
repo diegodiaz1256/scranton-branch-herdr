@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net"
-	"path/filepath"
+	"scranton-branch-herdr/internal/testsock"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,7 +22,7 @@ func TestWakeOnce(t *testing.T) {
 	}
 	h.Send(map[string]any{"to": "jim", "act": "request", "subject": "s", "body": "b"}, "human", nil)
 	var typed atomic.Int32
-	sock := filepath.Join(t.TempDir(), "h.sock")
+	sock := testsock.Path(t, "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

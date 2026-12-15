@@ -308,7 +308,7 @@ func checkNewName(h *hive.Hive, name string) error {
 }
 
 // sandboxRun is `sb sandbox --agent <name> -- <command>`: run a shell
-// command in a bubblewrap sandbox built from that agent's own sandbox
+// command in the OS sandbox (bubblewrap, or seatbelt on macOS) built from that agent's own sandbox
 // settings (allowWrite, denyWrite, denyRead), so a test harness can check
 // the barrier without asking a model to attack it. Exit code passes through.
 func sandboxRun(name string, rest []string) error {
@@ -354,8 +354,17 @@ func sandboxRun(name string, rest []string) error {
 			prof.Hide = append(prof.Hide, r)
 		}
 	}
-	argv := append(sandbox.BwrapArgs(prof, sandbox.Exists), "--", "/bin/sh", "-c", strings.Join(rest, " "))
-	cmd := exec.Command("bwrap", argv...)
+	kind, bin := sandbox.Available()
+	var cmd *exec.Cmd
+	switch kind {
+	case sandbox.Seatbelt:
+		cmd = exec.Command(bin, "-p", sandbox.SeatbeltProfile(prof), "/bin/sh", "-c", strings.Join(rest, " "))
+	case sandbox.Bwrap:
+		argv := append(sandbox.BwrapArgs(prof, sandbox.Exists), "--", "/bin/sh", "-c", strings.Join(rest, " "))
+		cmd = exec.Command(bin, argv...)
+	default:
+		return errors.New("no OS sandbox on this machine: " + sandbox.InstallHint())
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {

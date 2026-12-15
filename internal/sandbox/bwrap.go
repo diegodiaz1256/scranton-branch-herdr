@@ -235,11 +235,16 @@ var (
 	probeErr  error
 )
 
-// Probe runs a trivial sandbox once (Linux: `bwrap --ro-bind / / true`):
+// Probe runs a trivial sandbox once (Linux: `bwrap --ro-bind / / true`;
+// macOS: `sandbox-exec -p profile /usr/bin/true`):
 // bwrap can be installed and still unusable (user namespaces blocked by
-// AppArmor, a container without them). nil elsewhere.
+// AppArmor, a container without them; on a Mac, sb inside a sandbox). nil elsewhere.
 func Probe() error {
-	if runtime.GOOS != "linux" {
+	switch runtime.GOOS {
+	case "linux":
+	case "darwin":
+		return probeSeatbelt()
+	default:
 		return nil
 	}
 	probeOnce.Do(func() {

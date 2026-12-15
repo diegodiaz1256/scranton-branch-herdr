@@ -164,7 +164,7 @@ func DockerMode(h *hive.Hive, agent string) string {
 // DockerSocket is where agent's supervisor serves its Docker proxy.
 func DockerSocket(h *hive.Hive, name string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(h.Root) + "\x00docker\x00" + name))
-	return filepath.Join(hive.StateBase(), "run", "d"+hex.EncodeToString(sum[:7])+".sock")
+	return filepath.Join(hive.RunDir(), "d"+hex.EncodeToString(sum[:7])+".sock")
 }
 
 // dockerSocketCandidates: where a Docker (or Podman, or containerd)
@@ -267,8 +267,9 @@ func DockerScopeOf(h *hive.Hive, agent string) DockerScope {
 	dirs, files := hiddenHomePaths(home, nil)
 	hd, hf := herdr.Hidden()
 	deny := append(append(append(append([]string{}, dirs...), files...), hd...), hf...)
-	deny = append(deny, filepath.Dir(SecretsDir(h)), filepath.Join(hive.StateBase(), "run"), filepath.Join(h.Root, ".launch"), filepath.Join(h.Root, "bin"),
-		"/proc", "/sys", "/dev", "/run", "/var/run", "/etc", "/boot", "/root", "/var/lib/docker", "/var/lib/containerd", DockerDesktopWSLDir)
+	deny = append(deny, filepath.Dir(SecretsDir(h)), hive.RunDir(), filepath.Join(h.Root, ".launch"), filepath.Join(h.Root, "bin"),
+		"/proc", "/sys", "/dev", "/run", "/var/run", "/etc", "/boot", "/root", "/var/lib/docker", "/var/lib/containerd", DockerDesktopWSLDir,
+		"/System", "/Library", "/private/etc", "/var/root") // the last four: macOS
 	deny = append(deny, dockerSocketCandidates()...)
 	for _, d := range deny {
 		if d != "" {

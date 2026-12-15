@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"scranton-branch-herdr/internal/testsock"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ type fakeHerdr struct {
 
 func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerdr) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "h.sock")
+	sock := testsock.Path(t, "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

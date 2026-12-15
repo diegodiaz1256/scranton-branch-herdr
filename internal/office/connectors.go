@@ -406,7 +406,7 @@ var GatewayStarter func(h *hive.Hive, sbBin string)
 // for a unix socket path.
 func GatewaySocket(h *hive.Hive) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(h.Root)))
-	return filepath.Join(hive.StateBase(), "run", hex.EncodeToString(sum[:8])+".sock")
+	return filepath.Join(hive.RunDir(), hex.EncodeToString(sum[:8])+".sock")
 }
 
 // AgentTokenPath: the agent's gateway capability (a handle, never a key).

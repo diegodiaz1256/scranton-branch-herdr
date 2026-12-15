@@ -6,11 +6,7 @@ package main
 // and updates at its next start.
 
 import (
-	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -38,40 +34,9 @@ type oldProc struct {
 	pid  int
 	args []string
 	env  map[string]string
-}
-
-// oldSbProcs: this user's sb processes still running a replaced binary.
-func oldSbProcs() []oldProc {
-	self := newSelfBin()
-	if self.path == "" {
-		return nil
-	}
-	want := self.path + " (deleted)"
-	ents, _ := os.ReadDir("/proc")
-	var out []oldProc
-	for _, e := range ents {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid == os.Getpid() {
-			continue
-		}
-		dir := filepath.Join("/proc", e.Name())
-		if exe, err := os.Readlink(filepath.Join(dir, "exe")); err != nil || exe != want {
-			continue
-		}
-		p := oldProc{pid: pid, env: map[string]string{}}
-		if b, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
-			p.args = strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
-		}
-		if b, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil {
-			for _, kv := range bytes.Split(b, []byte{0}) {
-				if k, v, ok := strings.Cut(string(kv), "="); ok && (k == "HERDR_PANE_ID" || k == "SB_WORKSPACE" || k == "SB_DASHBOARD") {
-					p.env[k] = v
-				}
-			}
-		}
-		out = append(out, p)
-	}
-	return out
+	// envKnown: env was read. On macOS another process's environment is
+	// not readable (no /proc), so a dashboard cannot be mapped to its pane.
+	envKnown bool
 }
 
 func (p oldProc) is(sub string, flag string) bool {
@@ -79,7 +44,7 @@ func (p oldProc) is(sub string, flag string) bool {
 }
 
 func applyUpdate(c *herdr.Client, h *hive.Hive) string {
-	var gw, dash int
+	var gw, dash, own int
 	for _, p := range oldSbProcs() {
 		switch {
 		case p.is("mcp-gateway", ""):
@@ -87,6 +52,10 @@ func applyUpdate(c *herdr.Client, h *hive.Hive) string {
 			if syscall.Kill(p.pid, syscall.SIGTERM) == nil {
 				gw++
 			}
+		case p.is("manage", "--dashboard") && !p.envKnown:
+			// macOS: its pane and workspace cannot be read from outside. It
+			// reloads itself (otui tick: selfexe) within seconds; not closed.
+			own++
 		case p.is("manage", "--dashboard"):
 			ws := p.env["SB_WORKSPACE"]
 			if pane := p.env["HERDR_PANE_ID"]; pane != "" && c.PaneClose(pane) == nil {
@@ -100,5 +69,9 @@ func applyUpdate(c *herdr.Client, h *hive.Hive) string {
 		}
 	}
 	rep := office.ApplyUpdate(c, h)
-	return fmt.Sprintf("%s; %d gateway(s) and %d dashboard(s) on the new sb", rep, gw, dash)
+	msg := fmt.Sprintf("%s; %d gateway(s) and %d dashboard(s) on the new sb", rep, gw, dash)
+	if own > 0 {
+		msg += fmt.Sprintf("; %d dashboard(s) reload themselves (their pane cannot be read on this OS)", own)
+	}
+	return msg
 }

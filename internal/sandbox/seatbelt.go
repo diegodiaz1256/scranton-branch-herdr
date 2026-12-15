@@ -1,9 +1,19 @@
 package sandbox
 
 import (
+	"context"
 	"fmt"
+	"os/exec"
 	"strings"
+	"sync"
+	"time"
 )
+
+// sbplQuote writes s as an SBPL string: only \ and " need an escape (Go's %q
+// would write \u00a0 for some characters, which SBPL does not read).
+func sbplQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
 
 // SeatbeltProfile is the macOS sandbox-exec profile equivalent to
 // BwrapArgs: writes only in the writable set (and the temp folders), other
@@ -11,7 +21,7 @@ import (
 // logins unreadable. In SBPL the last matching rule wins, so the order
 // mirrors the bwrap mount order.
 func SeatbeltProfile(p Profile) string {
-	q := func(s string) string { return fmt.Sprintf("%q", s) }
+	q := sbplQuote
 	var b strings.Builder
 	b.WriteString("(version 1)\n(allow default)\n")
 	if p.Network == "none" {
@@ -61,4 +71,29 @@ func SeatbeltProfile(p Profile) string {
 		b.WriteString("(deny network-outbound (remote unix-socket (path-literal " + q(s) + ")))\n")
 	}
 	return b.String()
+}
+
+var (
+	seatbeltOnce sync.Once
+	seatbeltErr  error
+)
+
+// probeSeatbelt runs a trivial program under sandbox-exec once: it exists
+// on every Mac but fails when sb itself already runs inside a sandbox (a
+// process cannot sandbox itself twice) or the profile compiler is refused.
+func probeSeatbelt() error {
+	seatbeltOnce.Do(func() {
+		p, err := exec.LookPath("sandbox-exec")
+		if err != nil {
+			seatbeltErr = err
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, p, "-p", SeatbeltProfile(Profile{}), "/usr/bin/true").CombinedOutput()
+		if err != nil {
+			seatbeltErr = fmt.Errorf("sandbox-exec cannot sandbox a command here (%v: %s). Inside another sandbox (an agent's, a CI container) it cannot nest", err, strings.TrimSpace(string(out)))
+		}
+	})
+	return seatbeltErr
 }

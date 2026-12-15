@@ -266,7 +266,7 @@ type dockerRig struct {
 }
 
 func shortTemp(t *testing.T) string {
-	d, err := os.MkdirTemp("", "sbd")
+	d, err := os.MkdirTemp("/tmp", "sbd")
 	if err != nil {
 		t.Fatal(err)
 	}

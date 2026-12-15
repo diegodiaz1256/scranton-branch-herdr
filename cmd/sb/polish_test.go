@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"scranton-branch-herdr/internal/testsock"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -199,7 +200,7 @@ func TestGofmt(t *testing.T) {
 // agent's pane (herdr focuses a new plugin tab on the server only): the next
 // keys went to the agent. The tab is focused by its own call.
 func TestDashboardTabTakesTheClientThere(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "h.sock")
+	sock := testsock.Path(t, "h.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

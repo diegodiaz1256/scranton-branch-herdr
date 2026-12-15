@@ -26,6 +26,7 @@ import (
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/procinfo"
 	"scranton-branch-herdr/internal/sandbox"
 )
 
@@ -88,7 +89,7 @@ func (s *LaunchSpec) Refresh(h *hive.Hive) error {
 // its narrow herdr socket (herdr.ServeProxy).
 func HerdrProxySocket(h *hive.Hive, name string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(h.Root) + "\x00" + name))
-	return filepath.Join(hive.StateBase(), "run", "a"+hex.EncodeToString(sum[:7])+".sock")
+	return filepath.Join(hive.RunDir(), "a"+hex.EncodeToString(sum[:7])+".sock")
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -173,8 +174,8 @@ func SupervisorStale(h *hive.Hive, name string) int {
 	if len(f) == 0 {
 		return StaleNo
 	}
-	exe, err := os.Readlink(filepath.Join("/proc", f[0], "exe"))
-	if err != nil || !strings.HasSuffix(exe, " (deleted)") {
+	pid, err := strconv.Atoi(f[0])
+	if err != nil || pid <= 1 || !procinfo.RanReplaced(pid, selfExe.Path) {
 		return StaleNo
 	}
 	if slices.Contains(f[1:], SupervisorMarker) {
@@ -199,9 +200,8 @@ func SupervisorAlive(h *hive.Hive, name string) bool {
 	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
 		return false
 	}
-	if cl, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
+	if args, err := procinfo.Cmdline(pid); err == nil {
 		// Pid reuse: the process must still be an sb run for this agent.
-		args := strings.Split(string(cl), "\x00")
 		return slices.Contains(args, "run") && slices.Contains(args, name)
 	}
 	return true
