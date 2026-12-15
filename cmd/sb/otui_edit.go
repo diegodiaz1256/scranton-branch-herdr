@@ -21,7 +21,7 @@ import (
 )
 
 func registerEditCmds() {
-	register("edit", "change an agent: sb edit <name> [--role R] [--goal G] [--instructions T] [--model M] [--effort E] [--permissions P] [--block TOOLS] [--also DIRS] [--kind K] [--cwd DIR]", cmdEdit)
+	register("edit", "change an agent: sb edit <name> [--role R] [--goal G] [--instructions T] [--model M] [--effort E] [--permissions P] [--block TOOLS] [--also DIRS] [--kind K] [--cwd DIR] [--no-sandbox --confirm NAME | --no-sandbox=false]", cmdEdit)
 	register("models", "the models sb knows per engine: sb models [engine]", cmdModels)
 }
 
@@ -65,6 +65,9 @@ func cmdEdit(args []string) error {
 	fs.StringVar(&e.Folders, "also", e.Folders, "folders it may write in besides its own, comma separated")
 	fs.StringVar(&e.Kind, "kind", e.Kind, "engine (a new session)")
 	fs.StringVar(&e.Cwd, "cwd", e.Cwd, "folder (a new session)")
+	wasOff := e.NoSandbox
+	fs.BoolVar(&e.NoSandbox, "no-sandbox", e.NoSandbox, "claude: its shell runs without an OS sandbox and can read and change all you can (needs --confirm NAME); =false puts it back")
+	confirm := fs.String("confirm", "", "the agent's name, to confirm --no-sandbox")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -73,6 +76,9 @@ func cmdEdit(args []string) error {
 	}
 	if e.Perm == "ask" {
 		e.Perm = office.PermAsk
+	}
+	if e.NoSandbox && !wasOff && *confirm != name {
+		return fmt.Errorf("without its sandbox, %s's shell can read and change every file you can (SSH keys, cloud and git logins included), reach any server, and change the other agents' work and sb itself. Only the guard on its file tools and the office's control files stay. To go on: sb edit %s --no-sandbox --confirm %s", name, name, name)
 	}
 	msg, err := office.Edit(c, h, name, e)
 	if err != nil {
@@ -92,6 +98,8 @@ const (
 	fBlock  = "Blocked tools"
 	fFolder = "Folder"
 	fAlso   = "Also writes in"
+	fSand   = "Sandbox"
+	fSure   = "Type its name"
 )
 
 func withHint(f field, hint string) field { f.hint = hint; return f }
@@ -152,7 +160,7 @@ func syncEngine(wasKind, wasModel, wasEffort string) func(md *modal) {
 				f.pick(wasEffort)
 			}
 		}
-		for _, l := range []string{fPerm, fBlock} {
+		for _, l := range []string{fPerm, fBlock, fSand} {
 			if f := md.named(l); f != nil {
 				f.na = ""
 				if kind != "claude" {
@@ -168,6 +176,16 @@ func permField(cur string) field {
 		labels: []string{"Auto: a check by Claude, asks when in doubt", "Asks before it edits or runs", "Edits files, asks for the rest", "Never asks"},
 		opt:    map[string]int{office.PermAsk: 1, office.PermEdits: 2, office.PermNever: 3}[cur],
 		hint:   "a worker asks through the orchestrator; the sandbox stays on in all"}
+}
+
+func sandField(off bool) field {
+	f := field{label: fSand, kind: fSelect, opts: []string{"on", "off"},
+		labels: []string{"On: its shell runs in an OS sandbox", "Off: its shell runs like yours (dangerous)"},
+		hint:   "off only for a task that needs it; turn it back on after"}
+	if off {
+		f.opt = 1
+	}
+	return f
 }
 
 func effortField() field {
@@ -205,7 +223,8 @@ func (m *tuiModel) openEdit(name string) {
 		withHint(areaField("Goal", e.Goal, "standing goal (optional)"), "what it works towards in every task"),
 		withHint(areaField("Instructions", e.Instructions, "how it should work, what to avoid… (optional)"), "added to its role prompt; the Prompt tab shows it whole"),
 		withHint(textField(fBlock, e.Blocked, "e.g. WebFetch, Bash(git push:*)"), "Claude Code tool names or rules, comma separated"),
-		withHint(textField(fAlso, also, "no other folder"), "whole paths, comma separated: they open its sandbox there"))
+		withHint(textField(fAlso, also, "no other folder"), "whole paths, comma separated: they open its sandbox there"),
+		sandField(e.NoSandbox), withHint(textField(fSure, "", "only to turn the sandbox off"), "turning it off: its shell can read and change all you can, keys and logins included"))
 	if !god {
 		fs = append(fs, withHint(textField(fFolder, tilde(e.Cwd), ""), "another folder starts a new session"))
 	}
@@ -230,6 +249,10 @@ func (m *tuiModel) openEdit(name string) {
 			if _, err := office.ParseFolders(m.h, name, n.Folders); err != nil {
 				return md.fail(fAlso, err.Error())
 			}
+		}
+		n.NoSandbox = md.val(fSand) == "off" && md.named(fSand).na == ""
+		if n.NoSandbox && !e.NoSandbox && md.val(fSure) != name {
+			return md.fail(fSure, "type "+name+" to run it without its sandbox: its shell can then read and change every file you can (SSH keys, cloud and git logins), reach any server, and change the other agents' work. Only the guard on its file tools and the office's control files stay")
 		}
 		if !god {
 			n.Kind = md.val(fEngine)

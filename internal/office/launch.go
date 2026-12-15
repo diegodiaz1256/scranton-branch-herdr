@@ -470,7 +470,7 @@ func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) 
 		o, recorded = s.Opts, s.Pane
 	} else {
 		// Hired before supervision: rebuild the options from its role.
-		o = HireOpts{Name: name, Kind: r.Kind, Role: r.Role, Goal: r.Goal, Cwd: r.Cwd, Orchestrator: r.Orchestrator, Auto: r.Auto, Args: r.Args, Instructions: r.Instructions, Unsafe: r.Sandbox == "none"}
+		o = HireOpts{Name: name, Kind: r.Kind, Role: r.Role, Goal: r.Goal, Cwd: r.Cwd, Orchestrator: r.Orchestrator, Auto: r.Auto, Args: r.Args, Instructions: r.Instructions, Unsafe: r.Sandbox == "none", NoSandbox: r.Sandbox == SandboxOff}
 		if r.Orchestrator {
 			off := h.Office()
 			o.Model = off.Model

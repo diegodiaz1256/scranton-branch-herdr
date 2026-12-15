@@ -245,7 +245,7 @@ func PreToolUse(h *hive.Hive, env Env, tool string, input map[string]any, cwd st
 		}
 		return ""
 	}
-	if shellTools[lower] && !g.Sandboxed {
+	if shellTools[lower] && !g.Sandboxed && g.Sandbox != "off" {
 		return "Refused: your shell has no OS sandbox here (this agent was started without one), so shell commands are not allowed. Use the file tools inside your folders, or ask god to have the human install bubblewrap and restart you."
 	}
 	if r := otherAgentWrite(g, tool, input, cwd, env.Home); r != "" {

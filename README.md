@@ -74,6 +74,14 @@ with the change and keeps its session; another engine or folder starts a new
 one. A busy agent keeps the change for its next start. The name cannot change
 (it is its folder, address and branch).
 
+**Without sandbox.** In an agent's edit form, Sandbox → Off, or `sb edit
+<name> --no-sandbox --confirm <name>` (Claude Code only, you only: the
+orchestrator cannot ask for it). From its next start its shell runs like
+yours: it can read and change every file you can, keys and logins included,
+reach any server, and change the other agents' work and sb itself. Only the
+guard on its file tools and the office's control files stay. Its sidebar
+line says `⚠ no sandbox`. `--no-sandbox=false`, or Sandbox → On, puts it back.
+
 **Permissions.** A worker (Claude Code) never asks in its own pane. Its request
 waits, the orchestrator opens a question in its own session, and you answer
 there: allow once, always allow that rule until the worker restarts, or deny

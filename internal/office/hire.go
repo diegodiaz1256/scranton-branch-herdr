@@ -31,6 +31,7 @@ type HireOpts struct {
 	Auto         bool   // claude: --permission-mode bypassPermissions (the sandbox and guard stay)
 	Workspace    string
 	Unsafe       bool // run without an OS sandbox (explicit opt-out; the guard stays)
+	NoSandbox    bool // the human's "run without sandbox" (claude): a free shell; the file fence and control files stay
 	Args         []string
 	SbBin        string
 	Timeout      time.Duration
@@ -143,6 +144,23 @@ func SandboxFor(kind string, unsafe bool) (string, error) {
 		return "claude-native", nil
 	}
 	return string(k), nil
+}
+
+// SandboxOff is the mode of an agent the human let run without its OS
+// sandbox: its shell runs like the human's; the guard still fences its file
+// tools and the office's control files.
+const SandboxOff = "off"
+
+// ModeFor is SandboxFor, or SandboxOff for the human's "run without sandbox"
+// (Claude Code only).
+func ModeFor(kind string, unsafe, off bool) (string, error) {
+	if off {
+		if kind != "claude" {
+			return "", fmt.Errorf("only a Claude Code agent can run without its sandbox (this one is %s)", kind)
+		}
+		return SandboxOff, nil
+	}
+	return SandboxFor(kind, unsafe)
 }
 
 // Hire creates (or re-attaches) one agent. One agent per request: a name
@@ -389,7 +407,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "cwd", "cwd": cwd})
 		return nil, err
 	}
-	mode, err := SandboxFor(o.Kind, o.Unsafe)
+	mode, err := ModeFor(o.Kind, o.Unsafe, o.NoSandbox)
 	if err != nil {
 		h.Log(map[string]any{"kind": "hire-refused", "agent": o.Name, "reason": "no-sandbox"})
 		return nil, err
@@ -448,6 +466,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		return nil, err
 	}
 	fence := fmt.Sprintf("FOLDERS: you may write only in %s, your hive folder and %s (god also board.md and tasks.json). Reading elsewhere is fine. A tool guard and an OS sandbox (%s) enforce this.", strings.Join(append([]string{cwd}, extra...), ", "), filepath.Join(h.Root, "research"), mode)
+	if mode == SandboxOff {
+		fence = fmt.Sprintf("FOLDERS: you may write only in %s, your hive folder and %s (god also board.md and tasks.json). Reading elsewhere is fine. The human let your shell run without an OS sandbox: it can reach the whole disk and network, so be careful with it and keep to your folders; a tool guard still fences your file tools and the office's control files.", strings.Join(append([]string{cwd}, extra...), ", "), filepath.Join(h.Root, "research"))
+	}
 	prompt := oneLine(h.SystemPrompt(role, fence))
 
 	env := map[string]string{"SB_AGENT": o.Name, "SB_HIVE": h.Root, "SB_AGENT_DIR": dir, "SB_BIN": o.SbBin}
@@ -482,9 +503,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			ControlPatterns: patterns,
 			DenyRead:        existing(hiddenDirs),
 			DenyReadFiles:   existing(hiddenFiles),
-			RequireSandbox:  mode != "none",
+			RequireSandbox:  mode != "none" && mode != SandboxOff,
 		})
-		if mode == "none" {
+		if mode == "none" || mode == SandboxOff {
 			settings["sandbox"] = map[string]any{"enabled": false}
 		}
 		if len(o.Blocked) > 0 {

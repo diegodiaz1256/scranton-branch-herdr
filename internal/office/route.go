@@ -89,9 +89,9 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		if len(pending) > 0 {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
 		}
-		role := ""
+		role, free := "", false
 		if r, err := h.Role(name); err == nil {
-			role = ShortRole(r.Role)
+			role, free = ShortRole(r.Role), r.Sandbox == SandboxOff
 			tok["sb_role"] = role
 		}
 		// One clear second sidebar line: what it works on, else its role.
@@ -99,6 +99,9 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		if t := tasks[name]; t != "" {
 			tok["sb_task"] = t
 			tok["sb_line"] = "▸ " + t
+		}
+		if free {
+			tok["sb_line"] = "⚠ no sandbox · " + tok["sb_line"].(string)
 		}
 		for k, v := range routeTokens(h, name, a, time.Now()) {
 			tok[k] = v

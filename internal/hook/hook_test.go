@@ -362,3 +362,33 @@ func TestPauseAndGate(t *testing.T) {
 		t.Fatal("the mail is lost after the resume")
 	}
 }
+
+// The human's "run without sandbox": a free shell, the file fence and the
+// control files stay.
+func TestSandboxOffShellFree(t *testing.T) {
+	f := setup(t, false)
+	p := filepath.Join(f.h.AgentDir("jim"), "guard.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g map[string]any
+	if err := json.Unmarshal(b, &g); err != nil {
+		t.Fatal(err)
+	}
+	g["sandbox"] = "off"
+	b, _ = json.Marshal(g)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if d := denied(run(t, f.env, pre("Bash", map[string]any{"command": "ls"}, f.proj))); d != "" {
+		t.Fatal("shell refused:", d)
+	}
+	if d := denied(run(t, f.env, pre("Write", map[string]any{"file_path": "/etc/x"}, f.proj))); !strings.Contains(d, "outside your folders") {
+		t.Fatal("file fence:", d)
+	}
+	ctl := filepath.Join(f.h.AgentDir("jim"), "settings.json")
+	if d := denied(run(t, f.env, pre("Edit", map[string]any{"file_path": ctl}, f.proj))); !strings.Contains(d, "control files") {
+		t.Fatal("control files:", d)
+	}
+}
