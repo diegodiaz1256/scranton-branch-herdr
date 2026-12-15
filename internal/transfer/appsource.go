@@ -264,6 +264,10 @@ func readRoster(p string) map[string]appCard {
 // "github", authHeader: "X-Api-Token", secretRef: "int:jira"). Their
 // values are ordinary words: scrubbing them would cut them out of every
 // file (an id "github", a command, a note).
+// credURL: a URL that carries a login (user:password@host) is a secret
+// whatever its key is called.
+var credURL = regexp.MustCompile(`://[^/@\s]*:[^/@\s]*@`)
+
 var notSecretKey = regexp.MustCompile(`(?i)(type|kind|mode|header|ref|label|name|names|id|ids|url|policy|scopes?|caps?|provider|model)$`)
 
 // secretLooking collects string values under secret-sounding keys.
@@ -273,7 +277,7 @@ func secretLooking(v any, key string, red *Redactor, depth int) {
 	}
 	switch x := v.(type) {
 	case string:
-		if secretName.MatchString(key) && !notSecretKey.MatchString(key) {
+		if secretName.MatchString(key) && (!notSecretKey.MatchString(key) || credURL.MatchString(x)) {
 			red.Add(x)
 		}
 	case []any:

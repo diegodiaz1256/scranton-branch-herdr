@@ -301,3 +301,11 @@ func TestUnpackLeavesBigMembersOut(t *testing.T) {
 		t.Error("research landed with --no-research")
 	}
 }
+
+func TestSecretLookingKeepsCredentialURLs(t *testing.T) {
+	red := &Redactor{}
+	secretLooking(map[string]any{"tokenUrl": "https://bot:hunter2secret@example.com/x", "authType": "bearer"}, "", red, 0)
+	if got := red.Text("https://bot:hunter2secret@example.com/x bearer"); strings.Contains(got, "hunter2secret") || !strings.Contains(got, "bearer") {
+		t.Fatal(got)
+	}
+}
