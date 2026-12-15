@@ -452,7 +452,7 @@ func layoutMap(g memory.Graph, docs []memory.Doc) []mapNode {
 			nodes[i].y = math.Min(math.Max(nodes[i].y+dy[i]*s, 0), 1)
 		}
 	}
-	// Fill the square: the canvas is what is shown, not the layout's margin.
+	// Fill the square: the memCanvas is what is shown, not the layout's margin.
 	x0, y0, x1, y1 := 1.0, 1.0, 0.0, 0.0
 	for _, p := range nodes {
 		x0, y0, x1, y1 = math.Min(x0, p.x), math.Min(y0, p.y), math.Max(x1, p.x), math.Max(y1, p.y)
@@ -547,10 +547,10 @@ func (m *tuiModel) mapMove(k string) {
 }
 
 // braille dots: bit of the sub-pixel (x 0..1, y 0..3) in a cell.
-var brailleBit = [2][4]rune{{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
+var memBraille = [2][4]rune{{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
 
-// canvas is a grid of cells: braille dots for the links, text on top.
-type canvas struct {
+// memCanvas is a grid of cells: braille dots for the links, text on top.
+type memCanvas struct {
 	w, h  int
 	dots  []rune // braille bits per cell
 	dotSt []int  // the link style of a cell's dots (higher wins)
@@ -559,16 +559,16 @@ type canvas struct {
 	used  []bool // a mark or a label is there
 }
 
-func newCanvas(w, h int) *canvas {
+func newMemCanvas(w, h int) *memCanvas {
 	n := w * h
-	return &canvas{w: w, h: h, dots: make([]rune, n), dotSt: make([]int, n), text: make([]rune, n), txtSt: make([]lipgloss.Style, n), used: make([]bool, n)}
+	return &memCanvas{w: w, h: h, dots: make([]rune, n), dotSt: make([]int, n), text: make([]rune, n), txtSt: make([]lipgloss.Style, n), used: make([]bool, n)}
 }
 
 // line draws a link between two cells' centers in sub-pixels.
-func (c *canvas) line(x0, y0, x1, y1, st int) {
+func (c *memCanvas) line(x0, y0, x1, y1, st int) {
 	ax, ay := x0*2+1, y0*4+2
 	bx, by := x1*2+1, y1*4+2
-	dx, dy := abs(bx-ax), -abs(by-ay)
+	dx, dy := memAbs(bx-ax), -memAbs(by-ay)
 	sx, sy := 1, 1
 	if ax > bx {
 		sx = -1
@@ -581,7 +581,7 @@ func (c *canvas) line(x0, y0, x1, y1, st int) {
 		cx, cy := ax/2, ay/4
 		if cx >= 0 && cy >= 0 && cx < c.w && cy < c.h {
 			i := cy*c.w + cx
-			c.dots[i] |= brailleBit[ax%2][ay%4]
+			c.dots[i] |= memBraille[ax%2][ay%4]
 			c.dotSt[i] = max(c.dotSt[i], st)
 		}
 		if ax == bx && ay == by {
@@ -599,7 +599,7 @@ func (c *canvas) line(x0, y0, x1, y1, st int) {
 	}
 }
 
-func abs(v int) int {
+func memAbs(v int) int {
 	if v < 0 {
 		return -v
 	}
@@ -607,7 +607,7 @@ func abs(v int) int {
 }
 
 // put writes s at (x, y) if every cell is free (or force); false if not.
-func (c *canvas) put(x, y int, s string, st lipgloss.Style, force bool) bool {
+func (c *memCanvas) put(x, y int, s string, st lipgloss.Style, force bool) bool {
 	rs := []rune(s)
 	if y < 0 || y >= c.h || x < 0 || x+len(rs) > c.w {
 		return false
@@ -628,7 +628,7 @@ func (c *canvas) put(x, y int, s string, st lipgloss.Style, force bool) bool {
 
 var linkStyles = []lipgloss.Style{lipgloss.NewStyle(), fg(colInk500), fg(colFaint), fg(colLilac), fg(colGold)}
 
-func (c *canvas) render() []string {
+func (c *memCanvas) render() []string {
 	out := make([]string, c.h)
 	for y := 0; y < c.h; y++ {
 		var b strings.Builder
@@ -689,7 +689,7 @@ func (m *tuiModel) memMapBody(x0, y0, cw, room int) []string {
 	}
 	mw, mh = max(mw, 8), max(mh, 3)
 	m.mg.canvasW, m.mg.canvasH = mw, mh
-	c := newCanvas(mw, mh)
+	c := newMemCanvas(mw, mh)
 	pos := func(i int) (int, int) {
 		n := m.mg.nodes[i]
 		return int(math.Round(n.x * float64(mw-1))), int(math.Round(n.y * float64(mh-1)))
