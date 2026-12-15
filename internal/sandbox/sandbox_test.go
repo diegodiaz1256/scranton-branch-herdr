@@ -185,3 +185,16 @@ func TestClaudeSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowUnixSocket(t *testing.T) {
+	s := ClaudeSettings(ClaudeOpts{HookCommand: "sb hook claude"})
+	AllowUnixSocket(s, "/state/run/k1.sock", false)
+	n := s["sandbox"].(map[string]any)["network"].(map[string]any)
+	if got := n["allowUnixSockets"].([]string); len(got) != 1 || got[0] != "/state/run/k1.sock" || n["allowAllUnixSockets"] != nil {
+		t.Fatalf("macOS: %v", n)
+	}
+	AllowUnixSocket(s, "/state/run/k1.sock", true)
+	if n["allowAllUnixSockets"] != true {
+		t.Fatalf("linux: %v", n)
+	}
+}

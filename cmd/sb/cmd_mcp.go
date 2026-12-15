@@ -176,6 +176,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 			}})
 	}
 	tools = append(tools, runnerTools(h, self)...)
+	tools = append(tools, webTools(h, self)...)
 	more := automationTools(c, h, self, isGod) // temps, schedules, task changes
 	if isGod {
 		more = append(more, manageTools(c, h, self)...) // mcp_manage.go

@@ -233,6 +233,9 @@ func runnerLine(h *hive.Hive, r office.Runner) string {
 
 // askText is a waiting question, for the CLI and the TUI.
 func askText(a office.RunnerAsk) []string {
+	if a.Kind == "ssh" {
+		return sshAskText(a)
+	}
 	r := a.Runner
 	var l []string
 	if a.Kind == "propose" {

@@ -219,7 +219,7 @@ func checkJob(h *hive.Hive, job *TempJob, owner string) error {
 		}
 	}
 	job.Kind = orDefault(job.Kind, "claude")
-	if job.Model == "" && job.Kind == "claude" {
+	if job.Model == "" && job.Kind == "claude" && RoleDefault(h, ClassTemp, "claude").Model == "" {
 		job.Model = officeModel(h, "claude")
 	}
 	if job.Cwd != "" && from == "" {
@@ -305,7 +305,7 @@ func StartTemp(c *herdr.Client, h *hive.Hive, name string, job TempJob, by, owne
 		}
 	}
 	res, err := hireTemp(c, h, HireOpts{Name: name, Kind: job.Kind, Role: role, Goal: goal, Cwd: job.Cwd, Model: job.Model,
-		Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin, Timeout: tempStartWait,
+		Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin, Timeout: tempStartWait, Temp: true,
 		Worktree: isolated(&job, off.Project)})
 	if err != nil {
 		// Nothing of a temp that never came up stays on the roster.

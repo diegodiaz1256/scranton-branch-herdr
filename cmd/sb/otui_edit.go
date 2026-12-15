@@ -121,7 +121,7 @@ func engineField(cur string) field {
 // modelOptions are an engine's models; the first is its default.
 func modelOptions(kind string) (ids, labels []string) {
 	ids, labels = []string{""}, []string{"Default (what " + kind + " uses)"}
-	for _, c := range office.Models(kind) {
+	for _, c := range append(append([]office.ModelChoice{}, office.Models(kind)...), office.LocalModels(kind)...) {
 		ids, labels = append(ids, c.ID), append(labels, c.Label)
 	}
 	return
@@ -227,6 +227,7 @@ func (m *tuiModel) openEdit(name string) {
 		withHint(textField(fBlock, e.Blocked, "e.g. WebFetch, Bash(git push:*)"), "Claude Code tool names or rules, comma separated"),
 		withHint(textField(fAlso, also, "no other folder"), "whole paths, comma separated: they open its sandbox there"),
 		sandField(e.NoSandbox), withHint(textField(fSure, "", "only to turn the sandbox off"), "turning it off: its shell can read and change all you can, keys and logins included"))
+	fs = append(fs, accessFields(e)...) // otui_access.go
 	if !god {
 		fs = append(fs, withHint(textField(fFolder, tilde(e.Cwd), ""), "another folder starts a new session"))
 	}
@@ -253,6 +254,7 @@ func (m *tuiModel) openEdit(name string) {
 			}
 		}
 		n.NoSandbox = md.val(fSand) == "off" && md.named(fSand).na == ""
+		n.SSH, n.Web = accessValues(md, e)
 		if n.NoSandbox && !e.NoSandbox && md.val(fSure) != name {
 			return md.fail(fSure, "type "+name+" to run it without its sandbox: its shell can then read and change every file you can (SSH keys, cloud and git logins), reach any server, and change the other agents' work. Only the guard on its file tools and the office's control files stay")
 		}
@@ -388,7 +390,7 @@ func (m *tuiModel) openSettings() {
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	}
 	pw := o.Powers()
-	m.modal = newForm("Settings of office "+hive.Clean(m.h.Name(), 32), []field{
+	m.modal = newForm("Settings of office "+hive.Clean(m.h.Name(), 32), append([]field{
 		withHint(textField("Project folder", tilde(o.Project), "none"), "where new agents work unless you say otherwise"),
 		toggleField("Hire without asking", o.AutoApproveHires, "the orchestrator's hires start without your approval"),
 		withHint(textField("Daily cap, agent", num(o.CostCapUSD), "no cap"), "USD one agent may spend a day; it stops there"),
@@ -401,7 +403,7 @@ func (m *tuiModel) openSettings() {
 		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
 		withHint(selectField("Breaker ladder", []string{"steer", "halt", "stop"}, orDefaultStr(o.BreakerLadder, "steer")), "a breaker signal (error storm, token velocity, no progress) warns, steers, then halts or stops the agent"),
 		toggleField("Graceful close", o.GracefulClose, "closing and stop-all run closing time first: agents save their work and ACK"),
-	}, func(m *tuiModel, v []string) tea.Cmd {
+	}, roleModelFields(o)...), func(m *tuiModel, v []string) tea.Cmd {
 		project := o.Project
 		if strings.TrimSpace(v[0]) == "" {
 			project = ""
@@ -431,9 +433,14 @@ func (m *tuiModel) openSettings() {
 		}
 		auto := v[1] == "y"
 		p := hive.GodPowers{Start: v[4] == "y", Edit: v[5] == "y", Pause: v[6] == "y", Fire: v[7] == "y", Folders: v[8] == "y", Perms: v[9] == "y"}
+		roles, bad, err := roleModelValues(v[12:])
+		if err != nil {
+			return m.modal.fail(bad, err.Error())
+		}
 		return m.saveOffice("office settings saved", func(o *hive.Office) {
 			o.Project, o.AutoApproveHires, o.CostCapUSD, o.OfficeCapUSD = project, auto, caps[0], caps[1]
 			o.BreakerLadder, o.GracefulClose = v[10], v[11] == "y"
+			o.RoleModels = roles
 			if p != o.Powers() {
 				o.GodPowers = &p
 			}

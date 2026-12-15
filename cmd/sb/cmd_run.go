@@ -130,6 +130,14 @@ func cmdRun(args []string) error {
 			stopProxy()
 		}
 	}()
+	// SSH through the office (cmd_access.go): served while this supervisor runs.
+	ssh := &sshRelayServer{h: h, name: name, cli: func() int {
+		if p := cur.Load(); p != nil && p.Process != nil {
+			return p.Process.Pid
+		}
+		return 0
+	}}
+	defer ssh.stop()
 	started := reexec
 	for {
 		if office.Stopped(h, name) {
@@ -145,6 +153,7 @@ func cmdRun(args []string) error {
 				stopProxy()
 				stopProxy = nil
 			}
+			ssh.stop()
 			if err := self.exec(append(os.Environ(), "SB_REEXEC=1")); err != nil {
 				fmt.Printf("\r\n\x1b[33msb was updated but this supervisor could not reload (%v): press q, then start %s again to apply it.\x1b[0m\r\n", err, name)
 				h.Log(map[string]any{"kind": "supervisor-update-failed", "agent": name, "error": err.Error()})
@@ -221,6 +230,9 @@ func cmdRun(args []string) error {
 		}
 		if len(spec.Wrap) > 0 {
 			cmd.Env = append(cmd.Env, "HERDR_SOCKET_PATH="+office.HerdrProxySocket(h, name))
+		}
+		if sock := ssh.ensure(spec.Opts.SSH); sock != "" {
+			cmd.Env = append(cmd.Env, "SSH_AUTH_SOCK="+sock)
 		}
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if tty {

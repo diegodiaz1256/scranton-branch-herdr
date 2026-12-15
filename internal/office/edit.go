@@ -28,6 +28,8 @@ type AgentEdit struct {
 	Blocked, Folders, Cwd    string
 	NoSandbox                bool   // claude: its shell runs without an OS sandbox (the human only)
 	Display                  string // the name shown (empty: its name)
+	SSH                      bool   // SSH through the office (officeaccess.go)
+	Web                      string // the office web tools: WebDefault, WebOn, WebOff
 }
 
 var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$`)
@@ -82,7 +84,7 @@ func CurrentEdit(h *hive.Hive, name string) (AgentEdit, error) {
 	}
 	o := s.Opts
 	e := AgentEdit{Role: o.Role, Goal: o.Goal, Instructions: o.Instructions, Model: o.Model, Effort: o.Effort, Perm: orDefault(o.Perm, PermAuto),
-		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", "), NoSandbox: o.NoSandbox}
+		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", "), NoSandbox: o.NoSandbox, SSH: o.SSH, Web: o.Web}
 	if r, err := h.Role(name); err == nil {
 		e.Display = r.Display
 	}
@@ -161,6 +163,9 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	if e.Effort != "" && e.Effort != was.Effort && !slices.Contains(Efforts(e.Kind), e.Effort) {
 		return false, false, fmt.Errorf("effort %q: %s", e.Effort, orDefault(strings.Join(Efforts(e.Kind), ", "), e.Kind+" has none"))
 	}
+	if e.Web != WebDefault && e.Web != WebOn && e.Web != WebOff {
+		return false, false, fmt.Errorf("web tools %q: on, off or empty (by engine)", e.Web)
+	}
 	e.Perm = orDefault(e.Perm, PermAuto)
 	if e.Perm != PermAuto && e.Perm != PermAsk && e.Perm != PermEdits && e.Perm != PermNever {
 		return false, false, fmt.Errorf("permissions %q: %s, %s, %s or %s", e.Perm, PermAuto, PermAsk, PermEdits, PermNever)
@@ -192,6 +197,7 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	o := &s.Opts
 	o.Role, o.Goal, o.Instructions, o.Model, o.Effort = e.Role, e.Goal, e.Instructions, e.Model, e.Effort
 	o.Auto, o.Perm, o.Blocked, o.Folders, o.NoSandbox = e.Perm == PermNever, "", blocked, folders, e.NoSandbox
+	o.SSH, o.Web = e.SSH, e.Web
 	if e.Perm == PermEdits || e.Perm == PermAsk {
 		o.Perm = e.Perm
 	}
@@ -218,7 +224,7 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	if err := SaveSpec(h, s); err != nil {
 		return false, false, err
 	}
-	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": e.Perm, "blocked": o.Blocked, "folders": o.Folders, "no_sandbox": o.NoSandbox})
+	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": e.Perm, "blocked": o.Blocked, "folders": o.Folders, "no_sandbox": o.NoSandbox, "ssh": o.SSH, "web": o.Web})
 	return true, moved, nil
 }
 
