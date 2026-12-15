@@ -19,7 +19,7 @@ You need herdr 0.9.5 or later on Linux, WSL or macOS, and Go 1.26 or later
 to build.
 
 ```sh
-git clone <this repo> scranton-branch-herdr && cd scranton-branch-herdr
+git clone https://github.com/diegodiaz1256/scranton-branch-herdr.git && cd scranton-branch-herdr
 ./scripts/build.sh --install       # -> bin/sb and ~/.local/bin/sb
 herdr plugin link "$PWD"           # plugins are global to your user
 sb keys install                    # optional: the Alt shortcuts
@@ -825,3 +825,8 @@ scripts/sbtest.sh down
 
 The test server uses its own HOME, so linking the plugin there never
 touches your own herdr.
+
+## License
+
+Apache License 2.0: [LICENSE](LICENSE). Credits:
+[NOTICE](NOTICE).

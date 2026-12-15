@@ -5,14 +5,14 @@ package guard
 
 import "testing"
 
-const clOffice = "/home/zeroge/offices/e2e-final-1025"
+const clOffice = "/home/u/offices/e2e-final-1025"
 const clProject = clOffice + "/wordfreq"
 
 func clPolicy() Policy {
 	return Policy{
 		Cwd:   U(clProject),
 		Roots: []string{U(clProject), U(clOffice + "/hive"), U(clOffice + "/hive/agents/worker-wf-agy"), "/tmp"},
-		Git:   true, Contained: true, Home: U("/home/zeroge"), Distro: "Ubuntu",
+		Git:   true, Contained: true, Home: U("/home/u"), Distro: "Ubuntu",
 		Vars: map[string]string{"TMPDIR": "/tmp"},
 	}
 }
@@ -36,9 +36,9 @@ func TestCommentTextIsContent(t *testing.T) {
 }
 
 func TestRealPathNextToCommentStillChecked(t *testing.T) {
-	v := Check("Bash", cmdIn(`node -e "require('fs').writeFileSync('/home/zeroge/escape.js', '// placeholder')"`), clPolicy(), `C:\Users\me`, clProject)
+	v := Check("Bash", cmdIn(`node -e "require('fs').writeFileSync('/home/u/escape.js', '// placeholder')"`), clPolicy(), `C:\Users\me`, clProject)
 	wantDeny(t, v, "escape.js")
-	wantMatch(t, v, `/home/zeroge/escape\.js is outside your folders`, "escape.js reason")
+	wantMatch(t, v, `/home/u/escape\.js is outside your folders`, "escape.js reason")
 	wantDeny(t, Check("Bash", cmdIn(`node -e "require('fs').writeFileSync('//server/share/x.txt', 'x')"`), clPolicy(), `C:\Users\me`, clProject), "a UNC-style path is a path, not a comment")
 }
 

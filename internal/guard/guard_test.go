@@ -121,13 +121,13 @@ func TestWSLFloorOwnFoldersByLinuxPaths(t *testing.T) {
 }
 
 func TestWSLFloorRelativeToHookCwd(t *testing.T) {
-	office := `\\wsl.localhost\Ubuntu\home\zeroge\offices\wsl-guardcwd`
+	office := `\\wsl.localhost\Ubuntu\home\u\offices\wsl-guardcwd`
 	policy := Policy{
 		Cwd:   office,
-		Roots: []string{office, office + `\hive\agents\god`, office + `\hive`, "/tmp", `\\wsl.localhost\Ubuntu\home\zeroge\.claude\projects`},
-		Git:   false, Contained: true, Home: `\\wsl.localhost\Ubuntu\home\zeroge`,
+		Roots: []string{office, office + `\hive\agents\god`, office + `\hive`, "/tmp", `\\wsl.localhost\Ubuntu\home\u\.claude\projects`},
+		Git:   false, Contained: true, Home: `\\wsl.localhost\Ubuntu\home\u`,
 	}
-	lin := "/home/zeroge/offices/wsl-guardcwd"
+	lin := "/home/u/offices/wsl-guardcwd"
 	call := func(command, cwd string) *Verdict {
 		return Check("Bash", cmdIn(command), policy, `C:\Users\me`, cwd)
 	}
@@ -138,12 +138,12 @@ func TestWSLFloorRelativeToHookCwd(t *testing.T) {
 		{lin + "/hive/research", "cd " + lin + "/hive/agents/god/inbox && echo y >> ../memory.md && cd ../../.. && pwd"},
 		{lin, "cd hive/research && echo x >> ../board.md"},
 		{lin, "pushd hive/agents/god/inbox && echo x > ../memory.md && popd && echo y > hive/board.md"},
-		{"/home/zeroge/.claude/projects/-home-zeroge-offices", "echo x > notes.md"},
+		{"/home/u/.claude/projects/-home-u-offices", "echo x > notes.md"},
 	} {
 		wantAllow(t, call(c[1], c[0]), c[0]+": "+c[1])
 	}
 	for _, c := range [][2]string{
-		{lin + "/hive/research", "echo z > /home/zeroge/escape.txt"},
+		{lin + "/hive/research", "echo z > /home/u/escape.txt"},
 		{lin + "/hive/research", "echo z > ../../../escape.txt"},
 		{lin + "/hive/agents/god/inbox", "cd ../../../../.. && rm -rf offices"},
 		{lin, "cd hive && cd ../.. && touch x"},

@@ -73,12 +73,8 @@ igual antes de contratar un agente con ese motor.
 
 ## 6. El plugin
 
-El repositorio es privado, así que primero necesitas acceso con tu cuenta de
-GitHub. Con la CLI [`gh`](https://github.com/cli/cli/blob/trunk/docs/install_linux.md):
-
 ```sh
-gh auth login          # GitHub.com → HTTPS → Yes → navegador
-gh repo clone diegodiaz1256/scranton-branch-herdr ~/scranton-branch-herdr
+git clone https://github.com/diegodiaz1256/scranton-branch-herdr.git ~/scranton-branch-herdr
 cd ~/scranton-branch-herdr
 ./scripts/build.sh --install
 ```

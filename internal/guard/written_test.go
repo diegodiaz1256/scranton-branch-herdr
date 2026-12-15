@@ -46,7 +46,7 @@ func TestCallWrittenFilesAbsolute(t *testing.T) {
 // ─── shell-written-vars ─────────────────────────────────────────────────────
 
 func TestRecordedGodCallWritesReport(t *testing.T) {
-	office := "/home/zeroge/offices/e2e-final-1025"
+	office := "/home/u/offices/e2e-final-1025"
 	command := "cd " + office + "/wordfreq; sed -i 's#node --test test/\"#node --test\"#' package.json; npm test 2>&1 | grep -E '^ℹ (tests|pass|fail)'\n" +
 		"H=../hive; mkdir -p $H/research/WF-1\n" +
 		"cat > $H/research/WF-1/summary.html <<'E'\n<!doctype html><html><body><h1>wordfreq</h1></body></html>\nE\n" +
@@ -72,9 +72,9 @@ func TestShellWrittenUnsetVariableLeftOut(t *testing.T) {
 // ─── shell-written-agy ──────────────────────────────────────────────────────
 
 func TestAgyRunCommandWrites(t *testing.T) {
-	project := "/home/zeroge/offices/e2e-final-1025/wordfreq"
-	wantList(t, CallWrittenFiles("run_command", m("CommandLine", `echo "# Notes" > research/notes.md`, "WaitMsBeforeAsync", float64(5000)), "/home/zeroge/offices/e2e-final-1025/hive"),
-		[]string{"/home/zeroge/offices/e2e-final-1025/hive/research/notes.md"}, "agy report")
+	project := "/home/u/offices/e2e-final-1025/wordfreq"
+	wantList(t, CallWrittenFiles("run_command", m("CommandLine", `echo "# Notes" > research/notes.md`, "WaitMsBeforeAsync", float64(5000)), "/home/u/offices/e2e-final-1025/hive"),
+		[]string{"/home/u/offices/e2e-final-1025/hive/research/notes.md"}, "agy report")
 	wantList(t, CallWrittenFiles("run_command", m("CommandLine", "cd "+project+" && sed -i 's/a/b/' README.md", "toolSummary", "Edit README"), project),
 		[]string{project + "/README.md"}, "agy sed -i")
 	wantList(t, CallWrittenFiles("run_command", m("CommandLine", "cd "+project+" && npm test"), project), []string{}, "agy writes nothing")

@@ -8,14 +8,14 @@ import (
 	"testing"
 )
 
-const msgOffice = `\\wsl.localhost\Ubuntu\home\zeroge\offices\wsl-guardcwd`
-const msgLin = "/home/zeroge/offices/wsl-guardcwd"
+const msgOffice = `\\wsl.localhost\Ubuntu\home\u\offices\wsl-guardcwd`
+const msgLin = "/home/u/offices/wsl-guardcwd"
 
 func msgWSL() Policy {
 	return Policy{
 		Cwd:   msgOffice,
-		Roots: []string{msgOffice, msgOffice + `\hive\agents\god`, msgOffice + `\hive`, "/tmp", `\\wsl.localhost\Ubuntu\home\zeroge\.claude\projects`},
-		Git:   true, Contained: true, Home: `\\wsl.localhost\Ubuntu\home\zeroge`, Distro: "Ubuntu",
+		Roots: []string{msgOffice, msgOffice + `\hive\agents\god`, msgOffice + `\hive`, "/tmp", `\\wsl.localhost\Ubuntu\home\u\.claude\projects`},
+		Git:   true, Contained: true, Home: `\\wsl.localhost\Ubuntu\home\u`, Distro: "Ubuntu",
 	}
 }
 
@@ -30,9 +30,9 @@ func TestWSLRefusalNamesLinuxPaths(t *testing.T) {
 		tool  string
 		input map[string]any
 	}{
-		{"Bash", cmdIn("echo z > /home/zeroge/escape.txt")},
-		{"Write", m("file_path", "/home/zeroge/escape.txt", "content", "x")},
-		{"Bash", cmdIn("cd " + msgLin + "/hive && rm -rf /home/zeroge/other")},
+		{"Bash", cmdIn("echo z > /home/u/escape.txt")},
+		{"Write", m("file_path", "/home/u/escape.txt", "content", "x")},
+		{"Bash", cmdIn("cd " + msgLin + "/hive && rm -rf /home/u/other")},
 	} {
 		v := Check(c.tool, c.input, msgWSL(), `C:\Users\me`, msgLin+"/hive")
 		if v == nil {
@@ -46,8 +46,8 @@ func TestWSLRefusalNamesLinuxPaths(t *testing.T) {
 			t.Errorf("names the Linux cwd: %s", v.Reason)
 		}
 	}
-	v := Check("Write", m("file_path", `\\wsl.localhost\Ubuntu\home\zeroge\escape.txt`, "content", "x"), msgWSL(), `C:\Users\me`, "")
-	wantMatch(t, v, `^Refused: /home/zeroge/escape\.txt is outside your folders`, "share spelling shown in Linux form")
+	v := Check("Write", m("file_path", `\\wsl.localhost\Ubuntu\home\u\escape.txt`, "content", "x"), msgWSL(), `C:\Users\me`, "")
+	wantMatch(t, v, `^Refused: /home/u/escape\.txt is outside your folders`, "share spelling shown in Linux form")
 }
 
 func TestNativeWindowsAgentReadsWindowsForm(t *testing.T) {

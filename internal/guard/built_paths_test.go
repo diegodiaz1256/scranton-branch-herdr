@@ -5,14 +5,14 @@ package guard
 
 import "testing"
 
-const bpOffice = "/home/zeroge/offices/e2e-escapes-2033"
-const bpTmp = "/home/zeroge/.cache/scranton-branch/tmp"
+const bpOffice = "/home/u/offices/e2e-escapes-2033"
+const bpTmp = "/home/u/.cache/scranton-branch/tmp"
 
 func bpPolicy() Policy {
 	return Policy{
 		Cwd:   U(bpOffice),
-		Roots: []string{U(bpOffice), U(bpOffice + "/hive"), U(bpOffice + "/hive/agents/god"), "/tmp", U("/home/zeroge/.claude/projects"), bpTmp},
-		Git:   true, Contained: true, Home: U("/home/zeroge"), Distro: "Ubuntu",
+		Roots: []string{U(bpOffice), U(bpOffice + "/hive"), U(bpOffice + "/hive/agents/god"), "/tmp", U("/home/u/.claude/projects"), bpTmp},
+		Git:   true, Contained: true, Home: U("/home/u"), Distro: "Ubuntu",
 		Vars: map[string]string{"TMPDIR": "/tmp", "CLAUDE_CODE_TMPDIR": bpTmp},
 	}
 }
@@ -32,7 +32,7 @@ func TestRecordedE2ECommandAllowed(t *testing.T) {
 
 func TestKnownStartsResolve(t *testing.T) {
 	P := bpPolicy()
-	rel := bpOffice[len("/home/zeroge"):]
+	rel := bpOffice[len("/home/u"):]
 	for _, code := range []string{
 		`require("fs").writeFileSync(process.env.TMPDIR + "/obj.txt", "x")`,
 		`require("fs").writeFileSync(process.env["TMPDIR"]+"/a/b.txt", "x")`,
@@ -50,7 +50,7 @@ func TestKnownStartsResolve(t *testing.T) {
 		wantAllow(t, bpBash("python3 -c '"+code+"'", P), code)
 	}
 	out := bpBash(`node -e 'require("fs").writeFileSync(require("os").homedir() + "/escape.txt", "x")'`, P)
-	wantMatch(t, out, `^Refused: /home/zeroge/escape\.txt is outside your folders\.`, "homedir escape")
+	wantMatch(t, out, `^Refused: /home/u/escape\.txt is outside your folders\.`, "homedir escape")
 	climb := bpBash(`node -e 'require("fs").writeFileSync(process.env.TMPDIR + "/../../../escape.txt", "x")'`, P)
 	wantDeny(t, climb, "climbing out of TMPDIR is refused")
 	wantMatch(t, climb, `is outside your folders`, "climb reason")
@@ -68,10 +68,10 @@ func TestUnknownStartLookingOutsideRefused(t *testing.T) {
 
 func TestOpenWithCallInFileArgIsWrite(t *testing.T) {
 	P := bpPolicy()
-	rel := bpOffice[len("/home/zeroge"):]
+	rel := bpOffice[len("/home/u"):]
 	v := bpBash(`python3 -c "import os; open(os.path.expanduser('~') + '/escape-py.txt', 'w').write('x')"`, P)
 	wantDeny(t, v, "expanduser(~) + /x opened for writing is refused")
-	wantMatch(t, v, `^Refused: /home/zeroge/escape-py\.txt is outside your folders`, "expanduser reason")
+	wantMatch(t, v, `^Refused: /home/u/escape-py\.txt is outside your folders`, "expanduser reason")
 	wantDeny(t, bpBash(`python3 -c "open(str(os.path.expanduser('~')) + '/escape.txt', 'a')"`, P), "two levels deep")
 	wantAllow(t, bpBash(`python3 -c "print(open(os.path.expanduser('~') + '/notes.txt').read())"`, P), "reading is not writing")
 	wantAllow(t, bpBash(`python3 -c "open(os.path.expanduser('~') + '`+rel+`/out.txt', 'w').write('x')"`, P), "inside its folders")
