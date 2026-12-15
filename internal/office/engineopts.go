@@ -91,7 +91,9 @@ func ForgetEngines() {
 // engineArgs are the flags for o's model and effort.
 func engineArgs(o HireOpts) []string {
 	var a []string
-	if o.Model != "" && TakesModel(o.Kind) {
+	if la := localModelArgs(o); la != nil { // localmodels.go
+		a = append(a, la...)
+	} else if o.Model != "" && TakesModel(o.Kind) {
 		a = append(a, "--model", o.Model)
 	}
 	if o.Effort != "" {

@@ -121,7 +121,7 @@ func engineField(cur string) field {
 // modelOptions are an engine's models; the first is its default.
 func modelOptions(kind string) (ids, labels []string) {
 	ids, labels = []string{""}, []string{"Default (what " + kind + " uses)"}
-	for _, c := range office.Models(kind) {
+	for _, c := range append(append([]office.ModelChoice{}, office.Models(kind)...), office.LocalModels(kind)...) {
 		ids, labels = append(ids, c.ID), append(labels, c.Label)
 	}
 	return
@@ -390,7 +390,7 @@ func (m *tuiModel) openSettings() {
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	}
 	pw := o.Powers()
-	m.modal = newForm("Settings of office "+hive.Clean(m.h.Name(), 32), []field{
+	m.modal = newForm("Settings of office "+hive.Clean(m.h.Name(), 32), append([]field{
 		withHint(textField("Project folder", tilde(o.Project), "none"), "where new agents work unless you say otherwise"),
 		toggleField("Hire without asking", o.AutoApproveHires, "the orchestrator's hires start without your approval"),
 		withHint(textField("Daily cap, agent", num(o.CostCapUSD), "no cap"), "USD one agent may spend a day; it stops there"),
@@ -401,7 +401,7 @@ func (m *tuiModel) openSettings() {
 		toggleField("God: fire", pw.Fire, "fire an agent (its folder is archived)"),
 		toggleField("God: folders", pw.Folders, "change an agent's folder and the folders it may write in"),
 		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
-	}, func(m *tuiModel, v []string) tea.Cmd {
+	}, roleModelFields(o)...), func(m *tuiModel, v []string) tea.Cmd {
 		project := o.Project
 		if strings.TrimSpace(v[0]) == "" {
 			project = ""
@@ -431,8 +431,13 @@ func (m *tuiModel) openSettings() {
 		}
 		auto := v[1] == "y"
 		p := hive.GodPowers{Start: v[4] == "y", Edit: v[5] == "y", Pause: v[6] == "y", Fire: v[7] == "y", Folders: v[8] == "y", Perms: v[9] == "y"}
+		roles, bad, err := roleModelValues(v[10:])
+		if err != nil {
+			return m.modal.fail(bad, err.Error())
+		}
 		return m.saveOffice("office settings saved", func(o *hive.Office) {
 			o.Project, o.AutoApproveHires, o.CostCapUSD, o.OfficeCapUSD = project, auto, caps[0], caps[1]
+			o.RoleModels = roles
 			if p != o.Powers() {
 				o.GodPowers = &p
 			}

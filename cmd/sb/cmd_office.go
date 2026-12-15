@@ -24,7 +24,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | rename <old> <new> [--close] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -85,6 +85,8 @@ func cmdOffice(args []string) error {
 		}
 		fmt.Printf("office %s open (%s): %s\n", name, h.Root, msg)
 		return nil
+	case "settings":
+		return cmdOfficeSettings(args) // cmd_rolemodels.go
 	case "rename":
 		return cmdOfficeRename(c, args)
 	case "close":

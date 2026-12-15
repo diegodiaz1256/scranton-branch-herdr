@@ -43,6 +43,7 @@ type HireOpts struct {
 	Instructions string   // the human's own words, added to the role prompt
 	SSH          bool     // SSH through the office (officeaccess.go): its supervisor serves it an ssh-agent relay
 	Web          string   // the office web tools: WebDefault (by engine), WebOn or WebOff
+	Temp         bool     // a temp (rolemodels.go: the temps' default model and effort)
 	Worktree     bool     // work in its own git worktree of Cwd (branch sb/<name>/work)
 }
 
@@ -193,6 +194,8 @@ func Hire(c *herdr.Client, h *hive.Hive, o HireOpts) (*Result, error) {
 	if _, err := h.Role(o.Name); err == nil && SupervisorAlive(h, o.Name) {
 		return &Result{Name: o.Name, Pane: SupervisorPane(h, o.Name), Adopted: true, Note: "already starting: its supervisor is running"}, nil
 	}
+	// The office's default model and effort for this kind of agent (rolemodels.go).
+	applyRoleDefaults(h, &o)
 	if o.SbBin == "" {
 		o.SbBin = HireBin
 	}
@@ -584,6 +587,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		}
 		for k, v := range extraEnv {
 			env[k] = v
+		}
+		if err := writeLocalModel(h, o, env); err != nil { // localmodels.go
+			return nil, err
 		}
 		args = append(append(lead, args...), engineArgs(o)...)
 		ts := toolStateFor(o.Kind, home)

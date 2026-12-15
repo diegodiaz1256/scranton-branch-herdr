@@ -132,6 +132,10 @@ type Office struct {
 	Caps
 	// Temps (automation.go).
 	Automation
+	// RoleModels: the default model and effort per kind of agent (god,
+	// hire, temp) and engine, applied when an agent is created without one
+	// (office/rolemodels.go).
+	RoleModels map[string]map[string]RoleModel `json:"role_models,omitempty"`
 }
 
 // GodPowers are the human's grants to the orchestrator. Its hires without
@@ -331,4 +335,10 @@ func randHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// RoleModel is a default model and effort (Office.RoleModels).
+type RoleModel struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }

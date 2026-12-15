@@ -177,7 +177,7 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 				refuse(req.Name, err.Error())
 				continue
 			}
-			if req.Model == "" && (req.Kind == "" || req.Kind == "claude") {
+			if req.Model == "" && (req.Kind == "" || req.Kind == "claude") && RoleDefault(h, ClassHire, "claude").Model == "" {
 				req.Model = officeModel(h, "claude")
 			}
 			if who == off.Orchestrator && auto {
