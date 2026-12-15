@@ -571,7 +571,7 @@ func rosterColumns(cw int) rosterCols {
 }
 
 func (m *tuiModel) rosterRow(r manageRow, c rosterCols) string {
-	name := hive.Clean(r.Name, 32)
+	name := hive.Clean(orDefaultStr(r.Display, r.Name), 32)
 	a := m.av(r.Name, r.Role, r.Engine)
 	if r.God {
 		name += " ★"
@@ -737,7 +737,7 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 	a := m.av(r.Name, r.Role, r.Engine)
 	col := avatarFg(a.Color)
 	state := rowState(*r)
-	name := hive.Clean(r.Name, 32)
+	name := hive.Clean(orDefaultStr(r.Display, r.Name), 32)
 	if r.God {
 		name += " ★ orchestrator"
 	}

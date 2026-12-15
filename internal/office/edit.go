@@ -26,7 +26,8 @@ type AgentEdit struct {
 	Kind, Model, Effort      string
 	Perm                     string // PermAsk, PermEdits, PermNever
 	Blocked, Folders, Cwd    string
-	NoSandbox                bool // claude: its shell runs without an OS sandbox (the human only)
+	NoSandbox                bool   // claude: its shell runs without an OS sandbox (the human only)
+	Display                  string // the name shown (empty: its name)
 }
 
 var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}$`)
@@ -82,6 +83,9 @@ func CurrentEdit(h *hive.Hive, name string) (AgentEdit, error) {
 	o := s.Opts
 	e := AgentEdit{Role: o.Role, Goal: o.Goal, Instructions: o.Instructions, Model: o.Model, Effort: o.Effort, Perm: orDefault(o.Perm, PermAuto),
 		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", "), NoSandbox: o.NoSandbox}
+	if r, err := h.Role(name); err == nil {
+		e.Display = r.Display
+	}
 	if o.Auto {
 		e.Perm = PermNever
 	}
@@ -108,6 +112,23 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	}
 	if e.Instructions != was.Instructions {
 		e.Instructions = CleanText(e.Instructions, 8000)
+	}
+	if e.Display != was.Display {
+		e.Display = hive.Clean(strings.TrimSpace(e.Display), 32)
+		if e.Display == name {
+			e.Display = ""
+		}
+		// A new name shown changes no start: saved at once.
+		r, err := h.Role(name)
+		if err != nil {
+			return false, false, err
+		}
+		r.Display = e.Display
+		if err := h.EnsureAgent(*r); err != nil {
+			return false, false, err
+		}
+		h.Log(map[string]any{"kind": "rename", "agent": name, "display": e.Display})
+		was.Display = e.Display
 	}
 	if e.Cwd != was.Cwd {
 		if s.Opts.Orchestrator {
@@ -204,11 +225,20 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 // Edit saves e and starts a running agent again with it, unless it is in
 // the middle of a turn. It says what happened.
 func Edit(c *herdr.Client, h *hive.Hive, name string, e AgentEdit) (string, error) {
+	shown := DisplayName(h, name)
 	changed, moved, err := SaveEdit(h, name, e)
 	if err != nil {
 		return "", err
 	}
+	renamed := ""
+	if now := DisplayName(h, name); now != shown {
+		_, _ = RouteAndWake(c, h) // the sidebar shows it now
+		renamed = name + " is shown as " + now + ". "
+	}
 	if !changed {
+		if renamed != "" {
+			return strings.TrimSpace(renamed), nil
+		}
 		return name + ": nothing changed", nil
 	}
 	a, err := LiveAgent(c, h, name)

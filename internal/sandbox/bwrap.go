@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -95,10 +96,12 @@ func hiddenHome(p Profile) (dirs, files []string) {
 // MountPoints are the paths a profile mounts over (for the existence check).
 func MountPoints(p Profile) []string {
 	d, f := hiddenHome(p)
-	out := append(append([]string{}, d...), f...)
-	out = append(out, WSLInteropDir)
-	out = append(out, p.Hide...)
-	out = append(out, p.HideFiles...)
+	var out []string
+	for _, h := range append(append(append(append([]string{}, d...), f...), WSLInteropDir), append(p.Hide, p.HideFiles...)...) {
+		if m := mountPoint(h); m != "" {
+			out = append(out, m)
+		}
+	}
 	return append(out, p.WritableFiles...)
 }
 
@@ -168,13 +171,13 @@ func BwrapArgs(p Profile, exists func(string) bool) []string {
 	}
 	hd, hf := hiddenHome(p)
 	for _, h := range clean(append(append(hd, WSLInteropDir), p.Hide...)) {
-		if exists(h) {
-			args = append(args, "--tmpfs", h)
+		if m := mountPoint(h); m != "" && exists(m) {
+			args = append(args, "--tmpfs", m)
 		}
 	}
 	for _, f := range clean(append(hf, p.HideFiles...)) {
-		if exists(f) {
-			args = append(args, "--ro-bind", "/dev/null", f)
+		if m := mountPoint(f); m != "" && exists(m) {
+			args = append(args, "--ro-bind", "/dev/null", m)
 		}
 	}
 	for _, f := range clean(p.ReadFiles) {
@@ -249,4 +252,21 @@ func Probe() error {
 		}
 	})
 	return probeErr
+}
+
+// mountPoint is where to mount over p to hide it: p itself, or for a
+// symlink (on WSL ~/.aws is often one into /mnt/c) the path it leads to,
+// since bwrap cannot mount over a symlink; hiding the target hides the link
+// too. A broken link hides nothing: "". (A path not here is left to the
+// existence check.)
+func mountPoint(p string) string {
+	st, err := os.Lstat(p)
+	if err != nil || st.Mode()&os.ModeSymlink == 0 {
+		return p
+	}
+	t, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return ""
+	}
+	return t
 }

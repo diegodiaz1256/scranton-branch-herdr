@@ -86,3 +86,33 @@ func cmdEnv(args []string) error {
 	}
 	return errors.New("usage: sb env [list] | set NAME=VALUE [--agents a,b] | unset NAME")
 }
+
+func init() {
+	register("order", "the agents' order, which Alt+1…9 follow: order [name name …] (the ones named first, the rest after)", cmdOrder)
+}
+
+func cmdOrder(args []string) error {
+	c, h, err := openHive()
+	if err != nil {
+		return err
+	}
+	order := office.Order(h)
+	if len(args) > 0 {
+		if order, err = office.SetOrder(h, args); err != nil {
+			return err
+		}
+		_, _ = office.RouteAndWake(c, h)
+	}
+	for i, n := range order {
+		key := "     "
+		if i < 9 {
+			key = fmt.Sprintf("Alt+%d", i+1)
+		}
+		shown := office.DisplayName(h, n)
+		if shown != n {
+			shown += " (" + n + ")"
+		}
+		fmt.Println(key, shown)
+	}
+	return nil
+}

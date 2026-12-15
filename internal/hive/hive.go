@@ -115,6 +115,9 @@ type Office struct {
 	// GodPowers: what the orchestrator may manage by itself through its
 	// MCP tools (nil: DefaultGodPowers). Never an agent's sandbox.
 	GodPowers *GodPowers `json:"god_powers,omitempty"`
+	// AgentOrder: the human's order of the agents (Alt+1…9, views);
+	// agents not in it follow, the orchestrator first.
+	AgentOrder []string `json:"agent_order,omitempty"`
 	// Phone: the agents are shown in herdr's phone app (internal/phone).
 	Phone bool `json:"phone,omitempty"`
 	// Icons: the avatar icon set, nerd (default), ascii or none
@@ -214,7 +217,10 @@ type Role struct {
 	Args         []string `json:"args,omitempty"`
 	// Instructions: the human's own words, added to the role prompt.
 	Instructions string `json:"instructions,omitempty"`
-	CreatedAt    string `json:"created_at"`
+	// Display: the name the human sees (sidebar, views); Name stays its
+	// folder, mail address and branch.
+	Display   string `json:"display,omitempty"`
+	CreatedAt string `json:"created_at"`
 }
 
 func (h *Hive) Role(name string) (*Role, error) {

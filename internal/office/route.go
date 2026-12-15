@@ -115,7 +115,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		meta := map[string]any{"tokens": tok}
 		if r, err := h.Role(name); err == nil {
-			meta["display_agent"] = KeyPrefix(h, name) + AvatarOf(h, name).Prefix() + SidebarName(name, r.Orchestrator)
+			meta["display_agent"] = KeyPrefix(h, name) + AvatarOf(h, name).Prefix() + SidebarName(orDefault(r.Display, name), r.Orchestrator)
 		}
 		_ = c.ReportMetadata(a.PaneID, meta)
 		// The human's chat goes first, one turn per idle moment (it waits
@@ -220,16 +220,60 @@ func CurrentTasks(h *hive.Hive) map[string]string { return currentTasks(h) }
 // Order is the office's agents as the Agents view lists them and Alt+1..9
 // counts them: the orchestrator, then by name, running or not.
 func Order(h *hive.Hive) []string {
-	god := h.Office().Orchestrator
+	o := h.Office()
+	members := h.Members()
 	var out []string
-	for _, n := range h.Members() {
-		if n == god {
-			out = append([]string{n}, out...)
-		} else {
+	for _, n := range o.AgentOrder {
+		if slices.Contains(members, n) && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
-	return out
+	var rest []string
+	for _, n := range members {
+		if slices.Contains(out, n) {
+			continue
+		}
+		if n == o.Orchestrator {
+			rest = append([]string{n}, rest...)
+		} else {
+			rest = append(rest, n)
+		}
+	}
+	return append(out, rest...)
+}
+
+// MoveAgent moves name by delta places in the order (Alt+1…9 follow it).
+func MoveAgent(h *hive.Hive, name string, delta int) ([]string, error) {
+	order := Order(h)
+	i := slices.Index(order, name)
+	if i < 0 {
+		return nil, fmt.Errorf("%s is not an agent of this office", name)
+	}
+	j := max(0, min(len(order)-1, i+delta))
+	order = slices.Delete(order, i, i+1)
+	order = slices.Insert(order, j, name)
+	return order, h.UpdateOffice(func(o *hive.Office) { o.AgentOrder = order })
+}
+
+// SetOrder puts these agents first, in this order.
+func SetOrder(h *hive.Hive, names []string) ([]string, error) {
+	for _, n := range names {
+		if _, err := h.Role(n); err != nil {
+			return nil, fmt.Errorf("%s is not an agent of this office", hive.Clean(n, 40))
+		}
+	}
+	if err := h.UpdateOffice(func(o *hive.Office) { o.AgentOrder = names }); err != nil {
+		return nil, err
+	}
+	return Order(h), nil
+}
+
+// DisplayName is the name the human gave the agent, or its name.
+func DisplayName(h *hive.Hive, name string) string {
+	if r, err := h.Role(name); err == nil && r.Display != "" {
+		return r.Display
+	}
+	return name
 }
 
 // KeyPrefix is the digit that goes to the agent with Alt ("2 "), "" past 9.

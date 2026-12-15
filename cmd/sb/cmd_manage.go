@@ -40,6 +40,7 @@ func registerManageCmds() {
 // manageRow is one roster line.
 type manageRow struct {
 	Name, Role, Engine, State, Task, Sandbox, Pane string
+	Display                                        string // the name the human gave it ("": Name)
 	Unread, Queued                                 int
 	God, Live                                      bool
 	// HumanHalted: halted by the human (h, sb halt) until unhalted.
@@ -71,12 +72,12 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 	costs := office.ManageCost(h, time.Now())
 	god := h.Office().Orchestrator
 	var rows []manageRow
-	for _, n := range h.Members() {
+	for _, n := range office.Order(h) {
 		r, err := h.Role(n)
 		if err != nil {
 			continue
 		}
-		row := manageRow{Name: n, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
+		row := manageRow{Name: n, Display: r.Display, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
 			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god,
 			HumanHalted: office.HumanHalted(h, n), Paused: h.AgentPaused(n), Cost: costs[n].Cell, CostState: costs[n].State,
 			Icon: avatar.For(n, r.Role, r.Kind, n == god, office.IconMode(h)).Prefix()}
@@ -89,11 +90,7 @@ func manageRows(c *herdr.Client, h *hive.Hive) []manageRow {
 		if a, ok := live[n]; ok {
 			row.State, row.Pane, row.Live = a.Status, a.PaneID, true
 		}
-		if row.God {
-			rows = append([]manageRow{row}, rows...)
-		} else {
-			rows = append(rows, row)
-		}
+		rows = append(rows, row)
 	}
 	return rows
 }

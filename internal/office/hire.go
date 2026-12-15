@@ -261,6 +261,34 @@ type toolState struct {
 	Dirs     []string // writable folders (made on the host if missing)
 	Files    []string // writable single files (bound only if they exist)
 	Controls []string // read-only, even inside a writable folder
+	// Placeholders: controls inside a writable folder made on the host when
+	// missing (a folder for a name without an extension, else "{}"), so the
+	// read-only bind holds them and the agent cannot create them for the
+	// user's own CLI to load outside the sandbox.
+	Placeholders []string
+}
+
+// makePlaceholders creates the missing ones.
+func makePlaceholders(ps []string) {
+	for _, p := range ps {
+		if _, err := os.Lstat(p); err == nil {
+			continue
+		}
+		if filepath.Ext(p) == "" {
+			_ = os.MkdirAll(p, 0o700)
+		} else if f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			_, _ = f.WriteString("{}\n")
+			f.Close()
+		}
+	}
+}
+
+func piControls(j func(p ...string) string) []string {
+	var out []string
+	for _, n := range []string{"settings.json", "models.json", "mcp.json", "trust.json", "extensions", "bin", "skills"} {
+		out = append(out, j(".pi", "agent", n))
+	}
+	return out
 }
 
 func toolStateFor(kind, home string) toolState {
@@ -285,9 +313,12 @@ func toolStateFor(kind, home string) toolState {
 		}
 	case "pi":
 		return toolState{
-			Dirs:     []string{j(".pi", "agent", "sessions")},
-			Files:    []string{j(".pi", "agent", "auth.json")},
-			Controls: []string{j(".pi", "agent", "settings.json"), j(".pi", "agent", "extensions"), j(".pi", "agent", "models.json")},
+			// pi locks a file with a <file>.lock folder beside it and keeps
+			// models-store.json there: its folder is writable; what pi runs
+			// or trusts outside the sandbox stays read-only.
+			Dirs:         []string{j(".pi", "agent")},
+			Controls:     piControls(j),
+			Placeholders: piControls(j),
 		}
 	case "opencode":
 		return toolState{
@@ -546,6 +577,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		}
 		args = append(append(lead, args...), engineArgs(o)...)
 		ts := toolStateFor(o.Kind, home)
+		makePlaceholders(ts.Placeholders)
 		for _, d := range ts.Dirs {
 			_ = os.MkdirAll(d, 0o700) // a bind needs it there; the parent stays read-only
 		}

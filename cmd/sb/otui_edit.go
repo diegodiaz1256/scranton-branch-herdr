@@ -21,7 +21,7 @@ import (
 )
 
 func registerEditCmds() {
-	register("edit", "change an agent: sb edit <name> [--role R] [--goal G] [--instructions T] [--model M] [--effort E] [--permissions P] [--block TOOLS] [--also DIRS] [--kind K] [--cwd DIR] [--no-sandbox --confirm NAME | --no-sandbox=false]", cmdEdit)
+	register("edit", "change an agent: sb edit <name> [--role R] [--goal G] [--instructions T] [--model M] [--effort E] [--permissions P] [--block TOOLS] [--also DIRS] [--kind K] [--cwd DIR] [--display NAME] [--no-sandbox --confirm NAME | --no-sandbox=false]", cmdEdit)
 	register("models", "the models sb knows per engine: sb models [engine]", cmdModels)
 }
 
@@ -55,6 +55,7 @@ func cmdEdit(args []string) error {
 		return err
 	}
 	fs := flag.NewFlagSet("edit", flag.ContinueOnError)
+	fs.StringVar(&e.Display, "display", e.Display, "the name shown in the sidebar and the views (its address stays)")
 	fs.StringVar(&e.Role, "role", e.Role, "what it does")
 	fs.StringVar(&e.Goal, "goal", e.Goal, "standing goal")
 	fs.StringVar(&e.Instructions, "instructions", e.Instructions, "your own words, added to its role prompt")
@@ -213,7 +214,8 @@ func (m *tuiModel) openEdit(name string) {
 		}
 	}
 	also := strings.Join(tildes, ", ")
-	fs := []field{withHint(textField("Role", e.Role, "what it does, e.g. backend dev"), "shown under its name in the sidebar")}
+	fs := []field{withHint(textField("Name shown", e.Display, name), "what the sidebar and the views call it; its address stays "+name),
+		withHint(textField("Role", e.Role, "what it does, e.g. backend dev"), "shown under its name in the sidebar")}
 	if !god {
 		f := withHint(engineField(e.Kind), "another engine starts a new session")
 		f.onChange = syncEngine(e.Kind, e.Model, e.Effort)
@@ -230,7 +232,7 @@ func (m *tuiModel) openEdit(name string) {
 	}
 	m.modal = newForm("Edit "+hive.Clean(name, 32), fs, func(m *tuiModel, _ []string) tea.Cmd {
 		md, n := m.modal, e
-		n.Role, n.Goal, n.Instructions = md.val("Role"), md.val("Goal"), md.val("Instructions")
+		n.Role, n.Goal, n.Instructions, n.Display = md.val("Role"), md.val("Goal"), md.val("Instructions"), md.val("Name shown")
 		n.Model, n.Effort, n.Perm, n.Blocked = md.val(fModel), md.val(fEffort), md.val(fPerm), md.val(fBlock)
 		if n.Model != "" && md.named(fModel).na != "" {
 			n.Model = ""

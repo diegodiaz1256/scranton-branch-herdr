@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -813,6 +814,17 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			switch k {
 			case "enter", "m", "t", "h", "r", "i", "f", "e", "A":
 				return m.agentAction(k, *r), true
+			case "<", ">", "shift+up", "shift+down":
+				d := map[string]int{"<": -1, "shift+up": -1, ">": 1, "shift+down": 1}[k]
+				name := r.Name
+				return m.run(func() statusMsg {
+					order, err := office.MoveAgent(m.h, name, d)
+					if err != nil {
+						return failed(err.Error())
+					}
+					_, _ = office.RouteAndWake(m.c, m.h) // the sidebar's Alt numbers
+					return statusMsg{text: name + " is now Alt+" + itoa(slices.Index(order, name)+1), reload: true}
+				}), true
 			case "w":
 				m.wall, m.zoom = !m.wall, false
 				return m.reload(), true
@@ -1378,6 +1390,7 @@ func helpText() []string {
 		"  e A               edit it · the connectors and skills it may use",
 		"  h r               halt or unhalt · restart and resume",
 		"  i f               its inbox · fire it",
+		"  < > (Shift+↑↓)    move it up or down: its Alt number follows",
 		"",
 		"Conversations",
 		"  Enter →           read (it counts as read) · ← back to the list",
