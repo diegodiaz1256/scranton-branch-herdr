@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -113,6 +114,10 @@ func (p *Policy) ProviderOK(level, engine, model string, ep Endpoint) error {
 
 // ---- launch ----
 
+// ErrRefused wraps every refusal to start: a supervisor never falls back to an
+// older launch spec after one.
+var ErrRefused = errors.New("policy")
+
 // LaunchInfo is what a start is checked on.
 type LaunchInfo struct {
 	Agent    string
@@ -159,7 +164,7 @@ func CheckLaunch(h *hive.Hive, in LaunchInfo) error {
 	if len(errs) > 0 {
 		h.Log(map[string]any{"kind": "policy-refused-start", "agent": in.Agent, "level": lv, "reasons": len(errs)})
 		Audit(h, map[string]any{"kind": "start-refused", "agent": in.Agent, "level": lv, "reasons": errs})
-		return fmt.Errorf("policy: %s (cleared %s) cannot start:\n  - %s", in.Agent, lv, strings.Join(errs, "\n  - "))
+		return fmt.Errorf("%w: %s (cleared %s) cannot start:\n  - %s", ErrRefused, in.Agent, lv, strings.Join(errs, "\n  - "))
 	}
 	return nil
 }

@@ -50,7 +50,7 @@ func checkPolicyLaunch(h *hive.Hive, o HireOpts, cwd, mode string) error {
 	// environment. A login-based CLI (a ChatGPT or Google account) talks to
 	// another endpoint the gateway cannot take over: refuse, never run around it.
 	if o.Kind != "claude" && AgentEnv(h, o.Name, o.Kind, o.Model)["OPENAI_API_KEY"] == "" {
-		return fmt.Errorf("policy: %s needs the AI gateway, which only takes over an OpenAI-compatible API used with an API key (OPENAI_API_KEY in the office's variables or provider keys): a login-based %s session would bypass it", o.Name, o.Kind)
+		return fmt.Errorf("%w: %s needs the AI gateway, which only takes over an OpenAI-compatible API used with an API key (OPENAI_API_KEY in the office's variables or provider keys): a login-based %s session would bypass it", policy.ErrRefused, o.Name, o.Kind)
 	}
 	return nil
 }
