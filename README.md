@@ -1042,6 +1042,23 @@ the limit is lifted, a toast says nudges resume, and a router pass
 delivers what waited. If the notice is still there, it waits again. An
 agent seen working again, or a prompt it accepts, is no longer limited.
 
+**Switching accounts.** A limit belongs to the account that hit it. sb
+notes which account each provider is logged in as, without reading any
+secret: Claude's `oauthAccount.accountUuid` in `.claude.json` (only a hash
+is kept; `.credentials.json` is never opened), and the file identity
+(inode, size, time) of Codex's `auth.json` and Gemini's
+`google_accounts.json`, never their contents. After `/login` with another
+Claude account, the old account's limits are lifted (a toast, `limit-cleared`
+in the log), the old notice still on screen no longer counts, the usage
+windows show "—" until the new account reports, and a router pass delivers
+the mail that waited. A Codex `auth.json` also changes on a token refresh,
+so there the panes are only checked again: an agent whose notice is still
+on screen is held again. When sb cannot tell (an API key, a Codex account
+switch with the notice still showing), say it yourself:
+`sb limits clear [agent|--provider claude|codex|gemini|--all]`, the
+`Office: clear usage limits` action, or `l` (this agent) / `L` (all, and
+the windows) in Cost / Limits. The breaker is untouched.
+
 **Usage windows (5-hour and weekly).** On a Claude Pro/Max or ChatGPT plan
 the dollar cost says little: the plan's windows are the limit. The top of
 Cost / Limits shows, per provider, how much of the 5-hour window and of the

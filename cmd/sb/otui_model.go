@@ -916,6 +916,25 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		if r := m.selRow2(navCost); r != nil && k == "h" {
 			return m.agentAction("h", *r), true
 		}
+		if k == "l" || k == "L" {
+			// "I switched account / the limit is over": l this agent, L all
+			// (and the usage windows).
+			var args []string
+			if r := m.selRow2(navCost); k == "l" {
+				if r == nil {
+					return nil, true
+				}
+				args = []string{r.Name}
+			}
+			c, h := m.c, m.h
+			return m.run(func() statusMsg {
+				msg, err := clearLimits(c, h, args, time.Now())
+				if err != nil {
+					return failed(err.Error())
+				}
+				return statusMsg{text: msg, reload: true}
+			}), true
+		}
 	case navConvs:
 		switch k {
 		case "enter", "right", "l":

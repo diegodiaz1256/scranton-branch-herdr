@@ -52,6 +52,9 @@ func HoldAuto(c *herdr.Client, h *hive.Hive, name string, a herdr.Agent, now tim
 	if h.AutoPaused(name) {
 		return true // the human paused it, or the whole office (pause.go)
 	}
+	// The human switched accounts: the old account's limits are lifted
+	// first, then the pane says whether this one is limited too.
+	cost.CheckAccounts(h, now)
 	s := cost.Refresh(h, name, now)
 	if s.Halted {
 		return true
@@ -67,6 +70,9 @@ func HoldAuto(c *herdr.Client, h *hive.Hive, name string, a herdr.Agent, now tim
 	hit := cost.FindLimit(text, now)
 	if hit != nil && !hit.Reset.IsZero() && !hit.Reset.After(now) {
 		hit = nil // an old notice: its reset time has passed
+	}
+	if s.DismissedHit(hit, now) {
+		hit = nil // the notice the human (or an account switch) cleared
 	}
 	if hit == nil {
 		if s.Limited != nil {
@@ -104,6 +110,7 @@ const workingGrace = 30 * time.Second
 // is no longer limited, a sandboxed Codex or Gemini gets its spend counted,
 // and the sidebar gets $sb_cost and $sb_limit.
 func routeTokens(h *hive.Hive, name string, a herdr.Agent, now time.Time) map[string]any {
+	cost.CheckAccounts(h, now) // within a router pass: what waited goes out in it
 	cost.Sweep(h, name, now)
 	if a.Status == "working" {
 		// herdr's state lags the screen: right after the stop (the Stop
@@ -165,6 +172,9 @@ type CostInfo struct {
 // ManageCost is the COST column of Office: manage, for every agent of the
 // office: one small file read per agent, no database.
 func ManageCost(h *hive.Hive, now time.Time) map[string]CostInfo {
+	if len(cost.CheckAccounts(h, now)) > 0 {
+		kickRoute(h) // the mail held for the old account's limit goes out
+	}
 	out := map[string]CostInfo{}
 	day := cost.Day(now)
 	for _, n := range h.Members() {
@@ -204,6 +214,61 @@ func ScheduleLimitWake(h *hive.Hive, bin string) {
 		_ = cmd.Process.Release()
 	}
 }
+
+// kickRoute runs a router pass in its own process (`sb route` for this
+// office), for a caller outside one.
+func kickRoute(h *hive.Hive) {
+	if HireBin == "" {
+		return
+	}
+	cmd := exec.Command(HireBin, "route")
+	cmd.Env = append(os.Environ(), "SB_HIVE="+h.Root)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		_ = cmd.Process.Release()
+	}
+}
+
+// ClearLimits is `sb limits clear`, the dashboard's and the limits-clear
+// action's "I switched account / the limit is over": it lifts the limits
+// of names (their notices still on screen do not count again) and, for
+// each of providers, forgets its usage windows until new ones are seen.
+// Then a router pass delivers what waited. Returns how many were lifted.
+func ClearLimits(c *herdr.Client, h *hive.Hive, names, providers []string, now time.Time) int {
+	n := 0
+	for _, a := range names {
+		if cost.ClearLimit(h, a, "manual", true, now) {
+			n++
+		}
+	}
+	for _, p := range providers {
+		cost.ForgetWindows(h, p, now)
+		h.Log(map[string]any{"kind": "windows-cleared", "provider": p})
+	}
+	if c != nil {
+		_, _ = RouteAndWake(c, h)
+	}
+	return n
+}
+
+// LimitedBy are the agents of a provider ("" every agent) that have a
+// limit, as of now or past.
+func LimitedBy(h *hive.Hive, provider string) []string {
+	var out []string
+	for _, n := range h.Members() {
+		if provider != "" && cost.ProviderOf(h, n) != provider {
+			continue
+		}
+		if cost.LoadState(h, n).Limited != nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// accountPoll: how often `sb limits wake` looks for an account switch
+// while it waits for a reset. A variable for tests.
+var accountPoll = 30 * time.Second
 
 // nextReset is the earliest future reset among limited agents (zero: none).
 func nextReset(h *hive.Hive, now time.Time) time.Time {
@@ -269,8 +334,16 @@ func RunLimitWake(c *herdr.Client, h *hive.Hive, maxLife time.Duration) {
 		if next.IsZero() || next.After(end) {
 			return
 		}
-		time.Sleep(time.Until(next) + 5*time.Second)
-		RecheckLimits(c, h, time.Now())
-		_, _ = RouteAndWake(c, h)
+		// Wake for the reset, or earlier to see whether the human
+		// switched accounts (which lifts the old account's limits).
+		time.Sleep(min(time.Until(next)+5*time.Second, accountPoll))
+		if len(cost.CheckAccounts(h, time.Now())) > 0 {
+			_, _ = RouteAndWake(c, h)
+			continue
+		}
+		if time.Now().After(next) {
+			RecheckLimits(c, h, time.Now())
+			_, _ = RouteAndWake(c, h)
+		}
 	}
 }

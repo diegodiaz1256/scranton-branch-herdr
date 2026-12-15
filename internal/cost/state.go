@@ -24,6 +24,9 @@ type LimitState struct {
 	Since  time.Time `json:"since"`
 	// Guessed: the notice gave no reset time; Until is a re-check.
 	Guessed bool `json:"guessed,omitempty"`
+	// Account: the provider account it was seen under (account.go); ""
+	// when unknown.
+	Account string `json:"account,omitempty"`
 }
 
 // State is one agent's spend and breaker state.
@@ -55,6 +58,9 @@ type State struct {
 	LiftOffice float64 `json:"lift_office,omitempty"`
 
 	Limited *LimitState `json:"limited,omitempty"`
+	// Dismissed: a cleared limit's notice, not taken as a new one while it
+	// stays on screen (account.go).
+	Dismissed *Dismissed `json:"dismissed,omitempty"`
 }
 
 func stateDir(h *hive.Hive) string { return filepath.Join(h.Root, ".cost") }

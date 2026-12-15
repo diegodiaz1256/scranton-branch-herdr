@@ -131,8 +131,13 @@ func (m *tuiModel) usageBlock(cw, h int) []string {
 		if r.Model != "" && !compact {
 			meta = append(meta, hive.Clean(r.Model, 40))
 		}
-		if s := seenAgo(r.At, now); s != "" {
+		if s := seenAgo(r.At, now); s != "" && !r.Stale {
 			meta = append(meta, s)
+		}
+		if r.Stale {
+			// The account changed: the old one's numbers are gone.
+			out = append(out, "  "+head+stDim.Render("—")+stFaint.Render("  account changed · waiting for new data"))
+			continue
 		}
 		ws := windowsOf(r)
 		if compact {

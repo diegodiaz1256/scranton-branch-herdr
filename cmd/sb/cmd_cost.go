@@ -25,7 +25,7 @@ import (
 
 func init() {
 	register("cost", "spend per agent, from the Claude, Codex and Gemini session files: sb cost [--today] [--office] [--json]", cmdCost)
-	register("limits", "breaker and usage limits: list | reset <agent>|--all | set <key> <value> | wake", cmdLimits)
+	register("limits", "breaker and usage limits: list | reset <agent>|--all | clear [agent|--provider P|--all] | set <key> <value> | wake", cmdLimits)
 	cost.Notify = func(title, body string) { _ = herdr.New().Notify(title, body) }
 }
 
@@ -184,11 +184,50 @@ func cmdLimits(args []string) error {
 			return fmt.Errorf("usage: sb limits set <key> <value>; keys: %s", strings.Join(capKeys, ", "))
 		}
 		return setCap(h, args[1], args[2])
+	case "clear":
+		msg, err := clearLimits(c, h, args[1:], now)
+		if err != nil {
+			return err
+		}
+		fmt.Println(msg)
+		return nil
 	case "wake":
 		office.RunLimitWake(c, h, 12*time.Hour)
 		return nil
 	}
-	return fmt.Errorf("unknown: sb limits %s (list | reset <agent>|--all | set <key> <value>)", sub)
+	return fmt.Errorf("unknown: sb limits %s (list | reset <agent>|--all | clear [agent|--provider P|--all] | set <key> <value>)", sub)
+}
+
+// clearLimits is `sb limits clear [agent|--provider P|--all]` (no
+// argument: --all), "I switched account / the limit is over": the provider
+// limits are lifted (the breaker is not), and with --provider or --all the
+// usage windows are forgotten until new ones are seen. Then a router pass
+// delivers the mail that waited.
+func clearLimits(c *herdr.Client, h *hive.Hive, args []string, now time.Time) (string, error) {
+	var names, provs []string
+	switch {
+	case len(args) == 0 || (len(args) == 1 && args[0] == "--all"):
+		names, provs = office.LimitedBy(h, ""), []string{"claude", "codex", "gemini"}
+	case len(args) == 2 && args[0] == "--provider":
+		p := strings.ToLower(args[1])
+		if !slices.Contains([]string{"claude", "codex", "gemini"}, p) {
+			return "", fmt.Errorf("--provider: claude, codex or gemini, not %q", args[1])
+		}
+		names, provs = office.LimitedBy(h, p), []string{p}
+	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
+		if _, err := h.Role(args[0]); err != nil {
+			return "", fmt.Errorf("%s: not an agent of this office", args[0])
+		}
+		names = []string{args[0]}
+	default:
+		return "", errors.New("usage: sb limits clear [agent|--provider claude|codex|gemini|--all]")
+	}
+	n := office.ClearLimits(c, h, names, provs, now)
+	msg := fmt.Sprintf("%d usage limit(s) cleared", n)
+	if len(provs) > 0 {
+		msg += "; usage windows of " + strings.Join(provs, ", ") + " forgotten until new ones are seen"
+	}
+	return msg, nil
 }
 
 func setCap(h *hive.Hive, key, val string) error {
