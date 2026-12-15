@@ -76,6 +76,9 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		automate(c, h, HireBin, live, time.Now())
 	}
 	notifyHuman(c, h)
+	if h.CanRoute() {
+		UsageAlerts(c, h, time.Now()) // usagealerts.go
+	}
 	tasks := currentTasks(h)
 	asks := AsksBy(WaitingAsks(h))
 	nAsks := 0

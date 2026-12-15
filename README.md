@@ -968,8 +968,12 @@ Cost / Limits shows, per provider, how much of the 5-hour window and of the
 week is used, with a bar, the percentage and "resets in 2h 05m". Claude's
 per-model weekly caps (Opus, Sonnet) show when the plan has them. Each
 provider says when it was last seen. A bar turns amber at 80% and red at
-95%. The header shows `5h 42% · wk 61%` when there is room. No credentials
-are read:
+95%. The header shows `5h 42% · wk 61%` when there is room. A herdr toast
+says so the first time a window passes 80% and again at 95% (once per level
+per window; a window that resets starts over). The router looks at most
+once a minute. Change the levels in Setup → office settings, *Usage alerts
+at* (`70,90`, or `off`), saved as `usage_alerts` in `office.json`. No
+credentials are read:
 
 - Claude: each Claude agent's own `settings.json` sets its status line to
   `sb statusline`. Claude Code passes it the plan's `rate_limits`; sb saves

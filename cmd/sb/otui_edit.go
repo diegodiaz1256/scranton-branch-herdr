@@ -399,6 +399,7 @@ func (m *tuiModel) openSettings() {
 		toggleField("God: fire", pw.Fire, "fire an agent (its folder is archived)"),
 		toggleField("God: folders", pw.Folders, "change an agent's folder and the folders it may write in"),
 		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
+		withHint(textField("Usage alerts at", o.UsageAlerts, "80,95"), "a toast when a plan's 5-hour or weekly window passes these percentages; off for none"),
 	}, func(m *tuiModel, v []string) tea.Cmd {
 		project := o.Project
 		if strings.TrimSpace(v[0]) == "" {
@@ -427,10 +428,15 @@ func (m *tuiModel) openSettings() {
 			}
 			caps[i] = f
 		}
+		alerts := strings.TrimSpace(v[10])
+		if _, err := hive.ParseUsageAlerts(alerts); alerts != "" && err != nil {
+			return m.modal.fail("Usage alerts at", err.Error())
+		}
 		auto := v[1] == "y"
 		p := hive.GodPowers{Start: v[4] == "y", Edit: v[5] == "y", Pause: v[6] == "y", Fire: v[7] == "y", Folders: v[8] == "y", Perms: v[9] == "y"}
 		return m.saveOffice("office settings saved", func(o *hive.Office) {
 			o.Project, o.AutoApproveHires, o.CostCapUSD, o.OfficeCapUSD = project, auto, caps[0], caps[1]
+			o.UsageAlerts = alerts
 			if p != o.Powers() {
 				o.GodPowers = &p
 			}

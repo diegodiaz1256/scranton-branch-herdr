@@ -25,7 +25,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -128,6 +130,9 @@ type Office struct {
 	// `sb memory condense --off`). Condense has its settings.
 	MemoryCondense *bool     `json:"memory_condense,omitempty"`
 	Condense       *Condense `json:"condense,omitempty"`
+	// UsageAlerts: the plan-window percentages that show a toast, e.g.
+	// "80,95" (the default when empty); "off" for none.
+	UsageAlerts string `json:"usage_alerts,omitempty"`
 	// Spend caps and the runaway breaker (caps.go).
 	Caps
 	// Temps (automation.go).
@@ -154,6 +159,42 @@ func (o Office) Powers() GodPowers {
 		return DefaultGodPowers()
 	}
 	return *o.GodPowers
+}
+
+// UsageAlertLevels are the percentages of UsageAlerts, ascending (nil: off).
+func (o Office) UsageAlertLevels() []int {
+	s := strings.TrimSpace(o.UsageAlerts)
+	if s == "" {
+		return []int{80, 95}
+	}
+	levels, err := ParseUsageAlerts(s)
+	if err != nil {
+		return []int{80, 95}
+	}
+	return levels
+}
+
+// ParseUsageAlerts reads "80,95" (or "80 95"); "off" or "none" is nil.
+func ParseUsageAlerts(s string) ([]int, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "off" || s == "none" || s == "0" {
+		return nil, nil
+	}
+	var out []int
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '%' || r == ';' }) {
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 || n > 100 {
+			return nil, fmt.Errorf("%q: percentages from 1 to 100, like 80,95 (or off)", f)
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("percentages from 1 to 100, like 80,95 (or off)")
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func (h *Hive) officePath() string { return filepath.Join(h.Root, "office.json") }
