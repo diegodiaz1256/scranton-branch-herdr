@@ -155,6 +155,10 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 	if d, ok := strings.CutPrefix(id, "agent-"); ok {
 		return goToAgent(c, h, atoiSafe(d))
 	}
+	if v, ok := strings.CutPrefix(id, "view-"); ok {
+		// One of the dashboard's views in the manage popup (the quick menu).
+		return openPopup(c, "manage", p, map[string]string{"SB_VIEW": v})
+	}
 	switch id {
 	case "orchestrator":
 		office.BindOffice(c, h, p.WorkspaceID)

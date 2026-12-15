@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -116,6 +117,8 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		return m.setNav(navHires)
 	case "schedules":
 		return m.setNav(navSchedules)
+	case "agents", "activity", "conversations", "tasks", "deliverables", "hires", "cost", "skills", "setup":
+		return m.setNav(viewNav[m.mode])
 	case "office":
 		return m.openOffices("")
 	case "keys":
@@ -127,7 +130,7 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		if target != "" && m.h != nil {
 			title += ": " + hive.Clean(office.DisplayName(m.h, target), 32)
 		}
-		m.modal = newMenu(title, append(m.quickMenu(target), launcherMenu()...))
+		m.modal = newMenu(title, append(m.quickMenu(target), launcherMenu("quick")...))
 	}
 	return nil
 }
@@ -141,7 +144,7 @@ func keysLines() []string {
 
 // launcherMenu: every plugin action. The one picked runs after this popup
 // closes, with the context the launcher was opened in.
-func launcherMenu() []menuItem {
+func launcherMenu(skip ...string) []menuItem {
 	titles, keyOf := actionTitles(), map[string]string{}
 	for _, k := range keyTable {
 		if k.Action != "" {
@@ -150,6 +153,9 @@ func launcherMenu() []menuItem {
 	}
 	var items []menuItem
 	for _, id := range launcherItems("", titles) {
+		if slices.Contains(skip, id) {
+			continue
+		}
 		t := strings.TrimPrefix(orDefaultStr(titles[id], id), "Office: ")
 		if t != "" {
 			t = strings.ToUpper(t[:1]) + t[1:]

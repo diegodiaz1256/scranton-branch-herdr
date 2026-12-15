@@ -28,7 +28,7 @@ command = ["./bin/sb", "route"]
 
 [[actions]]
 id = "open"
-title = "Office: open… (pick an office or make a new one)"
+title = "Office: switch office or open one… (pick an office or make a new one)"
 contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "open"]
 
