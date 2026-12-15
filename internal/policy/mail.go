@@ -1,0 +1,320 @@
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"scranton-branch-herdr/internal/anon"
+	"scranton-branch-herdr/internal/hive"
+)
+
+func init() {
+	hive.MailGate = gate
+	hive.MailLogSubject = logSubject
+}
+
+// SecretValues, set by office, lists the vault's secret values so the mail
+// redactor and the gateway know them.
+var SecretValues func(h *hive.Hive) []string
+
+func secrets(h *hive.Hive) []string {
+	if SecretValues == nil {
+		return nil
+	}
+	return SecretValues(h)
+}
+
+// logSubject: the subject written in the office log, which every agent
+// reads. A message from above the lowest level is logged without it.
+func logSubject(h *hive.Hive, m hive.Message) string {
+	p, _ := Load(h)
+	if p == nil || hive.Reserved(m.From) || m.From == "human" {
+		return m.Subject
+	}
+	if p.Rank(ClearanceOf(h, p, m.From)) > 0 {
+		return "(subject withheld: " + ClearanceOf(h, p, m.From) + ")"
+	}
+	return m.Subject
+}
+
+// mailRules is the gateway's rules turned irreversible: a mail has no way
+// back, so a pseudonym would be a mask.
+func mailRules(h *hive.Hive, p *Policy, level string) anon.Rules {
+	r := p.AnonRules(level, secrets(h))
+	acts := map[string]string{}
+	for k, v := range r.Actions {
+		if v == anon.Pseudonymize {
+			v = anon.Mask
+		}
+		acts[k] = v
+	}
+	r.Actions = acts
+	if r.Default == "" || r.Default == anon.Pseudonymize {
+		r.Default = anon.Mask
+	}
+	return r
+}
+
+// Redact takes the sensitive values of text out under level's rules.
+func Redact(h *hive.Hive, p *Policy, level, text string) (string, anon.Result, error) {
+	e, err := anon.NewEngine(mailRules(h, p, level))
+	if err != nil {
+		return "", anon.Result{}, err
+	}
+	s, err := anon.NewSession(e, "")
+	if err != nil {
+		return "", anon.Result{}, err
+	}
+	out, res := s.Anonymize(text)
+	return out, res, nil
+}
+
+func notify(h *hive.Hive, to, conv, subject, body string) {
+	if !hive.NameRe.MatchString(to) {
+		return
+	}
+	_ = h.Deliver(hive.Message{
+		ID: h.MintID(), Conversation: conv, From: "system", To: to, Act: "inform",
+		Subject: subject, Body: body, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}, to)
+}
+
+// gate is hive.MailGate.
+func gate(h *hive.Hive, m hive.Message, to string) (hive.Message, bool) {
+	p, err := Load(h)
+	if err != nil {
+		// A policy that cannot be read: nothing goes down a level unseen
+		// would need it; fail closed for agent mail.
+		if _, e := h.Role(m.From); e == nil {
+			h.Log(map[string]any{"kind": "policy-unreadable", "id": m.ID})
+			return m, false
+		}
+		return m, true
+	}
+	if p == nil || hive.Reserved(m.From) || m.From == "human" || hive.Reserved(to) || to == "human" {
+		return m, true
+	}
+	if _, e := h.Role(m.From); e != nil {
+		return m, true
+	}
+	if _, e := h.Role(to); e != nil {
+		return m, true
+	}
+	fromLv, toLv := ClearanceOf(h, p, m.From), ClearanceOf(h, p, to)
+	if !p.Above(fromLv, toLv) {
+		return m, true
+	}
+	l := p.Level(fromLv)
+	action := l.MailDown
+	if action == "" {
+		action = MailBlock
+	}
+	base := map[string]any{"kind": "mail-down", "id": m.ID, "from": m.From, "to": to, "from_level": fromLv, "to_level": toLv, "action": action}
+	switch action {
+	case MailAllow:
+		Audit(h, base)
+		return m, true
+	case MailBlock:
+		Audit(h, base)
+		h.Log(map[string]any{"kind": "policy-blocked-mail", "id": m.ID, "from": m.From, "to": to})
+		notify(h, m.From, m.Conversation, "[policy] message to "+to+" not delivered",
+			fmt.Sprintf("Your message %s to %s was not delivered: you are cleared %s and %s only %s, and the policy blocks mail going down. Write it again without anything from %s, or ask the human.", m.ID, to, fromLv, to, toLv, fromLv))
+		return m, false
+	}
+	subj, r1, e1 := Redact(h, p, fromLv, m.Subject)
+	body, r2, e2 := Redact(h, p, fromLv, m.Body)
+	if e1 != nil || e2 != nil {
+		Audit(h, base)
+		return m, false
+	}
+	r1.Merge(r2)
+	base["redactions"] = r1.Counts
+	if len(r1.Blocked) > 0 {
+		base["action"] = "block"
+		base["blocked_entities"] = r1.Blocked
+		Audit(h, base)
+		notify(h, m.From, m.Conversation, "[policy] message to "+to+" not delivered",
+			fmt.Sprintf("Your message %s to %s holds %s, which the policy never lets go down to %s. Write it again without it.", m.ID, to, strings.Join(r1.Blocked, ", "), toLv))
+		return m, false
+	}
+	if action == MailRedact {
+		Audit(h, base)
+		out := m
+		out.Subject, out.Body = subj, body
+		if r1.Total() > 0 {
+			out.Body += fmt.Sprintf("\n\n[policy: %d sensitive value(s) removed from this message: it came from a %s zone]", r1.Total(), fromLv)
+		}
+		return out, true
+	}
+	// signoff
+	it := Item{ID: m.ID + "-" + to, Created: time.Now().UTC().Format(time.RFC3339), From: m.From, To: to,
+		FromLevel: fromLv, ToLevel: toLv, Original: m, Subject: subj, Body: body, Redactions: r1.Counts, Status: StatusPending}
+	if err := saveItem(h, it); err != nil {
+		h.Log(map[string]any{"kind": "signoff-failed", "id": m.ID, "error": err.Error()})
+		return m, false
+	}
+	base["item"] = it.ID
+	Audit(h, base)
+	h.Log(map[string]any{"kind": "policy-held-mail", "id": m.ID, "from": m.From, "to": to})
+	notify(h, m.From, m.Conversation, "[policy] message to "+to+" held for the human",
+		fmt.Sprintf("Your message %s to %s goes from %s down to %s: the human reviews it first. Go on with other work; you will hear if it is not approved.", m.ID, to, fromLv, toLv))
+	return m, false
+}
+
+// ---- sign-off queue (the app's SignoffQueue) ----
+
+// Sign-off states.
+const (
+	StatusPending  = "pending"
+	StatusApproved = "approved"
+	StatusRejected = "rejected"
+)
+
+// Item is a message held for the human.
+type Item struct {
+	ID        string       `json:"id"`
+	Created   string       `json:"created"`
+	From      string       `json:"from"`
+	To        string       `json:"to"`
+	FromLevel string       `json:"from_level"`
+	ToLevel   string       `json:"to_level"`
+	Original  hive.Message `json:"original"` // the full message: the human may compare
+	Subject   string       `json:"subject"`  // redacted
+	Body      string       `json:"body"`     // redacted
+	// Redactions: how many of each kind the redactor took out.
+	Redactions map[string]int `json:"redactions,omitempty"`
+	Status     string         `json:"status"`
+	Decided    string         `json:"decided,omitempty"`
+	By         string         `json:"by,omitempty"`
+	Reason     string         `json:"reason,omitempty"`
+}
+
+func signoffDir(h *hive.Hive) string { return filepath.Join(Dir(h), "signoff") }
+
+func saveItem(h *hive.Hive, it Item) error {
+	return writeJSON(filepath.Join(signoffDir(h), it.ID+".json"), it)
+}
+
+// Signoffs lists the queue, pending first, oldest first.
+func Signoffs(h *hive.Hive, all bool) []Item {
+	ents, _ := os.ReadDir(signoffDir(h))
+	var out []Item
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(signoffDir(h), e.Name()))
+		var it Item
+		if err != nil || json.Unmarshal(b, &it) != nil {
+			continue
+		}
+		if all || it.Status == StatusPending {
+			out = append(out, it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].Status == StatusPending) != (out[j].Status == StatusPending) {
+			return out[i].Status == StatusPending
+		}
+		return out[i].Created < out[j].Created
+	})
+	return out
+}
+
+// PendingSignoffs counts the held messages.
+func PendingSignoffs(h *hive.Hive) int { return len(Signoffs(h, false)) }
+
+// Signoff finds one item by id (or a unique prefix).
+func Signoff(h *hive.Hive, id string) (Item, error) {
+	var hit []Item
+	for _, it := range Signoffs(h, true) {
+		if it.ID == id {
+			return it, nil
+		}
+		if strings.HasPrefix(it.ID, id) {
+			hit = append(hit, it)
+		}
+	}
+	if len(hit) == 1 {
+		return hit[0], nil
+	}
+	if len(hit) > 1 {
+		return Item{}, fmt.Errorf("%q matches %d items", id, len(hit))
+	}
+	return Item{}, fmt.Errorf("no sign-off item %q", id)
+}
+
+// Approve delivers a held message as shown, or with the human's own text.
+// Only the human: refused from an agent's environment.
+func Approve(h *hive.Hive, id, editedBody, who string) error {
+	if os.Getenv("SB_AGENT") != "" {
+		return ErrAgent
+	}
+	defer h.Lock("policy-signoff")()
+	it, err := Signoff(h, id)
+	if err != nil {
+		return err
+	}
+	if it.Status != StatusPending {
+		return fmt.Errorf("%s was already %s", it.ID, it.Status)
+	}
+	out := it.Original
+	out.Subject, out.Body = it.Subject, it.Body
+	if editedBody != "" {
+		out.Body = editedBody
+	}
+	if !h.Deliver(out, it.To) {
+		return errors.New("could not deliver to " + it.To)
+	}
+	it.Status, it.Decided, it.By = StatusApproved, time.Now().UTC().Format(time.RFC3339), who
+	Audit(h, map[string]any{"kind": "signoff", "item": it.ID, "decision": "approved", "by": who, "edited": editedBody != "", "from": it.From, "to": it.To})
+	h.Log(map[string]any{"kind": "policy-signoff", "item": it.ID, "decision": "approved"})
+	return saveItem(h, it)
+}
+
+// Reject sends the reason back to the sender.
+func Reject(h *hive.Hive, id, reason, who string) error {
+	if os.Getenv("SB_AGENT") != "" {
+		return ErrAgent
+	}
+	defer h.Lock("policy-signoff")()
+	it, err := Signoff(h, id)
+	if err != nil {
+		return err
+	}
+	if it.Status != StatusPending {
+		return fmt.Errorf("%s was already %s", it.ID, it.Status)
+	}
+	it.Status, it.Decided, it.By, it.Reason = StatusRejected, time.Now().UTC().Format(time.RFC3339), who, reason
+	if reason == "" {
+		reason = "no reason given"
+	}
+	notify(h, it.From, it.Original.Conversation, "[policy] message to "+it.To+" not approved",
+		fmt.Sprintf("The human did not approve your message %s to %s: %s", it.Original.ID, it.To, reason))
+	Audit(h, map[string]any{"kind": "signoff", "item": it.ID, "decision": "rejected", "by": who, "from": it.From, "to": it.To})
+	h.Log(map[string]any{"kind": "policy-signoff", "item": it.ID, "decision": "rejected"})
+	return saveItem(h, it)
+}
+
+// RedactOutbound takes the sensitive values out of text an agent's words
+// carry outside the office (a trigger's reply to Slack, GitHub, Linear): an
+// agent at the lowest level is not touched, the others get their level's
+// rules turned irreversible.
+func RedactOutbound(h *hive.Hive, agent, text string) string {
+	p, err := Load(h)
+	if err != nil || p == nil {
+		return text
+	}
+	lv := ClearanceOf(h, p, agent)
+	if p.Rank(lv) <= 0 {
+		return text
+	}
+	out, _, err := Redact(h, p, lv, text)
+	if err != nil {
+		return "[withheld: the sensitivity rules could not be applied]"
+	}
+	return out
+}

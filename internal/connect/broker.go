@@ -17,6 +17,7 @@ import (
 
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // The REST integration broker (integrationBroker.ts). An agent calls the
@@ -205,7 +206,7 @@ func (b *Broker) Integrations(agent string) ([]string, map[string]office.Connect
 	}
 	var ids []string
 	for _, id := range office.ConnectorIDs(m) {
-		if c := m[id]; c.Kind() == "rest" && c.Allowed(agent) {
+		if c := m[id]; c.Kind() == "rest" && c.Allowed(agent) && policy.ConnectorOK(b.H, agent, id) == "" {
 			ids = append(ids, id)
 		}
 	}
@@ -285,6 +286,10 @@ func (b *Broker) Request(agent, id, method, path, body string, hdr map[string]st
 	c, ok := all[id]
 	if !ok || c.Kind() != "rest" {
 		return "", fmt.Errorf("no integration %q (integration_list shows yours)", id)
+	}
+	if why := policy.ConnectorOK(b.H, agent, id); why != "" {
+		note(false, 0, "policy")
+		return "", fmt.Errorf("integration %q is refused by the sensitivity policy: %s", id, why)
 	}
 	if !c.Allowed(agent) {
 		note(false, 0, "not granted")

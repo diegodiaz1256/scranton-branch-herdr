@@ -24,6 +24,7 @@ import (
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/policy"
 )
 
 func registerRunCmds() {
@@ -143,6 +144,9 @@ func cmdRun(args []string) error {
 	// Docker through the office (cmd_docker.go): its filtering proxy, likewise.
 	dock := &dockerProxyServer{h: h, name: name, cli: ssh.cli}
 	defer dock.stop()
+	// The AI gateway of its sensitivity zone (cmd_aigw.go), likewise.
+	aiGw := &aiGateway{h: h, name: name}
+	defer aiGw.stop()
 	started := reexec
 	defer office.ClearCrashed(h, name) // a crash-loop mark ends with its supervisor
 	for {
@@ -161,6 +165,7 @@ func cmdRun(args []string) error {
 			}
 			ssh.stop()
 			dock.stop()
+			aiGw.stop()
 			if err := self.exec(append(os.Environ(), "SB_REEXEC=1")); err != nil {
 				fmt.Printf("\r\n\x1b[33msb was updated but this supervisor could not reload (%v): press q, then start %s again to apply it.\x1b[0m\r\n", err, name)
 				h.Log(map[string]any{"kind": "supervisor-update-failed", "agent": name, "error": err.Error()})
@@ -179,6 +184,13 @@ func cmdRun(args []string) error {
 		}
 		if started && syscall.Access(filepath.Dir(pidFile), 2) == nil {
 			if err := spec.Refresh(h); err != nil {
+				if errors.Is(err, policy.ErrRefused) {
+					// The policy no longer lets it start as it was: no older settings.
+					fmt.Printf("\r\n\x1b[31m%v\x1b[0m\r\nNot started. Press a key to close.\r\n", err)
+					h.Log(map[string]any{"kind": "policy-refused-start", "agent": name})
+					waitKey(tty, 0)
+					return err
+				}
 				fmt.Printf("\r\n\x1b[33msb: kept %s's last settings: %v\x1b[0m\r\n", name, err)
 				h.Log(map[string]any{"kind": "refresh-failed", "agent": name, "error": err.Error()})
 			}
@@ -269,6 +281,16 @@ func cmdRun(args []string) error {
 		if sock := dock.ensure(spec.Opts.Docker); sock != "" {
 			cmd.Env = append(cmd.Env, dockerEnv(h, name, sock)...)
 		}
+		// Sensitivity zone: its model traffic goes through the gateway or the
+		// agent does not start.
+		gwEnv, gerr := startGateway(aiGw, spec)
+		if gerr != nil {
+			fmt.Printf("\r\n\x1b[31m%s needs the AI gateway of its sensitivity zone and it cannot run: %v\x1b[0m\r\nNot started. Press a key to close.\r\n", name, gerr)
+			h.Log(map[string]any{"kind": "ai-gateway-failed", "agent": name, "error": gerr.Error()})
+			waitKey(tty, 0)
+			return gerr
+		}
+		cmd.Env = append(cmd.Env, gwEnv...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if tty {
 			// The CLI is the terminal's foreground job, as under a shell:

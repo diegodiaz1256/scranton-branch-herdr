@@ -17,11 +17,12 @@ import (
 
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/policy"
 	"scranton-branch-herdr/internal/skills"
 )
 
 func registerEditCmds() {
-	register("edit", "change an agent: sb edit <name> [--role R] [--goal G] [--instructions T] [--model M] [--effort E] [--permissions P] [--block TOOLS] [--also DIRS] [--kind K] [--cwd DIR] [--display NAME] [--no-sandbox --confirm NAME | --no-sandbox=false]", cmdEdit)
+	register("edit", "change an agent: sb edit <name> [--role R] [--goal G] [--instructions T] [--model M] [--effort E] [--permissions P] [--block TOOLS] [--also DIRS] [--kind K] [--cwd DIR] [--display NAME] [--clearance LEVEL] [--no-sandbox --confirm NAME | --no-sandbox=false]", cmdEdit)
 	register("models", "the models sb knows per engine: sb models [engine]", cmdModels)
 }
 
@@ -69,6 +70,7 @@ func cmdEdit(args []string) error {
 	wasOff := e.NoSandbox
 	fs.BoolVar(&e.NoSandbox, "no-sandbox", e.NoSandbox, "claude: its shell runs without an OS sandbox and can read and change all you can (needs --confirm NAME); =false puts it back")
 	confirm := fs.String("confirm", "", "the agent's name, to confirm --no-sandbox")
+	clr := fs.String("clearance", "", "sensitivity zones: its clearance level (sb policy)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -80,6 +82,15 @@ func cmdEdit(args []string) error {
 	}
 	if e.NoSandbox && !wasOff && *confirm != name {
 		return fmt.Errorf("without its sandbox, %s's shell can read and change every file you can (SSH keys, cloud and git logins included), reach any server, and change the other agents' work and sb itself. Only the guard on its file tools and the office's control files stay. To go on: sb edit %s --no-sandbox --confirm %s", name, name, name)
+	}
+	if *clr != "" {
+		p, err := policy.Load(h)
+		if err != nil || p == nil {
+			return errors.New("this office has no policy: sb policy init")
+		}
+		if err := policy.SetClearance(h, p, name, *clr, policyWho()); err != nil {
+			return err
+		}
 	}
 	msg, err := office.Edit(c, h, name, e)
 	if err != nil {
@@ -101,6 +112,7 @@ const (
 	fAlso   = "Also writes in"
 	fSand   = "Sandbox"
 	fSure   = "Type its name"
+	fClear  = "Clearance"
 )
 
 func withHint(f field, hint string) field { f.hint = hint; return f }
@@ -228,6 +240,12 @@ func (m *tuiModel) openEdit(name string) {
 		withHint(textField(fAlso, also, "no other folder"), "whole paths, comma separated: they open its sandbox there"),
 		sandField(e.NoSandbox), withHint(textField(fSure, "", "only to turn the sandbox off"), "turning it off: its shell can read and change all you can, keys and logins included"))
 	fs = append(fs, accessFields(e)...) // otui_access.go
+	pol, _ := policy.Load(m.h)
+	clr0 := ""
+	if pol != nil {
+		clr0 = policy.ClearanceOf(m.h, pol, name)
+		fs = append(fs, withHint(selectField(fClear, levelNames(pol), clr0), "what it may read and handle (sensitivity zones); applies at its next start; only you set it"))
+	}
 	if !god {
 		fs = append(fs, withHint(textField(fFolder, tilde(e.Cwd), ""), "another folder starts a new session"))
 	}
@@ -280,8 +298,17 @@ func (m *tuiModel) openEdit(name string) {
 				return md.fail(fWTSetup, err.Error())
 			}
 		}
+		newClr := ""
+		if pol != nil {
+			newClr = md.val(fClear)
+		}
 		m.status = "saving " + name + "…"
 		return m.run(func() statusMsg {
+			if pol != nil && newClr != clr0 {
+				if err := policy.SetClearance(m.h, pol, name, newClr, policyWho()); err != nil {
+					return failed("clearance: " + err.Error())
+				}
+			}
 			msg, err := office.Edit(m.c, m.h, name, n)
 			if err != nil {
 				return failed("edit: " + err.Error())

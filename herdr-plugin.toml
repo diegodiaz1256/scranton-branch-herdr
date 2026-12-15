@@ -231,6 +231,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "schedules"]
 
 [[actions]]
+id = "policy"
+title = "Office: sensitivity zones (clearances, levels, mail held for sign-off, AI gateway)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "policy"]
+
+[[actions]]
 id = "pause"
 title = "Office: pause (again: resume) — no nudges or schedules, sessions stay"
 contexts = ["workspace", "pane"]

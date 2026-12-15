@@ -50,7 +50,8 @@ type tuiData struct {
 	Asks        []office.PermAskReq // workers' permission requests waiting for the human
 
 	// The agents' branches, merge requests, pull requests (otui_changes.go).
-	Rev reviewData
+	Rev    reviewData
+	Policy policyData // sensitivity zones: levels, clearances, gateway state, held mail
 }
 
 // todayUSD is the office's spend today.
@@ -152,6 +153,7 @@ func (l *loader) load(sel string) tuiData {
 	}
 	d.Conns, _ = office.LoadConnectors(h)
 	d.Vault = loadVault(h)
+	d.Policy = loadPolicyData(h)
 	d.ConnStates = loadConnStates(h, d.Conns)
 	d.Live = map[string][]string{}
 	for _, r := range d.Rows {

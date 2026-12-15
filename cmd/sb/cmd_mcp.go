@@ -13,6 +13,7 @@ import (
 	"scranton-branch-herdr/internal/mcp"
 	"scranton-branch-herdr/internal/memory"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/policy"
 )
 
 func registerMCPCmds() {
@@ -140,11 +141,14 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				if f, ok := a["limit"].(float64); ok {
 					lim = int(f)
 				}
+				memFilter = policy.MemoryFilter(h, self)
 				return memorySearchText(h.Root, str(a, "query"), lim)
 			}},
 		{Name: "memory_wakeup", Description: "A short digest of what matters in the office's shared memory. Good once, at the start of a task; then memory_search for the details.",
 			InputSchema: mcp.Obj(nil, map[string]any{"wing": mcp.Str("only one agent's memory (its name), or research, or lists (optional; default: the whole office)")}),
 			Handler: func(a map[string]any) (string, error) {
+				memFilter = policy.MemoryFilter(h, self)
+				memFullDigest = policy.SeesEverything(h, self)
 				return memoryWakeupText(h.Root, str(a, "wing"))
 			}},
 	}
@@ -218,6 +222,13 @@ func rememberFor(h *hive.Hive, self, text, tags string) (string, error) {
 	return fmt.Sprintf("Remembered as #%d.", id), nil
 }
 
+// memFilter, when set, hides what the agent's clearance does not cover
+// (policy.MemoryFilter); memFullDigest: it may see the unfiltered digest.
+var (
+	memFilter     func(author, source string) bool
+	memFullDigest = true
+)
+
 // memoryWakeupText is memory_wakeup's answer.
 func memoryWakeupText(root, wing string) (string, error) {
 	d, err := memory.WakeUp(root, strings.TrimSpace(wing))
@@ -228,6 +239,19 @@ func memoryWakeupText(root, wing string) (string, error) {
 	fmt.Fprintf(&b, "mode: %s\n", d.Label)
 	if d.Note != "" {
 		fmt.Fprintf(&b, "(mempalace wake-up failed: %s)\n", hive.Clean(d.Note, 300))
+	}
+	if memFilter != nil {
+		// The digest is one text: it cannot be cut by clearance.
+		var keep []memory.Item
+		for _, it := range d.Items {
+			if memFilter(it.Agent, it.Source) {
+				keep = append(keep, it)
+			}
+		}
+		d.Items = keep
+		if !memFullDigest {
+			d.Text = ""
+		}
 	}
 	if d.Text != "" {
 		b.WriteString(d.Text + "\n")
@@ -255,6 +279,16 @@ func memorySearchText(root, q string, lim int) (string, error) {
 	fmt.Fprintf(&b, "mode: %s\n", ans.Label)
 	if ans.Note != "" {
 		fmt.Fprintf(&b, "(semantic search failed: %s)\n", hive.Clean(ans.Note, 300))
+	}
+	if len(ans.Items) == 0 {
+		b.WriteString("No memories match.\n")
+		return b.String(), nil
+	}
+	for i := 0; i < len(ans.Items); i++ {
+		if memFilter != nil && !memFilter(ans.Items[i].Agent, ans.Items[i].Source) {
+			ans.Items = append(ans.Items[:i], ans.Items[i+1:]...)
+			i--
+		}
 	}
 	if len(ans.Items) == 0 {
 		b.WriteString("No memories match.\n")

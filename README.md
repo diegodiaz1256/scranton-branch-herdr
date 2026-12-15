@@ -1166,6 +1166,153 @@ engine config only (pi `models.json`, opencode `OPENCODE_CONFIG`, codex
 reaches the local server as is. Other ports: `SB_OLLAMA_URL`,
 `SB_LMSTUDIO_URL`, `SB_VLLM_URL`.
 
+## Sensitivity zones (company AI policy)
+
+Turn a company AI policy into enforcement. A policy defines ordered
+confidentiality **levels** (names are yours: `public < internal <
+confidential < restricted`), what each level allows, and every agent gets a
+**clearance**. Things (folders, connectors, secrets, runners, deliverables)
+carry a **label**. Nothing changes in an office until it has a policy
+(`sb policy init` or `sb policy import FILE`), and the policy, its dictionary
+and the mapping of the gateway live in the office's secrets folder, which no
+agent can read. Only you change any of it: `sb policy …` refuses to run from
+an agent's environment (`SB_AGENT` set), god included.
+
+```sh
+sb policy init                      # the template (or your user default, or --from FILE)
+sb policy import company-policy.yaml --dry-run   # the diff first
+sb policy import company-policy.yaml             # versioned (v1, v2…), diff shown, logged
+sb policy clear ann confidential    # clearance (also: sb edit ann --clearance L, sb hire … --clearance L, the edit form)
+sb policy label path '~/work/finance/**' restricted
+sb policy label connector crm confidential
+sb policy check                     # would each agent start under the policy now?
+sb policy signoff                   # mail held for you (approve [--edit FILE] / reject --reason)
+sb policy gateway                   # AI gateway state per agent
+sb policy default company.yaml      # user-level default: the template for new offices
+```
+
+The Setup view has a **Sensitivity zones** row (and the `Office: sensitivity
+zones` action, in the quick menu): agents with their clearance, levels, labels, mail held
+for sign-off, gateway stats, audit. The Agents view shows each agent's
+clearance as a pill (`◆confid ⛨`: the AI gateway is up; `⛨✗`: required and
+down).
+
+### The policy file (YAML or JSON)
+
+```yaml
+name: ACME AI policy
+default_clearance: public      # an agent with none set
+default_label: internal        # what is not labelled
+levels:                        # lowest first
+  - name: public
+  - name: internal
+    mail_down: redact          # a message to an agent cleared lower: block | redact | signoff | allow
+    prompt: |                  # your words in the agent's prompt for this zone
+      Internal only. Never post it outside the company.
+  - name: confidential
+    mail_down: signoff
+    gateway:
+      required: true           # AI gateway on: entity -> pseudonymize | mask | generalize | block | allow
+      actions: {email: pseudonymize, phone: pseudonymize, person: pseudonymize,
+                iban: mask, card: block, national_id: mask, ip: generalize, secret: block}
+      allow: [support@acme.com, acme.com]    # public values left alone
+    egress: {deny_web: true, deny_triggers: true}   # also deny_connectors
+    retention: {audit_days: 365, mail_days: 90}     # applied by `sb policy prune`
+  - name: restricted
+    require_zero_retention: true
+    providers:                 # where an agent cleared here may run (empty: anywhere)
+      - {engine: claude, models: ["claude-*"], endpoint: "https://*.corp.example/*", zero_retention: true}
+      - {endpoint: local, zero_retention: true}     # default | local | any | a URL pattern
+    gateway: {required: true, default: pseudonymize}
+labels:
+  paths: [{glob: "~/work/finance/**", level: restricted}]   # ** crosses folders; links resolve
+  deliverables: [{glob: "q3-*", level: confidential}]       # under research/
+  connectors: {crm: confidential}
+  secrets: {DB_PASS: restricted}
+  runners: {deploy: confidential}
+dictionary:                    # what the company calls sensitive (never shown to agents)
+  customers: [Acme Corp, "Globex, Inc."]
+  projects: [Project Falcon]
+  people: [Dwight Schrute]
+  terms: [{value: SAP FI, aliases: [sapfi], entity: system}]
+  regexes: [{name: ticket, pattern: 'INFOSEC-\d+'}]
+```
+
+`sb policy import` reads YAML (a deliberate subset: block maps and lists, flow
+`[a, b]`/`{k: v}`, quoted strings, `|`/`>` blocks, comments; anchors and
+tags are errors) or JSON, validates everything (unknown fields and levels,
+bad regexes, bad actions are errors), shows the diff, stores the new version
+and logs it (paths only, never values). Agents that already started get a mail
+with their new policy prompt when their zone's text changes.
+
+### What is enforced, where
+
+| Point | Behaviour |
+|---|---|
+| **Start** (`Prepare`, also every supervisor restart) | refuses an agent whose engine/model/endpoint is not allowed at its level (zero retention included), that would run without an OS sandbox above the lowest level, whose folders are labelled above its clearance, or whose gateway cannot be set up. A supervisor never falls back to older settings after a refusal. |
+| **Sandbox** | folders and deliverables labelled above the clearance are hidden (bwrap tmpfs / seatbelt deny / Claude `denyRead`) and denied by the tool guard; the guard also re-reads labels on every call, so a label added or a deliverable created after the start applies at once. |
+| **Connectors, secrets, runners** | above clearance: not in the agent's MCP config, refused by the gateway at runtime, unusable by runners; `deny_connectors` removes them all; unlabelled things take `default_label`. |
+| **Web tools** | `deny_web`: the office web tools and Claude's `WebFetch`/`WebSearch` are off. |
+| **Triggers** | `deny_triggers`: an agent's replies are not posted to Slack/GitHub/Linear; other levels above the lowest have their values redacted first. |
+| **Mail** | a message from a higher to a lower-cleared agent (not to the human) is blocked, redacted (irreversibly, with the level's rules), or held in the sign-off queue with the redacted text; the sender is told. `log.jsonl` (readable by all) gets no subject of such mail. |
+| **Deliverables** | `research/<topic>` is labelled with the writer's clearance when a write is seen (Claude hooks), or by a label of yours; hidden from lower agents; `memory_search` and `memory_wakeup` drop what an agent is not cleared for. |
+| **Prompt** | a generated block in the role prompt: clearance, what is hidden, your zone text, gateway/placeholder rules, egress rules, who is below it, "ask the human when unsure". It names no dictionary term. |
+
+### The AI gateway
+
+For an agent whose level requires it, its supervisor runs a loopback HTTP
+proxy (`internal/aigw`) in front of the CLI's model API and points the CLI at
+it (`ANTHROPIC_BASE_URL` for Claude Code, also pinned in the agent's own
+`settings.json`; `OPENAI_BASE_URL` for codex, opencode, pi). The CLI does not
+start unless the gateway does, and if the gateway dies the CLI's requests fail
+(fail closed).
+
+- **Out**: every string of the request body (system, messages, tool results,
+  documents) is scanned: e-mails, phones, IBAN (mod 97), cards (Luhn), Spanish
+  DNI/NIE (letter check), US SSN, IPv4/IPv6, API keys and tokens, private
+  keys, the vault's secret values, titled person names, your dictionary
+  (customers, projects, people, terms with aliases) and regexes. Per entity the
+  level picks: **pseudonymize** (stable `«PERSON_3»`, reversible), **mask**
+  (`[REDACTED:email]`), **generalize** (`10.1.2.x`, `<user>@acme.com`, last 4
+  digits), **block** (the request is refused with a clear error) or allow.
+  Tool schemas, ids, model names and signatures are never touched.
+- **In**: placeholders in the model's answer are replaced by the real values,
+  in whole JSON bodies and in SSE streams (Anthropic Messages, OpenAI chat and
+  Responses), including a placeholder cut across chunks and values inside tool
+  call arguments (escaped for the JSON they sit in). The agent and its tools see
+  real values; the provider never does.
+- **Stable**: a value keeps its token for the life of the mapping (so prompt
+  caching still works); the mapping is persisted per agent in the secrets
+  folder (0600), never in a file an agent can read.
+- **Audit**: counts per entity and per request, never values
+  (`sb policy audit`, `sb policy gateway`).
+- **Refused rather than bypassed**: at a level that requires the gateway, an
+  engine other than claude/codex/opencode/pi is refused; a non-Claude engine
+  needs an OpenAI-compatible API with `OPENAI_API_KEY` (a login-based session
+  talks to an endpoint the gateway cannot take over); a plain-http remote API
+  is refused; a non-JSON request (an upload) is not forwarded. A model
+  endpoint on loopback (a local model) is exempt: nothing leaves the machine.
+
+### Limits and residual risks
+
+- The gateway protects the **model channel**. A shell tool can still reach the
+  network (the sandboxes share the network) and a connector or web tool can
+  carry data out: use `deny_web`, `deny_connectors` and your network policy.
+- Detection is pattern, checksum and dictionary based: free-text names and
+  facts that are not in your dictionary and match no detector go out. Treat the
+  dictionary as part of the policy.
+- Codex/opencode/pi support is the base-URL contract of an OpenAI-compatible
+  API with a key; it is tested against fake APIs only, not against the real
+  CLIs. Gemini and the other engines are unsupported at gateway levels.
+- Deliverable labels are recorded from Claude's write hook; engines without it
+  fall back to `labels.deliverables` and `default_label`. `tasks.json` and
+  `board.md` are shared by every agent and are **not** filtered: the prompt asks
+  zone agents to keep sensitive detail out of them.
+- Above the lowest level an OS sandbox is mandatory, because the clearance and
+  the policy are only out of an agent's reach while its shell is contained.
+- Retention is applied by `sb policy prune` to the policy audit log and filed
+  mail of the agents; transcripts kept by a provider or a CLI are out of reach.
+
 ## Skills
 
 Agent skills (folders with a `SKILL.md`), as in Scranton Branch. The

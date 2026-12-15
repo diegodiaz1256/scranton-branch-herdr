@@ -28,6 +28,7 @@ import (
 
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
+	"scranton-branch-herdr/internal/policy"
 )
 
 // RunnerAskWait is how long a run waits for the human's answer before the
@@ -274,7 +275,7 @@ func RunnerList(h *hive.Hive, agent string) string {
 	}
 	var names []string
 	for _, v := range office.LoadSecrets(h) {
-		if v.For(agent) {
+		if v.For(agent) && policy.SecretOK(h, agent, v.Name) == "" {
 			names = append(names, v.Name)
 		}
 	}

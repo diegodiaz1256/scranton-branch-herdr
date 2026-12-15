@@ -639,6 +639,9 @@ func (m *tuiModel) rosterRow(r manageRow, c rosterCols) string {
 	if a.Badge != "" {
 		engine = a.Badge + " " + engine
 	}
+	if pl := m.d.Policy.clearancePill(r.Name); pl != "" {
+		engine = pl + " " + engine
+	}
 	s := "  " + m.glyph(r.Name, r.Role, r.Engine) + fit(nameS, c.name)
 	if c.role > 0 {
 		s += fit(stDim.Render(hive.Clean(r.Role, 80)), c.role-1) + " "
@@ -832,6 +835,9 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 	}
 	if r.Sandbox != "" {
 		body = append(body, kv("Sandbox", hive.Clean(r.Sandbox, 30), lw))
+		if pl := m.d.Policy.clearancePill(r.Name); pl != "" {
+			body = append(body, kv("Clearance", fg(colGold).Render(pl), lw))
+		}
 	}
 	ci := m.d.Costs[r.Name]
 	cost := stGold.Render(fmt.Sprintf("$%.2f", ci.Today)) + stDim.Render(fmt.Sprintf(" today · $%.2f total", ci.Total))
