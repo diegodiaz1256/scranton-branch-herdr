@@ -208,6 +208,30 @@ func (c *Client) Workspaces() ([]string, error) {
 	return out, nil
 }
 
+// WorkspaceLabels maps each workspace id to its label ("" when herdr does
+// not say).
+func (c *Client) WorkspaceLabels() (map[string]string, error) {
+	var r struct {
+		Workspaces []struct {
+			ID    string `json:"workspace_id"`
+			Label string `json:"label"`
+		} `json:"workspaces"`
+	}
+	if err := c.Call("workspace.list", nil, &r); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(r.Workspaces))
+	for _, w := range r.Workspaces {
+		out[w.ID] = w.Label
+	}
+	return out, nil
+}
+
+// WorkspaceRename gives a workspace a new label.
+func (c *Client) WorkspaceRename(id, label string) error {
+	return c.Call("workspace.rename", map[string]any{"workspace_id": id, "label": label}, nil)
+}
+
 // WorkspaceCreate makes a workspace and returns its id.
 func (c *Client) WorkspaceCreate(cwd, label string) (string, error) {
 	var r struct {

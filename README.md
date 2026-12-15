@@ -59,6 +59,7 @@ sb memory status                         # which mode, and why
 sb connectors catalog                    # presets: GitHub, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
 sb connectors add github --preset github --agent jim   # asks for the token (or --set KEY=op://…)
 sb office list | open <name> | close     # offices of this herdr session
+sb office rename <old> <new> [--close]   # rename a closed office
 sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
 sb stop-all                              # stop every agent; data stays
 ```
@@ -174,6 +175,21 @@ office.
   its orchestrator.
 - **Office: close** stops the office's agents. Folders, mail and memory
   stay.
+- **Renaming an office**: `r` in the picker, or
+  `sb office rename <old> <new>`. The new name follows the rules of a new
+  office (unique in the herdr session). Only a closed office is renamed: if
+  it is open, the picker offers **Close and rename**, and the command wants
+  `--close`. The office's folders move at once (its hive, and its secrets
+  and worktrees outside it), and sb updates every path it keeps: launch
+  specs, roles, the agents' CLI configs, schedules, connectors, the
+  worktrees' git records (`git worktree repair`), the workspace bindings
+  and the open list. herdr workspaces that still carry the old name get the
+  new one. Claude conversations of agents working inside the hive (the
+  orchestrator, worktrees) are copied to the folder Claude looks in from
+  the new path, so they resume. Agents keep their names; their herdr names
+  become `<new>_<name>`. History (`log.jsonl`, mail) keeps the paths it was
+  written with. `default` cannot be renamed: it is the hive sb falls back
+  to; export it and import it under another name instead.
 - Every other action uses the office of the focused workspace. With none,
   it opens the picker first. There is no hidden default office.
 - The office from before offices existed is listed as `default`.

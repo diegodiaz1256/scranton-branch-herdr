@@ -205,6 +205,24 @@ pregunta en *Secrets & runners* (`y` ejecutar, `a` siempre para ese agente,
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
+## Cambiar el nombre de una oficina
+
+```sh
+sb office rename miempresa otronombre
+```
+
+O `r` en la lista de oficinas (`Alt+u`). El nombre nuevo sigue las reglas
+de una oficina nueva y no puede estar usado en la sesión de herdr. Solo se
+renombra una oficina cerrada: si está abierta, la lista ofrece **Close and
+rename** y el comando pide `--close`. Se mueven sus carpetas y sb corrige
+todas las rutas que guarda (arranque de cada agente, configuración, tareas
+programadas, conectores, worktrees con `git worktree repair`, la oficina
+de cada workspace). Los workspaces de herdr que aún llevan el nombre viejo
+pasan a llevar el nuevo. Las conversaciones de Claude de los agentes que
+trabajan dentro de la oficina (`god`, worktrees) se copian para que
+continúen. El historial (registro y correo) se queda como se escribió.
+`default` no se puede renombrar: exporta e importa con otro nombre.
+
 ## Traer tus oficinas del otro equipo
 
 En el equipo viejo:

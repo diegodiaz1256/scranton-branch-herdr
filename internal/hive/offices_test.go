@@ -121,3 +121,35 @@ func TestConcurrentOfficeWritesLoseNothing(t *testing.T) {
 		t.Fatalf("%d of 20 updates kept", n)
 	}
 }
+
+// A new office name (a renamed one too) follows herdr's rule, is not
+// "default" and is not taken, even by a leftover folder. Renaming moves
+// the bindings, the open list and the active office in offices.json.
+func TestNewOfficeNameAndRenameState(t *testing.T) {
+	t.Setenv("SB_HOME", t.TempDir())
+	if _, err := CreateOffice("s", "acme", ""); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(SessionBase("s"), "offices", "left"), 0o755)
+	for _, bad := range []string{"", "Acme", "1x", "default", "acme", "left"} {
+		if CheckNewOfficeName("s", bad) == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	if err := CheckNewOfficeName("s", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	_ = BindWorkspace("s", "w2", "acme")
+	_ = BindWorkspace("s", "w1", "acme")
+	_ = BindWorkspace("s", "w3", "other")
+	_ = SetActive("s", "other", "srv")
+	_ = SetActive("s", "acme", "srv")
+	ws, err := RenameOfficeState("s", "acme", "beta")
+	if err != nil || fmt.Sprint(ws) != "[w1 w2]" {
+		t.Fatalf("bound %v %v", ws, err)
+	}
+	st := loadState("s")
+	if st.Bindings["w1"] != "beta" || st.Bindings["w2"] != "beta" || st.Bindings["w3"] != "other" || st.Active != "beta" || fmt.Sprint(st.Open) != "[other beta]" {
+		t.Fatalf("state %+v", st)
+	}
+}

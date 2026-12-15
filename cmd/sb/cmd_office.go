@@ -24,7 +24,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] | rename <old> <new> [--close] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -85,6 +85,8 @@ func cmdOffice(args []string) error {
 		}
 		fmt.Printf("office %s open (%s): %s\n", name, h.Root, msg)
 		return nil
+	case "rename":
+		return cmdOfficeRename(c, args)
 	case "close":
 		var root string
 		if len(args) > 0 {
@@ -306,4 +308,65 @@ func officePicker(c *herdr.Client, in *bufio.Reader, ws, cwd, then string) bool 
 func pause(in *bufio.Reader) {
 	fmt.Print("press Enter to close")
 	_, _ = in.ReadString('\n')
+}
+
+// cmdOfficeRename: sb office rename OLD NEW [--close]. Only a closed
+// office is renamed; --close closes it first.
+func cmdOfficeRename(c *herdr.Client, args []string) error {
+	fs := flag.NewFlagSet("office rename", flag.ContinueOnError)
+	closeIt := fs.Bool("close", false, "close the office first when it is open (its agents stop)")
+	var pos []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if args = fs.Args(); len(args) > 0 {
+			pos, args = append(pos, args[0]), args[1:]
+		}
+	}
+	if len(pos) != 2 {
+		return errors.New("usage: sb office rename <old> <new> [--close]")
+	}
+	text, err := renameOffice(c, pos[0], pos[1], *closeIt)
+	if err != nil {
+		return err
+	}
+	fmt.Println(text)
+	return nil
+}
+
+// renameOffice renames an office (closing it first when closeIt); what it
+// did, in a few lines.
+func renameOffice(c *herdr.Client, from, to string, closeIt bool) (string, error) {
+	s := office.Session(c)
+	if closeIt && hive.OfficeExists(s, from) && slices.Contains(office.RunningOffices(c), from) {
+		if _, err := office.CloseOffice(c, &hive.Hive{Root: hive.OfficeRoot(s, from)}); err != nil {
+			return "", fmt.Errorf("office not renamed: close %s: %w", from, err)
+		}
+	}
+	res, err := office.RenameOffice(c, from, to)
+	if errors.Is(err, office.ErrOfficeRunning) && !closeIt {
+		err = fmt.Errorf("%w (or sb office rename %s %s --close)", err, from, to)
+	}
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "office %s is now %s (%s)", from, to, res.Root)
+	if n := len(res.Rewritten); n > 0 {
+		fmt.Fprintf(&b, "; %d file(s) updated", n)
+	}
+	if n := len(res.Worktrees); n > 0 {
+		fmt.Fprintf(&b, "; %d worktree(s) repaired", n)
+	}
+	if res.Transcripts > 0 {
+		fmt.Fprintf(&b, "; %d Claude transcript file(s) copied", res.Transcripts)
+	}
+	if n := len(res.Workspaces); n > 0 {
+		fmt.Fprintf(&b, "; %d workspace(s) relabeled", n)
+	}
+	for _, w := range res.Warnings {
+		b.WriteString("\nwarning: " + w)
+	}
+	return b.String(), nil
 }
