@@ -419,7 +419,7 @@ func grantRun(h *hive.Hive, agent string, r Runner, fp string, always bool) erro
 // agent proposes.
 type RunnerAsk struct {
 	ID          string    `json:"id"`
-	Kind        string    `json:"kind"` // run | propose | ssh (officeaccess.go) | docker (dockeraccess.go)
+	Kind        string    `json:"kind"` // run | propose | ssh (officeaccess.go) | git (gitssh.go) | docker (dockeraccess.go)
 	Agent       string    `json:"agent"`
 	Runner      Runner    `json:"runner"`
 	Fingerprint string    `json:"fingerprint,omitempty"`
@@ -571,6 +571,9 @@ func AnswerRun(h *hive.Hive, id string, allow, always bool) error {
 	a, ok := RunnerAskByID(h, id)
 	if ok && a.Kind == "ssh" {
 		return answerSSH(h, a, allow, always)
+	}
+	if ok && a.Kind == "git" {
+		return answerGit(h, a, allow, always)
 	}
 	if ok && a.Kind == "docker" {
 		return answerDocker(h, a, allow, always)

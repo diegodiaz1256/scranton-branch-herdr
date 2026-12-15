@@ -365,10 +365,44 @@ sb limits set breaker_ladder halt      # steer (por defecto), halt o stop
 
 Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
 
+### Git por SSH
+
+- **Git por SSH a través de la oficina** (apagado por defecto). En el
+  formulario de editar un agente, *Git over SSH through the office*, o
+  `sb access git on jim`. Une SSH a git: el git del agente usa `sb git-ssh`
+  como su ssh y habla por un socket unix con su supervisor, fuera del
+  sandbox. El supervisor solo acepta los servicios de git (`git-upload-pack`,
+  `git-upload-archive`, `git-receive-pack`, `git-lfs-authenticate`,
+  `git-lfs-transfer`) sobre una ruta de repositorio validada, comprueba las
+  reglas del agente y ejecuta tu `ssh` real (lista de argumentos, sin shell,
+  `BatchMode`, sin reenvíos ni tty) con tu `~/.ssh` y tu ssh-agent. El agente
+  nunca recibe `SSH_AUTH_SOCK` ni ve tus claves.
+- Reglas por agente (`host:repo` y `read` o `write`):
+  `sb access git allow jim github.com:org/proj write --refs 'sb/jim/*'`,
+  `sb access git rules jim`, `sb access git deny jim github.com:org/proj`.
+  Sin reglas, puede leer los remotos del repositorio de su proyecto; escribir
+  siempre necesita una regla. Un repositorio sin regla se rechaza con el
+  comando exacto en el stderr del agente y te llega una petición en *Requests*
+  de la vista Secrets (`y` una vez, `a` siempre, `n` no).
+- Pushes: el supervisor lee los comandos de actualización de refs que git
+  envía antes del paquete. `--refs` limita las ramas o refs (`<agent>` es el
+  nombre del agente); `main` y `master` quedan protegidas salvo
+  `--allow-default-branch`; borrar refs requiere `--allow-delete`. Un push
+  firmado o ilegible se rechaza. Cada llamada queda en el log de la oficina.
+- Qué protege: la clave no entra en el sandbox, el agente no obtiene shell ni
+  otro comando en el servidor, solo toca los repositorios listados y solo los
+  refs permitidos. Qué no: lo que el servidor permita a la clave de ese
+  repositorio (un push forzado a un ref permitido no se distingue antes de
+  recibir el paquete: usa `--refs` y la protección de ramas del servidor),
+  los remotos https (el *credential helper* de git es aparte y no está
+  cubierto) y la transferencia de datos de LFS, que va por https.
+
 ### SSH, Docker, herramientas web y modelos por defecto
 
-- **SSH a través de la oficina** (apagado por defecto). En el formulario de
-  editar un agente, *SSH through the office*, o `sb access ssh on jim`. El
+- **SSH en bruto a través de la oficina** (apagado por defecto; cualquier
+  comando y cualquiera de tus claves: prefiere git por SSH). En el
+  formulario de editar un agente, *Raw SSH through the office*, o
+  `sb access ssh on jim`. El
   agente hace `git push`/`pull` por SSH desde su sandbox sin ver tus claves:
   firma tu ssh-agent, fuera. Solo para los hosts permitidos (`github.com` por
   defecto; `sb access ssh-hosts github.com,gitlab.ejemplo.org`) y después de

@@ -43,6 +43,7 @@ type HireOpts struct {
 	Folders      []string // folders it may write in besides Cwd
 	Instructions string   // the human's own words, added to the role prompt
 	SSH          bool     // SSH through the office (officeaccess.go): its supervisor serves it an ssh-agent relay
+	GitSSH       bool     // git over SSH through the office (gitssh.go): `sb git-ssh` is its ssh
 	Web          string   // the office web tools: WebDefault (by engine), WebOn or WebOff
 	Docker       string   // Docker through the office (dockeraccess.go): DockerOff, DockerRead or DockerManage
 	Temp         bool     // a temp (rolemodels.go: the temps' default model and effort)
@@ -561,7 +562,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	switch o.Kind {
 	case "claude":
 		others := otherAgentDirs(h, o.Name)
-		if o.SSH {
+		if o.SSH || o.GitSSH {
 			hiddenFiles = append(hiddenFiles, realSSHAgent()...)
 		}
 		settings := sandbox.ClaudeSettings(sandbox.ClaudeOpts{
@@ -575,6 +576,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		})
 		if o.SSH && mode != "none" && mode != SandboxOff {
 			sandbox.AllowUnixSocket(settings, SSHAgentSocket(h, o.Name), runtime.GOOS == "linux")
+		}
+		if o.GitSSH && mode != "none" && mode != SandboxOff {
+			sandbox.AllowUnixSocket(settings, GitSocket(h, o.Name), runtime.GOOS == "linux")
 		}
 		if o.Docker != DockerOff && mode != "none" && mode != SandboxOff {
 			sandbox.AllowUnixSocket(settings, DockerSocket(h, o.Name), runtime.GOOS == "linux")

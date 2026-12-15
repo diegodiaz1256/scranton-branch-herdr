@@ -239,7 +239,7 @@ func (m *tuiModel) openEdit(name string) {
 		withHint(textField(fBlock, e.Blocked, "e.g. WebFetch, Bash(git push:*)"), "Claude Code tool names or rules, comma separated"),
 		withHint(textField(fAlso, also, "no other folder"), "whole paths, comma separated: they open its sandbox there"),
 		sandField(e.NoSandbox), withHint(textField(fSure, "", "only to turn the sandbox off"), "turning it off: its shell can read and change all you can, keys and logins included"))
-	fs = append(fs, accessFields(e)...) // otui_access.go
+	fs = append(fs, accessFields(m.h, name, e)...) // otui_access.go
 	pol, _ := policy.Load(m.h)
 	clr0 := ""
 	if pol != nil {
@@ -278,7 +278,11 @@ func (m *tuiModel) openEdit(name string) {
 			}
 		}
 		n.NoSandbox = md.val(fSand) == "off" && md.named(fSand).na == ""
-		n.SSH, n.Web, n.Docker = accessValues(md, e)
+		acc, aerr := accessValues(md, e)
+		if aerr != nil {
+			return md.fail(fGitRules, aerr.Error())
+		}
+		n.SSH, n.GitSSH, n.Web, n.Docker = acc.SSH, acc.GitSSH, acc.Web, acc.Docker
 		if n.NoSandbox && !e.NoSandbox && md.val(fSure) != name {
 			return md.fail(fSure, "type "+name+" to run it without its sandbox: its shell can then read and change every file you can (SSH keys, cloud and git logins), reach any server, and change the other agents' work. Only the guard on its file tools and the office's control files stay")
 		}
@@ -307,6 +311,11 @@ func (m *tuiModel) openEdit(name string) {
 			if pol != nil && newClr != clr0 {
 				if err := policy.SetClearance(m.h, pol, name, newClr, policyWho()); err != nil {
 					return failed("clearance: " + err.Error())
+				}
+			}
+			if md.named(fGitRules) != nil {
+				if err := office.SetGitRules(m.h, name, acc.GitRules); err != nil {
+					return failed("git rules: " + err.Error())
 				}
 			}
 			msg, err := office.Edit(m.c, m.h, name, n)

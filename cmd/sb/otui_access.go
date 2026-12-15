@@ -3,15 +3,30 @@ package main
 // The edit form's office-access rows (office/officeaccess.go): SSH through
 // the office, the office web tools and Docker through the office, per agent.
 
-import "scranton-branch-herdr/internal/office"
+import (
+	"fmt"
+	"strings"
 
-const (
-	fSSH    = "SSH through the office"
-	fWeb    = "Office web tools"
-	fDocker = "Docker through the office"
+	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
 )
 
-func accessFields(e office.AgentEdit) []field {
+const (
+	fGitSSH   = "Git over SSH through the office"
+	fGitRules = "Git rules"
+	fSSH      = "Raw SSH through the office"
+	fWeb      = "Office web tools"
+	fDocker   = "Docker through the office"
+)
+
+// accessSet is what the access rows of the edit form hold.
+type accessSet struct {
+	SSH, GitSSH bool
+	GitRules    []office.GitRule
+	Web, Docker string
+}
+
+func accessFields(h *hive.Hive, name string, e office.AgentEdit) []field {
 	web := field{label: fWeb, kind: fSelect, opts: []string{office.WebDefault, office.WebOn, office.WebOff},
 		labels: []string{"By engine (" + map[bool]string{true: "on", false: "off"}[office.WebToolsOn(e.Kind, office.WebDefault)] + " for " + e.Kind + ")", "On", "Off"},
 		hint:   "web_fetch and web_search, run by the office outside its sandbox"}
@@ -20,25 +35,65 @@ func accessFields(e office.AgentEdit) []field {
 		labels: []string{"Off", "Read (list, inspect, logs of its own)", "Manage (run, build, stop its own)"},
 		hint:   "a filtered Docker socket: never the real one; its containers get no host access, only its folders mounted"}
 	dock.pick(e.Docker)
+	var lines []string
+	for _, r := range office.GitRules(h, name) {
+		lines = append(lines, r.String())
+	}
+	var defs []string
+	for _, r := range office.GitDefaultRules(office.GitCwd(h, name)) {
+		defs = append(defs, r.Host+":"+r.Repo)
+	}
+	rules := withHint(areaField(fGitRules, strings.Join(lines, "\n"), "host:repo read|write [refs=sb/<agent>/*] [+default-branch] [+delete] [port=N]"),
+		"one rule per line; its project's remotes are readable already ("+orDefaultStr(strings.Join(defs, ", "), "none found")+"); a write rule keeps main and master unless +default-branch; an unknown repo is asked in Secrets (V)")
 	return []field{
-		toggleField(fSSH, e.SSH, "git over SSH with your ssh-agent's keys, never seen by it; each host asked in Secrets (V)"),
+		toggleField(fGitSSH, e.GitSSH, "git over SSH: only git's own services, per repository, your keys never seen by it"),
+		rules,
+		toggleField(fSSH, e.SSH, "raw SSH: signs any login with any of your ssh-agent's keys and sees nothing after it; prefer git over SSH (off by default)"),
 		web,
 		dock,
 	}
 }
 
-func accessValues(md *modal, e office.AgentEdit) (bool, string, string) {
-	ssh, web, dock := e.SSH, e.Web, e.Docker
+func accessValues(md *modal, e office.AgentEdit) (accessSet, error) {
+	v := accessSet{SSH: e.SSH, GitSSH: e.GitSSH, Web: e.Web, Docker: e.Docker}
 	if f := md.named(fSSH); f != nil {
-		ssh = f.on
+		v.SSH = f.on
+	}
+	if f := md.named(fGitSSH); f != nil {
+		v.GitSSH = f.on
 	}
 	if f := md.named(fWeb); f != nil {
-		web = f.value()
+		v.Web = f.value()
 	}
 	if f := md.named(fDocker); f != nil {
-		dock = f.value()
+		v.Docker = f.value()
 	}
-	return ssh, web, dock
+	if md.named(fGitRules) != nil {
+		for i, l := range strings.Split(md.val(fGitRules), "\n") {
+			if l = strings.TrimSpace(l); l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			r, err := office.ParseGitRuleLine(l)
+			if err != nil {
+				return v, fmt.Errorf("line %d: %v", i+1, err)
+			}
+			v.GitRules = append(v.GitRules, r)
+		}
+	}
+	return v, nil
+}
+
+// gitAskText describes a git question (Secrets view, sb runner asks).
+func gitAskText(a office.RunnerAsk) []string {
+	port := 0
+	fmt.Sscan(a.Fingerprint, &port)
+	t := office.GitTarget(a.Host, port, a.Why)
+	what := map[string]string{office.GitRead: "read (fetch, clone, pull)", office.GitWrite: "write (push)"}[a.Key]
+	return []string{
+		a.Agent + " wants git over SSH on " + t + ": " + what,
+		"Once: this call only. Always: a rule for exactly this repository" + map[bool]string{true: " (a write rule keeps main and master protected)", false: ""}[a.Key == office.GitWrite] + ", until you remove it (sb access git deny " + a.Agent + " " + a.Host + ":" + a.Why + ").",
+		"Only git's own services run, with your keys outside its sandbox; the agent never sees a key.",
+	}
 }
 
 // sshAskText describes an SSH question (Secrets view, sb runner asks).

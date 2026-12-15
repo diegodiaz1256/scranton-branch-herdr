@@ -29,6 +29,7 @@ type AgentEdit struct {
 	NoSandbox                bool   // claude: its shell runs without an OS sandbox (the human only)
 	Display                  string // the name shown (empty: its name)
 	SSH                      bool   // SSH through the office (officeaccess.go)
+	GitSSH                   bool   // git over SSH through the office (gitssh.go)
 	Web                      string // the office web tools: WebDefault, WebOn, WebOff
 	Docker                   string // Docker through the office: DockerOff, DockerRead, DockerManage
 }
@@ -85,7 +86,7 @@ func CurrentEdit(h *hive.Hive, name string) (AgentEdit, error) {
 	}
 	o := s.Opts
 	e := AgentEdit{Role: o.Role, Goal: o.Goal, Instructions: o.Instructions, Model: o.Model, Effort: o.Effort, Perm: orDefault(o.Perm, PermAuto),
-		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", "), NoSandbox: o.NoSandbox, SSH: o.SSH, Web: o.Web, Docker: o.Docker}
+		Kind: orDefault(o.Kind, "claude"), Cwd: orDefault(s.Cwd, o.Cwd), Blocked: strings.Join(o.Blocked, ", "), Folders: strings.Join(o.Folders, ", "), NoSandbox: o.NoSandbox, SSH: o.SSH, GitSSH: o.GitSSH, Web: o.Web, Docker: o.Docker}
 	if r, err := h.Role(name); err == nil {
 		e.Display = r.Display
 	}
@@ -201,7 +202,7 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	o := &s.Opts
 	o.Role, o.Goal, o.Instructions, o.Model, o.Effort = e.Role, e.Goal, e.Instructions, e.Model, e.Effort
 	o.Auto, o.Perm, o.Blocked, o.Folders, o.NoSandbox = e.Perm == PermNever, "", blocked, folders, e.NoSandbox
-	o.SSH, o.Web, o.Docker = e.SSH, e.Web, e.Docker
+	o.SSH, o.GitSSH, o.Web, o.Docker = e.SSH, e.GitSSH, e.Web, e.Docker
 	if e.Perm == PermEdits || e.Perm == PermAsk {
 		o.Perm = e.Perm
 	}
@@ -228,7 +229,7 @@ func SaveEdit(h *hive.Hive, name string, e AgentEdit) (changed, moved bool, err 
 	if err := SaveSpec(h, s); err != nil {
 		return false, false, err
 	}
-	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": e.Perm, "blocked": o.Blocked, "folders": o.Folders, "no_sandbox": o.NoSandbox, "ssh": o.SSH, "web": o.Web, "docker": o.Docker})
+	h.Log(map[string]any{"kind": "edit", "agent": name, "role": o.Role, "engine": e.Kind, "model": o.Model, "effort": o.Effort, "cwd": e.Cwd, "permissions": e.Perm, "blocked": o.Blocked, "folders": o.Folders, "no_sandbox": o.NoSandbox, "ssh": o.SSH, "git_ssh": o.GitSSH, "web": o.Web, "docker": o.Docker})
 	return true, moved, nil
 }
 

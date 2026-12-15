@@ -3,12 +3,17 @@ package office
 // Office access: what reaches the world through the office, outside every
 // sandbox, per agent and only when the human says so.
 //
-//   - SSH through the office (connect/sshrelay.go): an agent's supervisor
+//   - Raw SSH through the office (connect/sshrelay.go; off by default, any
+//     command and any of the human's keys: prefer git over SSH): an agent's supervisor
 //     serves it an ssh-agent socket (SSH_AUTH_SOCK) that forwards to the
 //     human's ssh-agent, but signs only for the configured hosts, only for
 //     an agent the human switched it on for, and only after the human
 //     approved that agent for that host (once or always). The keys never
 //     enter the sandbox, nor does the real agent socket.
+//   - Git over SSH (gitssh.go, connect/gitssh.go): the agent's git runs
+//     `sb git-ssh`, which asks its supervisor to run the human's real ssh
+//     for one git service of one repository the agent's rules allow (for
+//     pushes: only the refs they allow). No key, no ssh-agent, no shell.
 //   - The office web tools (connect/web.go): web_fetch and web_search, run
 //     by the gateway.
 //   - Docker through the office (dockeraccess.go, connect/docker.go): a
@@ -55,6 +60,8 @@ type AccessSettings struct {
 	SSHHosts []string       `json:"ssh_hosts,omitempty"` // nil: DefaultSSHHosts
 	Search   SearchConfig   `json:"search,omitempty"`
 	Docker   DockerSettings `json:"docker,omitempty"` // dockeraccess.go
+	// Git: each agent's git-over-SSH rules (gitssh.go), by agent name.
+	Git map[string][]GitRule `json:"git,omitempty"`
 }
 
 func accessPath(h *hive.Hive) string    { return filepath.Join(SecretsDir(h), "access.json") }
@@ -90,6 +97,15 @@ func SaveAccess(h *hive.Hive, a AccessSettings) error {
 	}
 	if err := a.Docker.Check(); err != nil {
 		return err
+	}
+	for ag, rs := range a.Git {
+		for i, r := range rs {
+			c, err := r.Check()
+			if err != nil {
+				return fmt.Errorf("git rule of %s: %w", ag, err)
+			}
+			rs[i] = c
+		}
 	}
 	return writeSecret(accessPath(h), a)
 }

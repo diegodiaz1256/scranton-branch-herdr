@@ -141,6 +141,9 @@ func cmdRun(args []string) error {
 		return 0
 	}}
 	defer ssh.stop()
+	// Git over SSH through the office (cmd_gitssh.go): its gateway, likewise.
+	gitgw := &gitSSHServer{h: h, name: name, cli: ssh.cli}
+	defer gitgw.stop()
 	// Docker through the office (cmd_docker.go): its filtering proxy, likewise.
 	dock := &dockerProxyServer{h: h, name: name, cli: ssh.cli}
 	defer dock.stop()
@@ -164,6 +167,7 @@ func cmdRun(args []string) error {
 				stopProxy = nil
 			}
 			ssh.stop()
+			gitgw.stop()
 			dock.stop()
 			aiGw.stop()
 			if err := self.exec(append(os.Environ(), "SB_REEXEC=1")); err != nil {
@@ -275,8 +279,18 @@ func cmdRun(args []string) error {
 		if len(spec.Wrap) > 0 {
 			cmd.Env = append(cmd.Env, "HERDR_SOCKET_PATH="+office.HerdrProxySocket(h, name))
 		}
-		if sock := ssh.ensure(spec.Opts.SSH); sock != "" {
-			cmd.Env = append(cmd.Env, "SSH_AUTH_SOCK="+sock)
+		// Git over SSH: git's ssh is `sb git-ssh`, and the agent never gets
+		// an ssh-agent, not even the raw relay.
+		if spec.Opts.GitSSH {
+			cmd.Env = office.WithoutSSHAgent(cmd.Env)
+			if sock := gitgw.ensure(true, spec.Cwd); sock != "" {
+				cmd.Env = append(cmd.Env, office.GitSSHEnv(sbBin(), sock)...)
+			}
+		} else {
+			gitgw.stop()
+			if sock := ssh.ensure(spec.Opts.SSH); sock != "" {
+				cmd.Env = append(cmd.Env, "SSH_AUTH_SOCK="+sock)
+			}
 		}
 		if sock := dock.ensure(spec.Opts.Docker); sock != "" {
 			cmd.Env = append(cmd.Env, dockerEnv(h, name, sock)...)

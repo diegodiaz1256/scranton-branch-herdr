@@ -1,7 +1,8 @@
 package main
 
-// Office access (office/officeaccess.go): SSH through the office, the
-// office web tools and Docker through the office (cmd_docker.go).
+// Office access (office/officeaccess.go): git over SSH through the office
+// (cmd_gitssh.go), raw SSH through the office, the office web tools and
+// Docker through the office (cmd_docker.go).
 // `sb access` shows and changes the office's settings
 // and each agent's switches; the supervisor serves SSH (sshRelayServer).
 
@@ -20,7 +21,7 @@ import (
 )
 
 func init() {
-	register("access", "SSH, web tools and Docker through the office: sb access [show] | ssh-hosts H1,H2 | search brave|tavily|searxng|none [--secret NAME] [--url URL] | ssh on|off <agent> | web on|off|default <agent> | grants | revoke <agent> [host] | docker …: "+dockerUsage, cmdAccess)
+	register("access", "git over SSH, raw SSH, web tools and Docker through the office: sb access [show] | git on|off|allow|deny|rules … | ssh-hosts H1,H2 | search brave|tavily|searxng|none [--secret NAME] [--url URL] | ssh on|off <agent> (raw SSH: any command, any of your keys) | web on|off|default <agent> | grants | revoke <agent> [host] | docker …: "+dockerUsage, cmdAccess)
 }
 
 // sshRelayServer is an agent's ssh-agent relay, served by its supervisor
@@ -169,6 +170,8 @@ func cmdAccess(args []string) error {
 		return nil
 	case "docker":
 		return cmdAccessDocker(h, args)
+	case "git":
+		return cmdAccessGit(h, args)
 	case "revoke":
 		if len(args) < 1 || len(args) > 2 {
 			return errors.New("usage: sb access revoke <agent> [host]")
@@ -191,7 +194,8 @@ func cmdAccess(args []string) error {
 func accessText(h *hive.Hive) string {
 	var b strings.Builder
 	a := office.LoadAccess(h)
-	fmt.Fprintf(&b, "SSH through the office: signs for %s (per agent, off by default; approvals in the Secrets view)\n", strings.Join(a.Hosts(), ", "))
+	b.WriteString(gitText(h))
+	fmt.Fprintf(&b, "Raw SSH (any command, any of your keys; off by default, prefer git over SSH): signs for %s (per agent; approvals in the Secrets view)\n", strings.Join(a.Hosts(), ", "))
 	if office.UserSSHAgent() == "" {
 		b.WriteString("  no ssh-agent here (SSH_AUTH_SOCK is not set): nothing can be signed\n")
 	}
@@ -203,7 +207,7 @@ func accessText(h *hive.Hive) string {
 		if err != nil {
 			continue
 		}
-		fmt.Fprintf(&b, "  %-16s %-9s ssh %-3s docker %-6s web %s\n", n, e.Kind, map[bool]string{true: "on", false: "off"}[e.SSH], dockerModeText(e.Docker), webText(e.Kind, e.Web))
+		fmt.Fprintf(&b, "  %-16s %-9s git-ssh %-3s raw-ssh %-3s docker %-6s web %s\n", n, e.Kind, map[bool]string{true: "on", false: "off"}[e.GitSSH], map[bool]string{true: "on", false: "off"}[e.SSH], dockerModeText(e.Docker), webText(e.Kind, e.Web))
 	}
 	return b.String()
 }

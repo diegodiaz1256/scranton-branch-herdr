@@ -1101,10 +1101,75 @@ never hold a value.
   environment (an agent could print it): use a plain variable (Setup →
   Variables) for what is not secret.
 
-## Office access: SSH, Docker, web tools, default models
+## Office access: Git over SSH, Docker, web tools, default models
 
-**SSH through the office** (off by default; per agent: *SSH through the
-office* in its edit form, or `sb access ssh on jim`). The agent's supervisor
+### Git over SSH
+
+**Git over SSH through the office** (off by default; per agent: *Git over SSH
+through the office* in its edit form, or `sb access git on jim`). It binds SSH
+to git: the agent's git runs `sb git-ssh` as its ssh (`GIT_SSH_COMMAND`,
+`GIT_SSH_VARIANT=ssh`), which talks over a unix socket (in the run folder,
+like the other gateways, peer-checked) to the agent's supervisor outside the
+sandbox. The supervisor accepts only git's own services
+(`git-upload-pack`, `git-upload-archive`, `git-receive-pack`,
+`git-lfs-authenticate`, `git-lfs-transfer`) for a checked repository path (no
+`..`, no shell characters, no option-looking arguments), checks the agent's
+rules, and then runs your real `ssh` for that one command: an argument list,
+no shell, `BatchMode=yes`, no agent or port forwarding, no tty, with your own
+`~/.ssh` config, keys and ssh-agent. The agent never gets `SSH_AUTH_SOCK`
+(`~/.ssh` and your real agent socket are hidden from it as before).
+
+Rules are per agent: `host:repo-glob` and `read` or `write`.
+
+```
+sb access git on jim
+sb access git rules jim
+sb access git allow jim github.com:org/proj write --refs 'sb/jim/*'
+sb access git allow jim gitlab.example.org:team/* read
+sb access git deny jim github.com:org/proj
+```
+
+- `read` is fetch, clone, archive and LFS download; `write` adds push and LFS
+  upload. `*` stays inside one path level (`team/*` is `team/proj`, not
+  `team/a/b`), `**` crosses levels. Another port: `--port N`.
+- With the switch on and no rule, the agent can read the remotes of its
+  project's repository (read when it starts; `sb access git rules jim` shows
+  them). Writing always needs a rule.
+- A repository with no rule is refused with the exact `sb access git allow`
+  line in the agent's stderr, and you get a toast and a request in the
+  Secrets view (`y` once, `a` always = a rule for exactly that repository,
+  `n` no); the agent runs the git command again after you answer.
+- Pushes: the supervisor reads the ref update commands git sends before the
+  pack and the ref advertisement the server sent. `--refs 'sb/<agent>/*'`
+  limits the refs (branch globs, or full `refs/...` globs; `<agent>` is the
+  agent's name); `main` and `master` are protected unless
+  `--allow-default-branch`; deleting a ref needs `--allow-delete`. A push
+  whose old ids are not the advertised ones, a signed push (`push-cert`) or
+  anything unreadable is refused. Every call (agent, host, repository,
+  service, allowed or why not) and every push (refs) is in the office log.
+- The same rules are in the edit form's *Git rules* box, one rule per line:
+  `github.com:org/proj write refs=sb/<agent>/* +delete`.
+
+What it protects: your key never enters the sandbox, an agent cannot get a
+shell or any other command on a server (only git services), it can only touch
+the repositories you listed, and pushes only to the refs you listed. What it
+does not: whatever the server lets that repository's key do (a forced push to
+an allowed ref cannot be told from a normal one before the pack arrives, so
+use `--refs` and the server's branch protection; hooks and CI on the server
+run what is pushed), https remotes (git's credential helper is separate and
+not covered here: agents have no credentials unless you give them), and the
+LFS data transfer itself, which goes over https with a token the server hands
+back to the agent. The default remotes come from the repository's git config
+when the agent starts: an agent that can write that config could change them
+for its next start, so restrict that with explicit rules for sensitive work.
+Claude Code agents: on Linux its sandbox can only allow all unix sockets, so
+`allowAllUnixSockets` is set for an agent with git over SSH on.
+
+### Raw SSH (any command, any of your keys)
+
+**Raw SSH through the office** (off by default, and not the one to prefer; per
+agent: *Raw SSH through the office* in its edit form, or
+`sb access ssh on jim`; ignored for an agent with git over SSH on). The agent's supervisor
 serves it an ssh-agent socket as `SSH_AUTH_SOCK`; `git push`/`pull` over SSH
 work inside the sandbox, and the keys stay with your own ssh-agent outside
 it (the real socket is hidden from the agent). The relay lists your public

@@ -231,6 +231,9 @@ func (m *tuiModel) openRunnerAsk(a office.RunnerAsk) {
 	if a.Kind == "ssh" {
 		title = "Approve SSH"
 	}
+	if a.Kind == "git" {
+		title = "Approve git over SSH"
+	}
 	if a.Kind == "docker" {
 		title = "Approve Docker"
 	}
@@ -265,7 +268,7 @@ func (m *tuiModel) openRunnerAsk(a office.RunnerAsk) {
 		return
 	}
 	m.modal.btns = []modalBtn{
-		{"y", map[bool]string{true: "Allow once", false: "Run it"}[a.Kind == "ssh" || a.Kind == "docker"], true, answer(true, false)},
+		{"y", map[bool]string{true: "Allow once", false: "Run it"}[a.Kind == "ssh" || a.Kind == "git" || a.Kind == "docker"], true, answer(true, false)},
 		{"a", "Always for " + a.Agent, false, answer(true, true)},
 		{"n", "Decline", false, answer(false, false)},
 	}
