@@ -600,7 +600,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	if err := SaveSpec(h, spec); err != nil {
 		return nil, err
 	}
-	pane, err := c.NewTabWithPane(ws, o.Name, herdr.LayoutPane{Command: run, Cwd: pr.Cwd, Env: pr.Env, Label: o.Name})
+	pane, err := c.NewTabWithPane(ws, DisplayName(h, o.Name), herdr.LayoutPane{Command: run, Cwd: pr.Cwd, Env: pr.Env, Label: DisplayName(h, o.Name)})
 	if err != nil {
 		return nil, fmt.Errorf("opening a pane: %w", err)
 	}

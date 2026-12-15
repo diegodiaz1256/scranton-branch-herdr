@@ -233,6 +233,9 @@ func Edit(c *herdr.Client, h *hive.Hive, name string, e AgentEdit) (string, erro
 	renamed := ""
 	if now := DisplayName(h, name); now != shown {
 		_, _ = RouteAndWake(c, h) // the sidebar shows it now
+		if a, _ := LiveAgent(c, h, name); a != nil && a.TabID != "" {
+			_ = c.Call("tab.rename", map[string]any{"tab_id": a.TabID, "label": now}, nil) // and its tab
+		}
 		renamed = name + " is shown as " + now + ". "
 	}
 	if !changed {
