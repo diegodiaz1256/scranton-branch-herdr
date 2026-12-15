@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -116,6 +117,7 @@ func cmdRun(args []string) error {
 	runtime.LockOSThread()
 	var exits []time.Time
 	var stopProxy func()
+	envWarned := false // the unresolved-secret toast, once per supervisor
 	defer func() {
 		if stopProxy != nil {
 			stopProxy()
@@ -204,11 +206,21 @@ func cmdRun(args []string) error {
 		}
 		// The office's variables and the provider keys (env.go): only
 		// here, in the CLI's environment, never in a file of the hive.
+		var unresolved []string
 		for k, v := range office.AgentEnv(h, name, spec.Kind, spec.Opts.Model) {
 			if r, err := connect.Resolve(v); err == nil {
 				cmd.Env = append(cmd.Env, k+"="+r)
 			} else {
 				h.Log(map[string]any{"kind": "env-unresolved", "agent": name, "var": k})
+				unresolved = append(unresolved, k)
+			}
+		}
+		if pane, title, body := secretWarning(name, unresolved); pane != "" {
+			// Said where the human looks: this pane, and once a toast.
+			fmt.Print(pane)
+			if !envWarned {
+				envWarned = true
+				toast(c, title, body)
 			}
 		}
 		if len(spec.Wrap) > 0 {
@@ -285,6 +297,19 @@ func cmdRun(args []string) error {
 		// It starts again anyway: a start token a racing message wrote is spent.
 		_ = office.TakeGo(c, h, name)
 	}
+}
+
+// secretWarning is what the pane and the toast say when variables of the
+// agent's environment could not be resolved ("" when none).
+func secretWarning(name string, vars []string) (pane, title, body string) {
+	if len(vars) == 0 {
+		return "", "", ""
+	}
+	vs := append([]string(nil), vars...)
+	sort.Strings(vs)
+	list := strings.Join(vs, ", ")
+	pane = "\r\n\x1b[33msb: " + name + " starts without " + list + ": the secret could not be read (vault locked, or the secret was removed). Fix it in Office: manage (Setup or Secrets), then r restarts it.\x1b[0m\r\n"
+	return pane, name + ": secret not available", list + " could not be read: it starts without. Check the office's secrets, then restart it."
 }
 
 // signalCLI signals the running CLI's process group. Inside a sandbox the

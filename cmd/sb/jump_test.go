@@ -71,3 +71,15 @@ func TestJumpPopup(t *testing.T) {
 		t.Fatalf("by id: %v", s)
 	}
 }
+
+// A secret that cannot be read: a yellow line in the pane, a toast, both
+// naming the variables (never a value).
+func TestSecretWarning(t *testing.T) {
+	if p, _, _ := secretWarning("jim", nil); p != "" {
+		t.Fatal("warning without variables")
+	}
+	p, title, body := secretWarning("jim", []string{"OPENAI_API_KEY", "GH_TOKEN"})
+	if !strings.Contains(p, "GH_TOKEN, OPENAI_API_KEY") || !strings.Contains(p, "\x1b[33m") || !strings.Contains(title, "jim") || !strings.Contains(body, "GH_TOKEN") {
+		t.Fatalf("%q %q %q", p, title, body)
+	}
+}

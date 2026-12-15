@@ -314,6 +314,8 @@ carpeta las elimina para siempre, con su correo y su memoria.
 | Síntoma | Solución |
 |---|---|
 | No sabes qué falla | `sb doctor` lo dice, con el comando que lo arregla. |
+| Una línea amarilla «starts without …» en el panel de un agente | Una clave o variable no se pudo leer al arrancar (1Password bloqueado, un `env:NOMBRE` sin definir). Arréglala en Setup y pulsa `r` en el panel. |
+| Se acumulan worktrees de agentes despedidos | `sb worktrees` los lista; `sb worktrees --prune` borra los ya fusionados y limpios (pregunta antes). |
 | `Go is required` | Repite el paso 4. |
 | `sb: command not found` | Repite el paso 2 y abre una terminal nueva. |
 | El agente no arranca y habla del sandbox | `sb sandbox` dice qué falta. En Ubuntu 24.04 o posterior, mira abajo. |

@@ -28,6 +28,7 @@ import (
 
 func registerQuickwinCmds() {
 	register("doctor", "check this machine for sb: sandbox, herdr, plugin link, keys, engines and logins, sb build, gateway, stale supervisors (--json)", cmdDoctor)
+	register("worktrees", "list every agent worktree and branch (merged? dirty? age, agent fired?); --prune [--yes] removes the merged, clean ones of fired agents", cmdWorktrees)
 }
 
 // Doctor check levels.

@@ -95,6 +95,10 @@ read, and never shown again; a value can also be `env:NAME` or
 model names one (`openai/gpt-5`), else every key. Setup → Variables: the
 office's environment variables (not secret), for every agent or the ones you
 list. Both reach an agent at its next start. Also `sb apikey` and `sb env`.
+A key or variable that cannot be read when the agent starts (an `op://`
+reference with 1Password locked, an `env:NAME` that is not set) is left out:
+a yellow line in the agent's pane names the variables (never a value) and a
+toast says so once per supervisor; fix it, then `r` restarts the agent.
 Secrets an agent may use but never see: Setup → Secrets & runners (below).
 
 **Updating sb.** After `./scripts/build.sh --install`, running processes still
@@ -172,6 +176,16 @@ itself.
 A worktree agent can commit only to branches under `sb/<name>/`, its own:
 hooks, config and every other ref of the repository, other agents' branches
 included, stay read-only (`worktreeGitScope` has the details).
+
+`sb worktrees` lists every agent worktree of the office and every
+`sb/<name>/work` branch of the repositories it knows (the worktrees'
+records and the office's project), whether the agent was fired, whether the
+branch is merged into its base (the branch the project was on when the
+worktree was made), uncommitted changes, commits ahead and the age of its
+last commit (`--json` for scripts). `sb worktrees --prune` removes the
+worktree and the branch of fired agents whose branch is merged and clean,
+after listing them and a `y` (`--yes` skips the question); anything else is
+kept.
 
 ### Offices
 
