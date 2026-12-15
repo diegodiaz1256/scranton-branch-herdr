@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"scranton-branch-herdr/internal/avatar"
+	"scranton-branch-herdr/internal/cost"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/memory"
@@ -43,6 +44,7 @@ type tuiData struct {
 	TempMax     int
 	Paused      bool                // the whole office
 	Live        map[string][]string // what panes show now (the selected agent's; all on the wall)
+	Usage       []cost.RateLimits   // the plans' 5-hour and weekly windows, Claude first
 }
 
 // todayUSD is the office's spend today.
@@ -84,6 +86,7 @@ type loader struct {
 	wall      atomic.Bool // read every agent's screen
 	screen    atomic.Bool // read the selected one's
 	stale     atomic.Bool // tasks.json was just changed: read it now
+	usageAt   time.Time   // when the usage windows were read (every 10s)
 }
 
 func newLoader(c *herdr.Client, h *hive.Hive) *loader {
@@ -123,6 +126,10 @@ func (l *loader) load(sel string) tuiData {
 	d.Tasks, d.Delivs = l.last.Tasks, l.last.Delivs
 	d.Schedules, d.Temps, d.TempMax, d.Paused = office.Schedules(h), office.Temps(h), h.Office().TempsAtOnce(), h.OfficePaused()
 	d.Costs = office.ManageCost(h, time.Now())
+	if time.Since(l.usageAt) >= 10*time.Second {
+		l.last.Usage, l.usageAt = cost.AllRateLimits(h, members), time.Now()
+	}
+	d.Usage = l.last.Usage
 	d.Goals, d.Branches = map[string]string{}, map[string]string{}
 	for _, n := range members {
 		if r, err := h.Role(n); err == nil {

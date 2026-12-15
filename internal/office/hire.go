@@ -542,6 +542,10 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		if len(o.Blocked) > 0 {
 			blockTools(settings, o.Blocked)
 		}
+		// The plan's 5-hour and weekly windows reach sb only through the
+		// status line's payload (cmd/sb/cmd_statusline.go). Only the
+		// agent's settings get it: the human's own statusLine stays theirs.
+		settings["statusLine"] = map[string]any{"type": "command", "command": shellQuote(o.SbBin) + " statusline", "padding": 0}
 		if err := hive.WriteJSONAtomic(filepath.Join(dir, "settings.json"), settings); err != nil {
 			return nil, err
 		}

@@ -111,6 +111,9 @@ func TestWritableSetExcludesOtherAgents(t *testing.T) {
 		}
 	}
 	s := readJSON(t, filepath.Join(h.AgentDir("jim"), "settings.json"))
+	if sl, _ := s["statusLine"].(map[string]any); sl == nil || sl["command"] != "/opt/sb statusline" {
+		t.Fatalf("statusLine: %v", s["statusLine"])
+	}
 	perms := s["permissions"].(map[string]any)["additionalDirectories"].([]any)
 	for _, w := range perms {
 		ws := w.(string)
