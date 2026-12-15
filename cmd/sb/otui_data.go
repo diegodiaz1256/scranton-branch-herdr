@@ -45,6 +45,7 @@ type tuiData struct {
 	Paused      bool                // the whole office
 	Live        map[string][]string // what panes show now (the selected agent's; all on the wall)
 	Usage       []cost.RateLimits   // the plans' 5-hour and weekly windows, Claude first
+	Mail        []logMsg            // the routed mail, oldest first (the agents graph)
 }
 
 // todayUSD is the office's spend today.
@@ -116,6 +117,7 @@ func (l *loader) load(sel string) tuiData {
 	}
 	d.HumanUnread = len(d.HumanPend)
 	d.Notes = notesFrom(msgs, 10)
+	d.Mail = msgs
 	members := h.Members()
 	d.Now, d.Feed = loadNow(h, members, msgs, 300)
 	pushDoing(c, d.Rows, d.Now, l.doingSent)
