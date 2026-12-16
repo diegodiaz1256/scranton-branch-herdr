@@ -1438,6 +1438,16 @@ func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
 	case "e":
 		return m.run(func() statusMsg { return statusMsg{text: openEditor(d.Path)} }), true
 	case "y":
+		if text, ok := m.delivMarkedText(d); ok {
+			// A range marked in the preview: only those lines.
+			n := strings.Count(text, "\n")
+			return m.run(func() statusMsg {
+				if err := copyClipboard(text); err != nil {
+					return failed("copy: " + err.Error())
+				}
+				return statusMsg{text: fmt.Sprintf("copied %d line(s) of %s", n, d.Rel)}
+			}), true
+		}
 		return m.run(func() statusMsg {
 			b, err := readCapped(d.Path)
 			if err != nil {
@@ -1613,7 +1623,7 @@ func helpText() []string {
 		"",
 		"Deliverables",
 		"  Enter z e o d     open · full screen · in an editor (VS Code) · system app · its folder",
-		"  y p               copy its text · copy its path",
+		"  y p               copy its text (the marked lines, if any) · copy its path",
 		"  → Space           scroll the preview · ← back to the list",
 		"  / f F v           search path and text · filter by type · by folder · order (Esc clears)",
 		"  H                 its git history: ↑↓ a commit, Enter shows that version",

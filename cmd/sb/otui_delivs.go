@@ -218,6 +218,26 @@ func (m *tuiModel) delivCommentAt(d deliverable, a, b int) delivComment {
 	return c
 }
 
+// delivMarkedText: with a range marked in the preview, its text (the
+// source lines it maps to, whole; else the preview's own text) and true.
+func (m *tuiModel) delivMarkedText(d deliverable) (string, bool) {
+	dv := &m.dv
+	if !m.prevOpen || !dv.marked || dv.path != d.Path {
+		return "", false
+	}
+	a, b := dv.rangeLines()
+	c := m.delivCommentAt(d, a, b)
+	if c.Src0 > 0 {
+		sl := strings.Split(strings.ReplaceAll(m.delivText(d).text, "\r\n", "\n"), "\n")
+		return strings.Join(sl[c.Src0-1:min(c.Src1, len(sl))], "\n") + "\n", true
+	}
+	var out []string
+	for i := a; i <= b && i < len(dv.lines); i++ {
+		out = append(out, strings.TrimRight(ansi.Strip(dv.lines[i]), " "))
+	}
+	return strings.Join(out, "\n") + "\n", true
+}
+
 // where is "lines 3-5" of the source, or of the rendered preview.
 func (c delivComment) where() string {
 	if c.Src0 > 0 {

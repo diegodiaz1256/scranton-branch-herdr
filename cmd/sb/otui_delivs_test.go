@@ -241,3 +241,28 @@ func TestDelivContentSearch(t *testing.T) {
 		t.Fatal("stale cache")
 	}
 }
+
+// y with a range marked copies those lines (the source's); without one,
+// the whole file.
+func TestDelivCopyMarked(t *testing.T) {
+	m, _, ps := delivsModel(t, map[string]string{"jim/notes.txt": "alpha\nbeta\ngamma\ndelta\n"})
+	checkFits(t, m, "list")
+	d := m.delivSelected()
+	if _, ok := m.delivMarkedText(*d); ok {
+		t.Fatal("a range with the preview closed")
+	}
+	m.Update(tkey("right"))
+	checkFits(t, m, "preview")
+	m.Update(tkey("down"))
+	m.Update(tkey("space"))
+	m.Update(tkey("down"))
+	checkFits(t, m, "range")
+	text, ok := m.delivMarkedText(*m.delivSelected())
+	if !ok || text != "beta\ngamma\n" {
+		t.Fatalf("%q %v (%s)", text, ok, ps["jim/notes.txt"])
+	}
+	m.Update(tkey("space")) // unmarked
+	if _, ok := m.delivMarkedText(*m.delivSelected()); ok {
+		t.Fatal("no range, yet a part")
+	}
+}
