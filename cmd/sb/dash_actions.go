@@ -5,6 +5,7 @@ package main
 // thread, the file viewer pane (sb view) and the $sb_doing sidebar token.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -328,6 +330,78 @@ func openSystem(p string) string {
 		return "opened " + p + " (xdg-open)"
 	}
 	return "no desktop opener (wslview, explorer.exe, xdg-open): " + p
+}
+
+// openViewerTab opens the viewer on a file or folder in a tab of its own:
+// the whole screen.
+func openViewerTab(c *herdr.Client, p string) error {
+	return openPluginTab(c, map[string]any{"plugin_id": pluginID(), "entrypoint": "viewer", "placement": "tab", "focus": true, "env": map[string]string{"SB_VIEW": p}}, "file")
+}
+
+// openEditor opens a file in the human's editor app: SB_EDITOR, else VS
+// Code (code; in WSL it opens the file through its WSL extension), else
+// Cursor. It returns the status line.
+func openEditor(p string) string {
+	cands := [][]string{{"code"}, {"cursor"}}
+	if e := strings.Fields(os.Getenv("SB_EDITOR")); len(e) > 0 {
+		cands = append([][]string{e}, cands...)
+	}
+	for _, e := range cands {
+		if _, err := exec.LookPath(e[0]); err != nil {
+			continue
+		}
+		cmd := exec.Command(e[0], append(e[1:], p)...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+		if cmd.Start() != nil {
+			continue
+		}
+		go func() { _ = cmd.Wait() }()
+		return "opened " + p + " in " + filepath.Base(e[0])
+	}
+	return "no editor found (code, cursor): set SB_EDITOR to the command that opens a file"
+}
+
+// copyClipboard puts text on the desktop's clipboard: pbcopy (macOS),
+// clip.exe (WSL, as UTF-16 so accents survive), wl-copy, xclip, xsel.
+func copyClipboard(text string) error {
+	type tool struct {
+		argv []string
+		in   []byte
+	}
+	tools := []tool{{[]string{"pbcopy"}, []byte(text)}}
+	if _, err := exec.LookPath("clip.exe"); err == nil {
+		tools = append(tools, tool{[]string{"clip.exe"}, utf16LE(text)})
+	}
+	tools = append(tools,
+		tool{[]string{"wl-copy"}, []byte(text)},
+		tool{[]string{"xclip", "-selection", "clipboard"}, []byte(text)},
+		tool{[]string{"xsel", "--clipboard", "--input"}, []byte(text)})
+	for _, t := range tools {
+		if t.argv[0] == "pbcopy" && runtime.GOOS != "darwin" {
+			continue
+		}
+		if t.argv[0] != "pbcopy" && t.argv[0] != "clip.exe" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			continue
+		}
+		if _, err := exec.LookPath(t.argv[0]); err != nil {
+			continue
+		}
+		cmd := exec.Command(t.argv[0], t.argv[1:]...)
+		cmd.Stdin = bytes.NewReader(t.in)
+		if err := cmd.Run(); err == nil {
+			return nil
+		}
+	}
+	return errors.New("no clipboard tool (clip.exe, pbcopy, wl-copy, xclip, xsel)")
+}
+
+// utf16LE is text as clip.exe reads it without mangling: UTF-16LE with a BOM.
+func utf16LE(text string) []byte {
+	out := []byte{0xff, 0xfe}
+	for _, u := range utf16.Encode([]rune(text)) {
+		out = append(out, byte(u), byte(u>>8))
+	}
+	return out
 }
 
 // openViewer opens the viewer pane on a file or folder: a split beside
