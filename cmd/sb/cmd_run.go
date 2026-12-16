@@ -343,6 +343,13 @@ func cmdRun(args []string) error {
 			wrapNow.Store(&w)
 		}
 		runErr := cmd.Start()
+		if runErr == nil && started {
+			// Started again (r, an sb update's reload, a crash): a nudge
+			// written before this CLI was ready went nowhere, even one from
+			// an older supervisor that does not wait. Its unread mail is
+			// announced again once it settles.
+			office.Restarted(h, name)
+		}
 		if runErr == nil {
 			cur.Store(cmd)
 			runErr = cmd.Wait()
