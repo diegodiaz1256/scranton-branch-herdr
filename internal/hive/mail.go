@@ -38,6 +38,9 @@ type Message struct {
 	NeedsHuman    bool    `json:"needs_human"`
 	CreatedAt     string  `json:"created_at"`
 	AgentIDHint   string  `json:"agent_id_hint,omitempty"`
+	// Source: which trigger a message from the trigger sender comes from (set
+	// by the harness only: intake rules match "trigger:NAME" on it).
+	Source string `json:"source,omitempty"`
 	// Cc: members who also get the message (set by the router: a reply's
 	// written recipient when it was rerouted, and god for a completion).
 	Cc []string `json:"cc,omitempty"`
@@ -127,6 +130,9 @@ func (h *Hive) Normalize(partial map[string]any, from string) Message {
 	}
 	if v, ok := partial["needs_human"].(bool); ok {
 		m.NeedsHuman = v
+	}
+	if from == Trigger {
+		m.Source = Clean(str("source"), 64)
 	}
 	if hint := strings.TrimSpace(str("id")); hint != "" {
 		if len(hint) > 128 {

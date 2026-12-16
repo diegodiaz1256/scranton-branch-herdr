@@ -1332,6 +1332,8 @@ sb policy label path '~/work/finance/**' restricted
 sb policy label connector crm confidential
 sb policy check                     # would each agent start under the policy now?
 sb policy signoff                   # mail held for you (approve [--edit FILE] / reject --reason)
+sb policy intake add from connector when label>=confidential   # hold incoming work for your review (see Intake review)
+sb policy explain "text to check"   # dry run: entities, what each level does, which rules hold it
 sb policy gateway                   # AI gateway state per agent
 sb policy default company.yaml      # user-level default: the template for new offices
 ```
@@ -1373,8 +1375,12 @@ labels:
   paths: [{glob: "~/work/finance/**", level: restricted}]   # ** crosses folders; links resolve
   deliverables: [{glob: "q3-*", level: confidential}]       # under research/
   connectors: {crm: confidential}
+  triggers: {jira: internal}      # labels for triggers (intake rules read them)
   secrets: {DB_PASS: restricted}
   runners: {deploy: confidential}
+intake:                        # incoming work held for your review: from X [to Y] [when Z]
+  - {from: connector, when: "label>=confidential"}
+  - {from: trigger:jira, to: god, when: detected}
 dictionary:                    # what the company calls sensitive (never shown to agents)
   customers: [Acme Corp, "Globex, Inc."]
   projects: [Project Falcon]
@@ -1398,6 +1404,7 @@ with their new policy prompt when their zone's text changes.
 | **Sandbox** | folders and deliverables labelled above the clearance are hidden (bwrap tmpfs / seatbelt deny / Claude `denyRead`) and denied by the tool guard; the guard also re-reads labels on every call, so a label added or a deliverable created after the start applies at once. |
 | **Connectors, secrets, runners** | above clearance: not in the agent's MCP config, refused by the gateway at runtime, unusable by runners; `deny_connectors` removes them all; unlabelled things take `default_label`. |
 | **Web tools** | `deny_web`: the office web tools and Claude's `WebFetch`/`WebSearch` are off. |
+| **Intake** | rules in `intake:` hold incoming mail (human, trigger, agent) and connector tool results for your review before they reach the recipient (see *Intake review*). |
 | **Triggers** | `deny_triggers`: an agent's replies are not posted to Slack/GitHub/Linear; other levels above the lowest have their values redacted first. |
 | **Mail** | a message from a higher to a lower-cleared agent (not to the human) is blocked, redacted (irreversibly, with the level's rules), or held in the sign-off queue with the redacted text; the sender is told. `log.jsonl` (readable by all) gets no subject of such mail. |
 | **Deliverables** | `research/<topic>` is labelled with the writer's clearance when a write is seen (Claude hooks), or by a label of yours; hidden from lower agents; `memory_search` and `memory_wakeup` drop what an agent is not cleared for. |
@@ -1437,6 +1444,83 @@ start unless the gateway does, and if the gateway dies the CLI's requests fail
   talks to an endpoint the gateway cannot take over); a plain-http remote API
   is refused; a non-JSON request (an upload) is not forwarded. A model
   endpoint on loopback (a local model) is exempt: nothing leaves the machine.
+
+### Intake review (revisión de entrada)
+
+You decide which incoming work is held for your review before it reaches its
+recipient (usually god). The rules live in the policy (the `intake:` list, in
+the secrets folder like the rest: no agent reads or changes them), so they need
+a policy: `sb policy intake add` on an office without one tells you to run
+`sb policy init` first. With no rules, nothing is held.
+
+```sh
+sb policy intake                                           # the rules, numbered
+sb policy intake add from connector when label>=confidential   # anything a connector labelled confidential returns
+sb policy intake add from trigger:jira to god when detected    # Jira tasks that hold a sensitive value
+sb policy intake add from human to god when detected       # dry-check what you paste, before god sees it
+sb policy intake rm 2
+sb policy label trigger jira confidential                  # triggers get labels like connectors
+```
+
+A rule is `from X [to Y] [when Z]` (words in any order; `from=X` also works;
+the file form is `{from: connector, when: "label>=confidential"}`). The first
+match is the one recorded.
+
+| Field | Values |
+|---|---|
+| `from` | `any`, `human`, `trigger[:name]`, `agent[:name]`, `connector[:name]` (system mail from the scheduler, closing time and the harness is never held) |
+| `to` | `any`, `god`, `agent:NAME` (for a connector: the agent that made the call) |
+| `when` | `always`; `detected` (the AI gateway's detectors, with the recipient level's rules, find an entity in subject and body); `label>=LEVEL` (the source is labelled at or above LEVEL: `labels.connectors`, `labels.triggers`, an agent's clearance) |
+
+A held message is not delivered. It goes to the same queue as mail held for
+sign-off (`sb policy signoff`, the Sensitivity zones view), as an item of kind
+`intake`: source, recipient and its clearance, what was found (counts and
+types; the values only on your screen), the level the text looks like, and
+the rule. You can:
+
+- **approve** (`approve ID`): delivered as written;
+- **approve redacted** (`approve ID --redacted`, key `d`): the recipient level's
+  gateway rules applied, irreversibly (a mail has no way back, so pseudonyms
+  become masks);
+- **reroute** (`approve ID --reroute AGENT`, key `t`): delivered to another
+  agent (add `--redacted` to apply that agent's level);
+- **edit** (`approve ID --edit FILE`): your text instead;
+- **reject** (`reject ID --reason TEXT`): an agent that sent it is told; a trigger
+  or you have no inbox to tell.
+
+You get a toast when something is held; an agent sender is told it was held.
+Human-written mail can be held too (`from human`), but nothing is by default.
+Approving delivers directly: it is not judged again by `mail_down`.
+Triggers go through the same hold: their mail (`from trigger[:name]`) is
+filed instead of delivered.
+
+**Connectors** are pulled by agents through tool calls, not mailed, so a
+`from connector[:name]` rule holds the *result* of the call. The MCP gateway
+files an item of kind `connector` and waits for you (up to
+50 s, as the Docker and runner approvals wait); you approve (as is, `--redacted`
+or `--edit`) or reject. If you do not answer in time the agent gets "waiting
+for the human's review: call again after they approve", and the retry passes
+at once: an approval is kept for an identical result (same agent, connector,
+tool and text). A rejection is kept too, and returns your reason. Only
+the gateway-mediated connectors are covered: the keyless read-only stdio
+servers an agent runs in its own sandbox cannot read the policy and are not
+held.
+
+### Dry run: `sb policy explain`
+
+```sh
+sb policy explain 'Pay Acme Corp, IBAN ES91 2100 0418 4502 0005 1332, ana@corp.es'
+echo "$TEXT" | sb policy explain --level confidential -
+sb policy explain --to ann "…"          # the level of agent ann, and the intake rules for it
+```
+
+Shows every entity found (type, value, position), and for each level (or the
+chosen one): the text as the model would see it under the gateway's rules,
+whether it would be blocked, which agents may receive it by mail as written
+and what `mail_down` would do for the lower-cleared ones (block, redact or
+sign-off), and which intake rules would hold it (a `label>=` rule depends on
+the source, not the text). Values are printed to your terminal only, never
+logged. Like the rest of `sb policy`, it refuses to run with `SB_AGENT` set.
 
 ### Limits and residual risks
 

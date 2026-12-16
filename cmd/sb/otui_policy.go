@@ -103,7 +103,7 @@ func (m *tuiModel) openPolicy() {
 	}
 	var items []menuItem
 	if d.Held > 0 {
-		items = append(items, menuItem{fmt.Sprintf("Mail held for your sign-off (%d)", d.Held), "", func(m *tuiModel) tea.Cmd { m.openSignoffs(); return nil }})
+		items = append(items, menuItem{fmt.Sprintf("Held for your sign-off (%d): mail, incoming work, connector results", d.Held), "", func(m *tuiModel) tea.Cmd { m.openSignoffs(); return nil }})
 	}
 	for _, n := range office.Order(m.h) {
 		n := n
@@ -119,6 +119,7 @@ func (m *tuiModel) openPolicy() {
 	items = append(items,
 		menuItem{"Levels: what each one allows", "", func(m *tuiModel) tea.Cmd { m.openLevels(p); return nil }},
 		menuItem{"Labels: folders, connectors, secrets, runners", "", func(m *tuiModel) tea.Cmd { m.openLabels(p); return nil }},
+		menuItem{"Intake review: what is held on the way in", "", func(m *tuiModel) tea.Cmd { m.openIntakeRules(p); return nil }},
 		menuItem{"AI gateway: what it did (counts, never values)", "", func(m *tuiModel) tea.Cmd { m.openGatewayStats(); return nil }},
 		menuItem{"Audit trail and history", "", func(m *tuiModel) tea.Cmd { m.openPolicyAudit(); return nil }})
 	m.modal = newMenu(fmt.Sprintf("Sensitivity zones · %s v%d", orDefaultStr(d.Name, "policy"), d.Version), items)
@@ -204,7 +205,7 @@ func (m *tuiModel) openLabels(p *policy.Policy) {
 	for _, kv := range []struct {
 		n string
 		m map[string]string
-	}{{"connector", p.Labels.Connectors}, {"secret", p.Labels.Secrets}, {"runner", p.Labels.Runners}} {
+	}{{"connector", p.Labels.Connectors}, {"trigger", p.Labels.Triggers}, {"secret", p.Labels.Secrets}, {"runner", p.Labels.Runners}} {
 		var ks []string
 		for k := range kv.m {
 			ks = append(ks, k)
@@ -257,7 +258,8 @@ func (m *tuiModel) openPolicyAudit() {
 	m.modal = newText("Policy audit (counts and names, never values)", lines)
 }
 
-// openSignoffs lists the mail held for the human.
+// openSignoffs lists what is held for the human: mail going down a level,
+// incoming work (intake review) and connector results.
 func (m *tuiModel) openSignoffs() {
 	items := policy.Signoffs(m.h, false)
 	if len(items) == 0 {
@@ -267,44 +269,104 @@ func (m *tuiModel) openSignoffs() {
 	var mi []menuItem
 	for _, it := range items {
 		it := it
-		mi = append(mi, menuItem{fmt.Sprintf("%s → %s  %s  %s", it.From, it.To, hive.Clean(it.Subject, 40), stDim.Render("("+redactionSummary(it.Redactions)+")")), "",
+		what := redactionSummary(it.Redactions)
+		if it.Kind != "" {
+			what = "found: " + redactionSummary(it.Entities)
+		}
+		mi = append(mi, menuItem{fmt.Sprintf("%s%s → %s  %s  %s", kindTag(it), it.From, it.To, hive.Clean(it.Subject, 40), stDim.Render("("+what+")")), "",
 			func(m *tuiModel) tea.Cmd { m.openSignoff(it); return nil }})
 	}
 	m.modal = newMenu("Held for your sign-off", mi)
 }
 
 func (m *tuiModel) openSignoff(it policy.Item) {
-	m.modal = newText(fmt.Sprintf("%s (%s) → %s (%s)", it.From, it.FromLevel, it.To, it.ToLevel), nil)
+	m.modal = newText(fmt.Sprintf("%s%s (%s) → %s (%s)", kindTag(it), it.From, it.FromLevel, it.To, it.ToLevel), nil)
 	m.modal.draw = func(m *tuiModel, w int) []string {
-		out := []string{stFaint.Render("What goes to " + it.To + " (values already taken out: " + redactionSummary(it.Redactions) + ")"), "",
-			stGold.Render("Subject: ") + hive.Clean(it.Subject, 200), ""}
+		var out []string
+		if it.Kind == "" {
+			out = []string{stFaint.Render("What goes to " + it.To + " (values already taken out: " + redactionSummary(it.Redactions) + ")"), "",
+				stGold.Render("Subject: ") + hive.Clean(it.Subject, 200), ""}
+			for _, l := range strings.Split(it.Body, "\n") {
+				out = append(out, clip(l, w))
+			}
+			return out
+		}
+		// Incoming work: the human sees the values (they decide), then what
+		// the redacted version would be.
+		out = []string{stFaint.Render(fmt.Sprintf("%s · rule: %s", it.Source, it.Rule)),
+			stFaint.Render(fmt.Sprintf("found: %s · looks like: %s", redactionSummary(it.Entities), it.Suggested)), "",
+			stGold.Render("Subject: ") + hive.Clean(it.Original.Subject, 200), ""}
+		for _, l := range strings.Split(it.Original.Body, "\n") {
+			out = append(out, clip(l, w))
+		}
+		out = append(out, "", stFaint.Render("Redacted for "+it.To+" (d delivers this):"), "")
 		for _, l := range strings.Split(it.Body, "\n") {
 			out = append(out, clip(l, w))
 		}
 		return out
 	}
-	m.modal.btns = []modalBtn{
-		{"a", "Approve and deliver", true, func(m *tuiModel) tea.Cmd {
+	deliver := func(d policy.Decision, said string) func(m *tuiModel) tea.Cmd {
+		return func(m *tuiModel) tea.Cmd {
 			return m.run(func() statusMsg {
-				if err := policy.Approve(m.h, it.ID, "", policyWho()); err != nil {
+				if err := policy.Release(m.h, it.ID, d, policyWho()); err != nil {
 					return failed("sign-off: " + err.Error())
 				}
-				return statusMsg{text: "delivered to " + it.To, reload: true}
+				return statusMsg{text: said, reload: true}
 			})
-		}},
-		{"r", "Reject", false, func(m *tuiModel) tea.Cmd {
-			m.modal = newForm("Reject: "+hive.Clean(it.Subject, 40), []field{withHint(areaField("Reason", "", "what the sender is told"), "")},
-				func(m *tuiModel, _ []string) tea.Cmd {
-					why := m.modal.val("Reason")
-					return m.run(func() statusMsg {
-						if err := policy.Reject(m.h, it.ID, why, policyWho()); err != nil {
-							return failed("sign-off: " + err.Error())
-						}
-						return statusMsg{text: "rejected; " + it.From + " is told", reload: true}
-					})
-				})
-			m.modal.ok = "Reject"
-			return nil
-		}},
+		}
 	}
+	m.modal.btns = []modalBtn{
+		{"a", "Approve and deliver", true, deliver(policy.Decision{}, "delivered to "+it.To)},
+	}
+	if it.Kind != "" {
+		m.modal.btns = append(m.modal.btns, modalBtn{"d", "Approve redacted", false, deliver(policy.Decision{Redact: true}, "delivered redacted to "+it.To)})
+	}
+	if it.Kind == policy.KindIntake {
+		m.modal.btns = append(m.modal.btns, modalBtn{"t", "Reroute", false, func(m *tuiModel) tea.Cmd {
+			var names []string
+			for _, n := range office.Order(m.h) {
+				if n != it.To {
+					names = append(names, n)
+				}
+			}
+			if len(names) == 0 {
+				return nil
+			}
+			m.modal = newForm("Reroute to", []field{withHint(selectField("Agent", names, names[0]), "delivered as written; use Approve redacted first if it must be cleaned")},
+				func(m *tuiModel, _ []string) tea.Cmd {
+					to := m.modal.val("Agent")
+					return deliver(policy.Decision{Reroute: to}, "rerouted to "+to)(m)
+				})
+			m.modal.ok = "Reroute"
+			return nil
+		}})
+	}
+	m.modal.btns = append(m.modal.btns, modalBtn{"r", "Reject", false, func(m *tuiModel) tea.Cmd {
+		m.modal = newForm("Reject: "+hive.Clean(it.Subject, 40), []field{withHint(areaField("Reason", "", "what the sender is told"), "")},
+			func(m *tuiModel, _ []string) tea.Cmd {
+				why := m.modal.val("Reason")
+				return m.run(func() statusMsg {
+					if err := policy.Reject(m.h, it.ID, why, policyWho()); err != nil {
+						return failed("sign-off: " + err.Error())
+					}
+					return statusMsg{text: "rejected; " + it.From + " is told", reload: true}
+				})
+			})
+		m.modal.ok = "Reject"
+		return nil
+	}})
+}
+
+// openIntakeRules shows which incoming work is held for review.
+func (m *tuiModel) openIntakeRules(p *policy.Policy) {
+	var lines []string
+	if len(p.Intake) == 0 {
+		lines = append(lines, "No intake rules: nothing incoming is held for your review.")
+	}
+	for i, r := range p.Intake {
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, r))
+	}
+	lines = append(lines, "", stFaint.Render("change: sb policy intake add from connector when label>=confidential · sb policy intake rm N"),
+		stFaint.Render("dry run on a text: sb policy explain TEXT"))
+	m.modal = newText("Intake review", lines)
 }

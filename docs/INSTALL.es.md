@@ -560,6 +560,8 @@ sb policy label path '~/trabajo/finanzas/**' restricted
 sb policy label connector crm confidential
 sb policy check                                 # ¿arrancaría cada agente con esta política?
 sb policy signoff                               # correo retenido para tu aprobación
+sb policy intake add from connector when label>=confidential   # retener trabajo entrante para tu revisión
+sb policy explain "texto a comprobar"           # simulacro: entidades, qué haría cada nivel, qué reglas lo retienen
 sb policy gateway                               # estado del gateway de IA
 ```
 
@@ -579,6 +581,20 @@ README. En resumen:
 - El correo de un nivel alto a un agente de nivel bajo se **bloquea**, se
   **redacta** o queda **retenido** en la cola de aprobación
   (`sb policy signoff approve|reject`, o *Setup → Sensitivity zones*).
+- **Revisión de entrada**: tú decides qué trabajo entrante se retiene antes de
+  llegar a su destinatario (normalmente god). Las reglas (`intake:` en la
+  política, o `sb policy intake add from X [to Y] [when Z]`) filtran por origen
+  (`human`, `trigger[:nombre]`, `agent[:nombre]`, `connector[:nombre]`),
+  destinatario (`god`, `agent:NOMBRE`) y condición (`always`, `detected`: el
+  gateway halla algo sensible, o `label>=NIVEL`: el origen está etiquetado a
+  ese nivel o más). Lo retenido va a la misma cola (`sb policy signoff`):
+  aprobar, aprobar redactado (`--redacted`), redirigir a otro agente
+  (`--reroute AGENTE`), editar o rechazar con motivo. Para conectores se retiene
+  el *resultado* de la llamada: el agente recibe «esperando la revisión del
+  humano: vuelve a llamar tras aprobar» y el reintento pasa. Requiere política
+  (`sb policy init`). `sb policy explain [--to AGENTE|--level NIVEL] TEXTO|-`
+  es el simulacro: muestra qué detectaría y cómo saldría el texto hacia el
+  modelo en cada nivel, sin registrar los valores.
 - Con `gateway.required` el supervisor arranca un proxy local (gateway de IA)
   entre el CLI y la API del modelo: detecta correos, teléfonos, IBAN, tarjetas
   (Luhn), DNI/NIE, IP, claves, valores de la bóveda y tu diccionario, y los

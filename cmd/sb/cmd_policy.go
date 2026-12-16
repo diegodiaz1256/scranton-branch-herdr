@@ -25,7 +25,7 @@ import (
 )
 
 func init() {
-	register("policy", "sensitivity zones: policy [status] | init [--from FILE|default] | import FILE [--dry-run] | show | validate FILE | diff [FILE|vN] | history | default [FILE|rm] | clear AGENT [LEVEL] | label path|deliverable|connector|secret|runner KEY LEVEL | unlabel KIND KEY | prompt AGENT | check | signoff [list|show|approve|reject] | audit [N] | gateway [AGENT] | prune", cmdPolicy)
+	register("policy", "sensitivity zones: policy [status] | init [--from FILE|default] | import FILE [--dry-run] | show | validate FILE | diff [FILE|vN] | history | default [FILE|rm] | clear AGENT [LEVEL] | label path|deliverable|connector|trigger|secret|runner KEY LEVEL | unlabel KIND KEY | prompt AGENT | check | intake [add|rm] | explain | signoff [list|show|approve|reject] | audit [N] | gateway [AGENT] | prune", cmdPolicy)
 }
 
 const policyUsage = `usage:
@@ -40,11 +40,13 @@ const policyUsage = `usage:
   sb policy clear AGENT [LEVEL]              give an agent a clearance (no LEVEL: the default applies); the human only
   sb policy label path GLOB LEVEL            label a folder or glob (~ ok; ** crosses folders)
   sb policy label deliverable TOPIC LEVEL    label research/TOPIC
-  sb policy label connector|secret|runner NAME LEVEL
-  sb policy unlabel path|deliverable|connector|secret|runner KEY
+  sb policy label connector|trigger|secret|runner NAME LEVEL
+  sb policy unlabel path|deliverable|connector|trigger|secret|runner KEY
   sb policy prompt AGENT                     the policy block in the agent's role prompt
   sb policy check                            would each agent start under the policy now? (engine, model, folders)
-  sb policy signoff [list|show ID|approve ID [--edit FILE]|reject ID [--reason TEXT]]   mail held for you
+  sb policy intake [add RULE|rm N]           which incoming work is held for your review (rule: from X [to Y] [when Z])
+  sb policy explain [--to AGENT|--level L] [TEXT|-]   dry run: what the detectors and the levels do to a text
+  sb policy signoff [list|show ID|approve ID [--redacted] [--reroute AGENT] [--edit FILE]|reject ID [--reason TEXT]]   mail and results held for you
   sb policy audit [N]                        the last audit events (counts, never values)
   sb policy gateway [AGENT]                  AI gateway state per agent
   sb policy prune                            apply the levels' retention (audit log, filed mail)`
@@ -127,6 +129,10 @@ func cmdPolicy(args []string) error {
 		return policyCheck(h)
 	case "signoff":
 		return policySignoff(h, args)
+	case "intake":
+		return policyIntake(h, args)
+	case "explain":
+		return policyExplain(h, args)
 	case "audit":
 		n := 30
 		if len(args) > 0 {
@@ -390,7 +396,7 @@ func policyLabel(h *hive.Hive, args []string, set bool) error {
 		for _, m := range []struct {
 			n string
 			v map[string]string
-		}{{"connector", p.Labels.Connectors}, {"secret", p.Labels.Secrets}, {"runner", p.Labels.Runners}} {
+		}{{"connector", p.Labels.Connectors}, {"trigger", p.Labels.Triggers}, {"secret", p.Labels.Secrets}, {"runner", p.Labels.Runners}} {
 			var ks []string
 			for k := range m.v {
 				ks = append(ks, k)
@@ -403,7 +409,7 @@ func policyLabel(h *hive.Hive, args []string, set bool) error {
 		return nil
 	}
 	if len(args) != want {
-		return errors.New("usage: sb policy label KIND KEY LEVEL | sb policy unlabel KIND KEY (kinds: path, deliverable, connector, secret, runner)")
+		return errors.New("usage: sb policy label KIND KEY LEVEL | sb policy unlabel KIND KEY (kinds: path, deliverable, connector, trigger, secret, runner)")
 	}
 	kind, key, level := args[0], args[1], ""
 	if set {
@@ -446,6 +452,8 @@ func policyLabel(h *hive.Hive, args []string, set bool) error {
 		np.Labels.Deliverables = setList(p.Labels.Deliverables)
 	case "connector":
 		np.Labels.Connectors = setMap(p.Labels.Connectors)
+	case "trigger":
+		np.Labels.Triggers = setMap(p.Labels.Triggers)
 	case "secret":
 		np.Labels.Secrets = setMap(p.Labels.Secrets)
 	case "runner":
@@ -511,7 +519,7 @@ func policySignoff(h *hive.Hive, args []string) error {
 			fmt.Println("nothing waits for your sign-off")
 		}
 		for _, it := range items {
-			fmt.Printf("%s  %s (%s) -> %s (%s)  %q  [%s]\n", it.ID, it.From, it.FromLevel, it.To, it.ToLevel, it.Subject, redactionSummary(it.Redactions))
+			fmt.Printf("%s  %s%s (%s) -> %s (%s)  %q  [%s]\n", it.ID, kindTag(it), it.From, it.FromLevel, it.To, it.ToLevel, it.Subject, redactionSummary(it.Redactions))
 		}
 		return nil
 	case "show":
@@ -522,29 +530,43 @@ func policySignoff(h *hive.Hive, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s: %s (%s) -> %s (%s), %s\nRedactions: %s\n\nSubject: %s\n\n%s\n", it.ID, it.From, it.FromLevel, it.To, it.ToLevel, it.Status, redactionSummary(it.Redactions), it.Subject, it.Body)
+		fmt.Print(describeItem(it))
 		return nil
 	case "approve":
 		fs := flag.NewFlagSet("approve", flag.ContinueOnError)
 		edit := fs.String("edit", "", "deliver the text of this file instead")
-		if err := fs.Parse(reorderFlags(args)); err != nil {
+		red := fs.Bool("redacted", false, "intake: deliver with the recipient level's gateway rules applied, irreversibly")
+		reroute := fs.String("reroute", "", "intake: deliver to this agent instead")
+		// reorderFlags cannot tell a bool flag from one with a value: take
+		// the ID out first.
+		var id string
+		var rest []string
+		for i, a := range args {
+			valueOfPrev := i > 0 && (strings.Trim(args[i-1], "-") == "edit" || strings.Trim(args[i-1], "-") == "reroute") && strings.HasPrefix(args[i-1], "-")
+			if id == "" && !strings.HasPrefix(a, "-") && !valueOfPrev {
+				id = a
+				continue
+			}
+			rest = append(rest, a)
+		}
+		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		if fs.NArg() != 1 {
-			return errors.New("usage: sb policy signoff approve ID [--edit FILE]")
+		if id == "" || fs.NArg() != 0 {
+			return errors.New("usage: sb policy signoff approve ID [--redacted] [--reroute AGENT] [--edit FILE]")
 		}
-		text := ""
+		d := policy.Decision{Redact: *red, Reroute: *reroute}
 		if *edit != "" {
 			b, err := os.ReadFile(*edit)
 			if err != nil {
 				return err
 			}
-			text = string(b)
+			d.Edit = string(b)
 		}
-		if err := policy.Approve(h, fs.Arg(0), text, policyWho()); err != nil {
+		if err := policy.Release(h, id, d, policyWho()); err != nil {
 			return err
 		}
-		fmt.Println("approved and delivered")
+		fmt.Println("approved and released")
 		return nil
 	case "reject":
 		fs := flag.NewFlagSet("reject", flag.ContinueOnError)

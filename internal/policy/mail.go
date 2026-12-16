@@ -97,6 +97,11 @@ func gate(h *hive.Hive, m hive.Message, to string) (hive.Message, bool) {
 		}
 		return m, true
 	}
+	// Intake review comes first: the human decides what is held on the way in,
+	// whoever the sender is (the down-a-level rules below judge only agents).
+	if p != nil && intakeHold(h, p, m, to) {
+		return m, false
+	}
 	if p == nil || hive.Reserved(m.From) || m.From == "human" || hive.Reserved(to) || to == "human" {
 		return m, true
 	}
@@ -193,6 +198,16 @@ type Item struct {
 	Decided    string         `json:"decided,omitempty"`
 	By         string         `json:"by,omitempty"`
 	Reason     string         `json:"reason,omitempty"`
+	// Intake review (intake.go). Kind: "" mail going down a level, "intake",
+	// "connector". Entities counts what the detectors found (never values).
+	Kind      string         `json:"kind,omitempty"`
+	Source    string         `json:"source,omitempty"`
+	Rule      string         `json:"rule,omitempty"`
+	Entities  map[string]int `json:"entities,omitempty"`
+	Suggested string         `json:"suggested,omitempty"` // the level the text looks like
+	Release   string         `json:"release,omitempty"`   // connector: what the agent gets
+	Redacted  bool           `json:"redacted,omitempty"`
+	Rerouted  string         `json:"rerouted,omitempty"`
 }
 
 func signoffDir(h *hive.Hive) string { return filepath.Join(Dir(h), "signoff") }
@@ -247,9 +262,23 @@ func Signoff(h *hive.Hive, id string) (Item, error) {
 	return Item{}, fmt.Errorf("no sign-off item %q", id)
 }
 
+// Decision is what the human does with a held item.
+type Decision struct {
+	Edit    string // deliver this text instead
+	Redact  bool   // intake: apply the recipient level's gateway rules, irreversibly
+	Reroute string // intake: deliver to this agent instead
+}
+
 // Approve delivers a held message as shown, or with the human's own text.
 // Only the human: refused from an agent's environment.
 func Approve(h *hive.Hive, id, editedBody, who string) error {
+	return Release(h, id, Decision{Edit: editedBody}, who)
+}
+
+// Release carries out an approval. A message held for going down a level is
+// delivered redacted (what the human saw); an intake item as written unless
+// Redact; a connector result is handed to the waiting gateway call.
+func Release(h *hive.Hive, id string, d Decision, who string) error {
 	if os.Getenv("SB_AGENT") != "" {
 		return ErrAgent
 	}
@@ -261,21 +290,59 @@ func Approve(h *hive.Hive, id, editedBody, who string) error {
 	if it.Status != StatusPending {
 		return fmt.Errorf("%s was already %s", it.ID, it.Status)
 	}
-	out := it.Original
-	out.Subject, out.Body = it.Subject, it.Body
-	if editedBody != "" {
-		out.Body = editedBody
+	if d.Reroute != "" && it.Kind != KindIntake {
+		return errors.New("only a held message can be rerouted")
 	}
-	if !h.Deliver(out, it.To) {
-		return errors.New("could not deliver to " + it.To)
+	switch it.Kind {
+	case KindConnector:
+		it.Release = it.Original.Body
+		if d.Redact {
+			it.Release = it.Body
+		}
+		if d.Edit != "" {
+			it.Release = d.Edit
+		}
+	default:
+		out := it.Original
+		to := it.To
+		redacted := it.Kind == ""
+		if it.Kind == KindIntake {
+			redacted = d.Redact
+			if d.Reroute != "" {
+				if _, err := h.Role(d.Reroute); err != nil || hive.Reserved(d.Reroute) {
+					return fmt.Errorf("%s is not an agent of this office", d.Reroute)
+				}
+				to, out.To = d.Reroute, d.Reroute
+				it.Rerouted = to
+			}
+		}
+		if redacted {
+			out.Subject, out.Body = it.Subject, it.Body
+			if to != it.To { // another recipient, another level's rules
+				if p, _ := Load(h); p != nil {
+					lv := ClearanceOf(h, p, to)
+					out.Subject, _, _ = Redact(h, p, lv, it.Original.Subject)
+					out.Body, _, _ = Redact(h, p, lv, it.Original.Body)
+				}
+			}
+		}
+		if d.Edit != "" {
+			out.Body = d.Edit
+		}
+		if !h.Deliver(out, to) {
+			return errors.New("could not deliver to " + to)
+		}
 	}
+	it.Redacted = d.Redact
 	it.Status, it.Decided, it.By = StatusApproved, time.Now().UTC().Format(time.RFC3339), who
-	Audit(h, map[string]any{"kind": "signoff", "item": it.ID, "decision": "approved", "by": who, "edited": editedBody != "", "from": it.From, "to": it.To})
+	Audit(h, map[string]any{"kind": "signoff", "item": it.ID, "decision": "approved", "by": who, "edited": d.Edit != "", "redacted": d.Redact,
+		"rerouted": it.Rerouted, "item_kind": it.Kind, "from": it.From, "to": it.To})
 	h.Log(map[string]any{"kind": "policy-signoff", "item": it.ID, "decision": "approved"})
 	return saveItem(h, it)
 }
 
-// Reject sends the reason back to the sender.
+// Reject sends the reason back to the sender (a connector call hears it
+// from the gateway; a trigger or the human has no inbox to tell).
 func Reject(h *hive.Hive, id, reason, who string) error {
 	if os.Getenv("SB_AGENT") != "" {
 		return ErrAgent
@@ -292,9 +359,11 @@ func Reject(h *hive.Hive, id, reason, who string) error {
 	if reason == "" {
 		reason = "no reason given"
 	}
-	notify(h, it.From, it.Original.Conversation, "[policy] message to "+it.To+" not approved",
-		fmt.Sprintf("The human did not approve your message %s to %s: %s", it.Original.ID, it.To, reason))
-	Audit(h, map[string]any{"kind": "signoff", "item": it.ID, "decision": "rejected", "by": who, "from": it.From, "to": it.To})
+	if _, e := h.Role(it.From); it.Kind != KindConnector && e == nil {
+		notify(h, it.From, it.Original.Conversation, "[policy] message to "+it.To+" not approved",
+			fmt.Sprintf("The human did not approve your message %s to %s: %s", it.Original.ID, it.To, reason))
+	}
+	Audit(h, map[string]any{"kind": "signoff", "item": it.ID, "decision": "rejected", "by": who, "item_kind": it.Kind, "from": it.From, "to": it.To})
 	h.Log(map[string]any{"kind": "policy-signoff", "item": it.ID, "decision": "rejected"})
 	return saveItem(h, it)
 }

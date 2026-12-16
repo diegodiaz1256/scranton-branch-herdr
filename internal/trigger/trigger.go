@@ -653,7 +653,7 @@ func Fire(c *herdr.Client, h *hive.Hive, t Trigger, ev Event, now time.Time) (Re
 			who = "it is assigned to " + to + ": dispatch it to them with the card as the brief."
 		}
 		h.Send(map[string]any{"to": god, "act": "inform", "requires_reply": false, "subject": "New task from trigger " + t.ID + ": " + id + " " + title,
-			"body": "Trigger " + t.ID + " (" + t.Kind + ") added task " + id + " \"" + title + "\" to tasks.json; " + who + "\n\n" + body}, hive.Trigger, nil)
+			"source": t.ID, "body": "Trigger " + t.ID + " (" + t.Kind + ") added task " + id + " \"" + title + "\" to tasks.json; " + who + "\n\n" + body}, hive.Trigger, nil)
 		return Result{Text: "task " + id + " (" + orNone(to, god) + ")", Agent: to, Card: id}, nil
 	case MakeTemp:
 		agent, _ := strings.CutPrefix(t.To, "temp:")
@@ -669,7 +669,7 @@ func Fire(c *herdr.Client, h *hive.Hive, t Trigger, ev Event, now time.Time) (Re
 		}
 		to = god
 	}
-	m := h.Send(map[string]any{"to": to, "act": "request", "subject": title, "body": body, "requires_reply": true}, hive.Trigger, nil)
+	m := h.Send(map[string]any{"to": to, "act": "request", "subject": title, "body": body, "requires_reply": true, "source": t.ID}, hive.Trigger, nil)
 	return Result{Text: "message " + m.ID + " to " + to, Agent: to, Msg: m.ID, Conv: m.Conversation}, nil
 }
 

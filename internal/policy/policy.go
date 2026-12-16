@@ -45,6 +45,9 @@ type Policy struct {
 	DefaultLabel string     `json:"default_label,omitempty"`
 	Labels       Labels     `json:"labels,omitempty"`
 	Dictionary   Dictionary `json:"dictionary,omitempty"`
+	// Intake: which incoming work is held for the human's review before it
+	// reaches its recipient (intake.go). Empty: nothing is held.
+	Intake []IntakeRule `json:"intake,omitempty"`
 }
 
 // Level is one confidentiality zone.
@@ -106,6 +109,7 @@ type Labels struct {
 	Connectors   map[string]string `json:"connectors,omitempty"`
 	Secrets      map[string]string `json:"secrets,omitempty"`
 	Runners      map[string]string `json:"runners,omitempty"`
+	Triggers     map[string]string `json:"triggers,omitempty"` // trigger id -> level (intake rules read it)
 }
 
 // PathLabel: a folder (or glob) and its level.
@@ -243,9 +247,14 @@ func (p *Policy) Validate() error {
 	for _, m := range []struct {
 		n string
 		v map[string]string
-	}{{"connectors", p.Labels.Connectors}, {"secrets", p.Labels.Secrets}, {"runners", p.Labels.Runners}} {
+	}{{"connectors", p.Labels.Connectors}, {"secrets", p.Labels.Secrets}, {"runners", p.Labels.Runners}, {"triggers", p.Labels.Triggers}} {
 		for k, lv := range m.v {
 			chk("labels."+m.n+"."+k, lv)
+		}
+	}
+	for i, r := range p.Intake {
+		if err := r.validate(p); err != nil {
+			bad("intake[%d]: %v", i, err)
 		}
 	}
 	if _, err := anon.NewEngine(p.AnonRules(p.Lowest(), nil)); err != nil {

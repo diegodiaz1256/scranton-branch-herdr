@@ -74,6 +74,10 @@ type toolGate struct {
 	refused           func(tool string) // told about refused calls (the log)
 	mu                sync.Mutex
 	hints             map[string]hints
+	// intake, when set, judges the text of a tool call's result (intake
+	// review): the text to hand on, or a message to give the agent instead.
+	intake func(tool, text string) (out, msg string)
+	calls  map[string]string // request id -> tool, for calls awaiting a result
 }
 
 // open: does the agent still hold the grant? (nil granted: always)
@@ -102,6 +106,7 @@ func decodeObject(line []byte) (map[string]any, bool) {
 // request checks one line from the agent: what to send on to the server
 // (nil: nothing) and what to answer the agent (nil: nothing).
 func (t *toolGate) request(line []byte) (forward, answer []byte) {
+	t.track(line)
 	level := t.level()
 	if level == office.AccessFull {
 		return line, nil
@@ -149,6 +154,11 @@ func (t *toolGate) request(line []byte) (forward, answer []byte) {
 // response shapes one line from the server: a tool list loses the tools the
 // grant forbids, and the tools' annotations are remembered.
 func (t *toolGate) response(line []byte) []byte {
+	if t.intake != nil {
+		if line = t.holdResult(line); line == nil {
+			return nil
+		}
+	}
 	if !bytes.Contains(line, []byte(`"tools"`)) {
 		return line
 	}
@@ -228,4 +238,80 @@ func integrationMethods(c office.Connector, agent string) string {
 		return readOnlyMethods
 	}
 	return "GET, " + strings.Join(c.Methods, ", ")
+}
+
+// track remembers which tool a tools/call request asks for (by request id),
+// so the result can be held by name when an intake rule says so.
+func (t *toolGate) track(line []byte) {
+	if t.intake == nil || !bytes.Contains(line, []byte(`"tools/call"`)) {
+		return
+	}
+	m, ok := decodeObject(line)
+	if !ok || m["method"] != "tools/call" || m["id"] == nil {
+		return
+	}
+	p, _ := m["params"].(map[string]any)
+	name, _ := p["name"].(string)
+	id, _ := json.Marshal(m["id"])
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.calls == nil {
+		t.calls = map[string]string{}
+	}
+	if len(t.calls) > 256 { // a client that never reads: do not grow forever
+		t.calls = map[string]string{}
+	}
+	t.calls[string(id)] = name
+}
+
+// holdResult passes a tool call's result through the intake check. It may
+// wait for the human (bounded by the check itself).
+func (t *toolGate) holdResult(line []byte) []byte {
+	if !bytes.Contains(line, []byte(`"result"`)) {
+		return line
+	}
+	m, ok := decodeObject(line)
+	if !ok || m["id"] == nil {
+		return line
+	}
+	id, _ := json.Marshal(m["id"])
+	t.mu.Lock()
+	tool, ok := t.calls[string(id)]
+	delete(t.calls, string(id))
+	t.mu.Unlock()
+	res, _ := m["result"].(map[string]any)
+	if !ok || res == nil {
+		return line
+	}
+	content, _ := res["content"].([]any)
+	var texts []string
+	for _, c := range content {
+		if cm, _ := c.(map[string]any); cm != nil && cm["type"] == "text" {
+			if s, _ := cm["text"].(string); s != "" {
+				texts = append(texts, s)
+			}
+		}
+	}
+	if len(texts) == 0 {
+		return line
+	}
+	joined := strings.Join(texts, "\n")
+	out, msg := t.intake(tool, joined)
+	switch {
+	case msg != "":
+		res = map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": msg}}}
+	case out == joined:
+		return line
+	default:
+		// Released changed (redacted or edited): one text part, and no
+		// structured copy of the original.
+		delete(res, "structuredContent")
+		res["content"] = []any{map[string]any{"type": "text", "text": out}}
+	}
+	m["result"] = res
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return b
 }

@@ -189,6 +189,11 @@ func (g *Gateway) handle(conn net.Conn) {
 	writeLine(conn, map[string]any{"ok": true})
 	gate := newToolGate(hi.Connector, agent, c, liveLevel(g.H, agent, hi.Connector))
 	gate.granted = granted
+	// Intake review: a rule `from connector` holds a tool result for the
+	// human (opt-in by rule; without a policy it passes).
+	gate.intake = func(tool, text string) (string, string) {
+		return policy.HoldConnectorResult(g.H, agent, hi.Connector, tool, text)
+	}
 	gate.refused = func(tool string) {
 		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "tool": hive.Clean(tool, 80), "allowed": false, "why": "read-only"})
 	}

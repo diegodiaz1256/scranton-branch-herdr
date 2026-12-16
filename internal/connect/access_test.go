@@ -203,3 +203,48 @@ func TestExecReadOnlyKeyless(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// Intake review: the gate remembers which tool a call asked for and hands
+// the result's text to the intake check; the answer replaces it.
+func TestGateHoldsToolResult(t *testing.T) {
+	g := newToolGate("crm", "jim", office.Connector{}, func() string { return office.AccessFull })
+	var seen []string
+	g.intake = func(tool, text string) (string, string) {
+		seen = append(seen, tool+"|"+text)
+		switch text {
+		case "secret":
+			return "", "waiting for the human's review: call again after they approve"
+		case "mask me":
+			return "[REDACTED]", ""
+		}
+		return text, ""
+	}
+	call := func(id int, tool string) {
+		g.request([]byte(`{"jsonrpc":"2.0","id":` + string(rune('0'+id)) + `,"method":"tools/call","params":{"name":"` + tool + `"}}`))
+	}
+	reply := func(id int, text string) string {
+		return string(g.response([]byte(`{"jsonrpc":"2.0","id":` + string(rune('0'+id)) + `,"result":{"content":[{"type":"text","text":"` + text + `"}],"structuredContent":{"x":1}}}`)))
+	}
+	call(1, "get_a")
+	call(2, "get_b")
+	call(3, "get_c")
+	if r := reply(1, "secret"); !strings.Contains(r, `"isError":true`) || !strings.Contains(r, "waiting for the human") || strings.Contains(r, "secret") {
+		t.Fatalf("refused: %s", r)
+	}
+	if r := reply(2, "mask me"); !strings.Contains(r, "[REDACTED]") || strings.Contains(r, "mask me") || strings.Contains(r, "structuredContent") {
+		t.Fatalf("redacted: %s", r)
+	}
+	if r := reply(3, "fine"); !strings.Contains(r, `"fine"`) || !strings.Contains(r, "structuredContent") {
+		t.Fatalf("passed: %s", r)
+	}
+	if strings.Join(seen, ",") != "get_a|secret,get_b|mask me,get_c|fine" {
+		t.Fatalf("seen %v", seen)
+	}
+	// A result with no call behind it (a notification, a tool list) is not judged.
+	n := len(seen)
+	reply(9, "secret")
+	g.response([]byte(`{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}`))
+	if len(seen) != n {
+		t.Fatal("judged what no call asked for")
+	}
+}
