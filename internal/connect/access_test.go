@@ -32,6 +32,20 @@ func TestIsReadTool(t *testing.T) {
 		{"notion", "API-patch-page", hints{}, false},
 		{"brave-search", "brave_web_search", hints{}, true},
 		{"github", "", hints{}, false},
+		// mcp-atlassian prefixes its tools with the service.
+		{"", "jira_get_issue", hints{}, true},
+		{"", "jira_search", hints{}, true},
+		{"", "jira_get_project_issues", hints{}, true},
+		{"", "jira_batch_get_changelogs", hints{}, true},
+		{"", "confluence_get_page", hints{}, true},
+		{"", "confluence_search", hints{}, true},
+		{"", "jira_create_issue", hints{}, false},
+		{"", "jira_update_issue", hints{}, false},
+		{"", "jira_batch_create_issues", hints{}, false},
+		{"", "jira_download_attachments", hints{}, false},
+		{"", "confluence_update_page", hints{}, false},
+		{"", "update_list_items", hints{}, false},
+		{"", "jira_", hints{}, false},
 	} {
 		if got := IsReadTool(c.preset, c.name, c.h); got != c.want {
 			t.Errorf("%s/%s: %v", c.preset, c.name, got)

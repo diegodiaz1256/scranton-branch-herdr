@@ -39,6 +39,15 @@ var readTools = map[string]*regexp.Regexp{
 	"notion": regexp.MustCompile(`(?i)^API-(get|retrieve|query|list|post-search)([_-]|$)`),
 }
 
+// serviceTool: servers that prefix every tool with their service's name
+// (mcp-atlassian: jira_get_issue, confluence_search). Only these known
+// prefixes come off: any first word would make update_list_items a read.
+var serviceTool = regexp.MustCompile(`(?i)^(jira|confluence)_(.+)$`)
+
+// serviceRead: their read-only tools that the name rule misses.
+// jira_download_attachments is not one: it writes files where told.
+var serviceRead = regexp.MustCompile(`(?i)^batch_get_[a-z_]+$`)
+
 // IsReadTool: does this tool only look (isReadTool)?
 func IsReadTool(preset, name string, h hints) bool {
 	if h.Destructive != nil && *h.Destructive {
@@ -48,7 +57,13 @@ func IsReadTool(preset, name string, h hints) bool {
 		return true
 	}
 	re := readTools[preset]
-	return readName.MatchString(name) || (re != nil && re.MatchString(name))
+	if readName.MatchString(name) || (re != nil && re.MatchString(name)) {
+		return true
+	}
+	if m := serviceTool.FindStringSubmatch(name); m != nil {
+		return readName.MatchString(m[2]) || serviceRead.MatchString(m[2])
+	}
+	return false
 }
 
 // toolGate stands between one agent's MCP client and one server.
