@@ -147,6 +147,7 @@ type tuiModel struct {
 	// Deliverables: the preview (focused: the arrows scroll it).
 	prevOpen         bool
 	prevTop, prevMax int
+	dv               delivState // line cursor, comments, searched contents
 	// Memory: the search box and the results.
 	memIn      textinput.Model
 	memFocus   bool
@@ -364,6 +365,10 @@ func (m *tuiModel) moveSel(d int) {
 	case navDelivs:
 		if hs := m.vf.hist; hs != nil && m.histOpen() {
 			hs.sel = clampInt(hs.sel+d, 0, max(len(hs.commits)-1, 0))
+			return
+		}
+		if m.prevOpen && m.dv.ok {
+			m.delivMove(d)
 			return
 		}
 		if m.prevOpen {
@@ -786,6 +791,10 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	case "ctrl+c", "q":
 		return tea.Quit
 	case "esc":
+		if m.nav == navDelivs && m.prevOpen && m.dv.marked {
+			m.dv.marked = false
+			return nil
+		}
 		if m.convOpen || m.prevOpen {
 			m.convOpen, m.prevOpen = false, false
 			return nil
@@ -1014,6 +1023,9 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			return m.replaceCard(*c), true
 		}
 	case navDelivs:
+		if cmd, ok := m.delivReviewKey(k); ok {
+			return cmd, true
+		}
 		if cmd, ok := m.delivFilterKey(k); ok {
 			return cmd, true
 		}
@@ -1603,8 +1615,12 @@ func helpText() []string {
 		"  Enter z e o d     open · full screen · in an editor (VS Code) · system app · its folder",
 		"  y p               copy its text · copy its path",
 		"  → Space           scroll the preview · ← back to the list",
-		"  / f F v           search path · filter by type · by folder · order (Esc clears)",
+		"  / f F v           search path and text · filter by type · by folder · order (Esc clears)",
 		"  H                 its git history: ↑↓ a commit, Enter shows that version",
+		"  → ↑↓ space c R    in the preview: line · mark a range · comment the lines · send the comments to its author (one message)",
+		"  A                 ask its author about the file (the chat opens with the path cited)",
+		"  @ in a message    pick a deliverable: Enter writes its full path, Esc closes the list",
+		"  (search)          / also looks inside text files (first MiB); ¶ marks a match found only in the text",
 		"",
 		"Changes (C): agents working in a worktree",
 		"  Enter → ←         an agent's files · a file's diff · back",

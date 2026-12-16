@@ -319,6 +319,10 @@ type modal struct {
 	back  func(m *tuiModel) // where Esc goes (nil: the view)
 	tag   string            // which dialog this is, for late answers
 	first string            // a form's values when it opened
+	// A form whose text boxes take @-mentions of deliverables, and the
+	// picker's state.
+	mentions bool
+	men      mentionState
 }
 
 // closeModal closes the dialog, back to the one it came from.
@@ -477,6 +481,10 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	if k == "esc" {
+		if md.men.on { // the picker closes, the @ stays
+			md.men.on = false
+			return nil
+		}
 		m.closeModal()
 		return nil
 	}
@@ -540,7 +548,11 @@ func (m *tuiModel) modalKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	// A form.
 	f := &md.fields[md.focus]
-	if f.kind == fArea {
+	if f.kind == fArea && md.mentions {
+		if cmd, ok := m.mentionKey(md, f, msg); ok {
+			return cmd
+		}
+	} else if f.kind == fArea {
 		if cmd, ok := areaKey(&f.area, msg); ok {
 			return cmd
 		}
@@ -758,6 +770,9 @@ func (m *tuiModel) renderModal(w, h int) ([]string, int, int) {
 				for _, l := range areaView(&f.area, cw-2, lo, max(min(space, 12), lo)) {
 					rz = append(rz, bz{len(rows), 0, cw, id})
 					rows = append(rows, "  "+l)
+				}
+				if md.men.on && on {
+					rows = append(rows, m.mentionRows(f.area.Value(), md.men.sel, cw)...)
 				}
 			} else {
 				var val string
