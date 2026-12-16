@@ -41,6 +41,7 @@ type fakeDocker struct {
 	networks   map[string]*fakeObj
 	execs      map[string]string // exec id → container id
 	n          int
+	hold       chan struct{} // set: /wait sends its headers, and its body once closed
 }
 
 func newFakeDocker() *fakeDocker {
@@ -97,6 +98,14 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.raw = append(f.raw, r.Method+" "+r.URL.Path)
 	f.bodies[key] = body
 	f.mu.Unlock()
+	if f.hold != nil && strings.HasSuffix(p, "/wait") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-f.hold
+		_, _ = w.Write([]byte(`{"StatusCode":0}`))
+		return
+	}
 	seg := strings.Split(strings.Trim(p, "/"), "/")
 	notFound := func() { writeJSON(w, 404, map[string]string{"message": "not found"}) }
 	f.mu.Lock()
@@ -963,4 +972,33 @@ func TestDockerDialerLateDaemon(t *testing.T) {
 		t.Fatal("the late daemon is not reached:", err)
 	}
 	c.Close()
+}
+
+// /wait is a long poll: its headers come at once, its body when the
+// container exits. The proxy passes the headers on at once: the docker CLI
+// waits for them before it starts the container.
+func TestDockerWaitHeadersAtOnce(t *testing.T) {
+	rg := newDockerRig(t)
+	rg.seed()
+	rg.fake.hold = make(chan struct{})
+	defer close(rg.fake.hold)
+	got := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest("POST", "http://docker/v1.43/containers/mine/wait?condition=next-exit", nil)
+		resp, err := rg.client.Do(req)
+		if err != nil {
+			got <- -1
+			return
+		}
+		got <- resp.StatusCode
+		resp.Body.Close()
+	}()
+	select {
+	case code := <-got:
+		if code != 200 {
+			t.Fatal("wait:", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the proxy holds /wait's headers until its body")
+	}
 }

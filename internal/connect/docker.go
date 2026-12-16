@@ -1522,7 +1522,13 @@ func (p *DockerProxy) forward(w http.ResponseWriter, r *http.Request, ver string
 		w.Header().Del("Content-Length")
 	}
 	w.WriteHeader(resp.StatusCode)
+	// The headers go out now, not with the first byte of the body: a long
+	// poll (/containers/{id}/wait, /events, logs --follow) sends its body
+	// late, and the docker CLI waits for /wait's headers before /start.
 	fl, _ := w.(http.Flusher)
+	if fl != nil {
+		fl.Flush()
+	}
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
