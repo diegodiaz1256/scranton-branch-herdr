@@ -25,7 +25,7 @@ import (
 )
 
 func init() {
-	register("policy", "sensitivity zones: policy [status] | init [--from FILE|default] | import FILE [--dry-run] | show | validate FILE | diff [FILE|vN] | history | default [FILE|rm] | clear AGENT [LEVEL] | label path|deliverable|connector|trigger|secret|runner KEY LEVEL | unlabel KIND KEY | prompt AGENT | check | intake [add|rm] | explain | signoff [list|show|approve|reject] | audit [N] | gateway [AGENT] | prune", cmdPolicy)
+	register("policy", "sensitivity zones: policy [status] | init [--from FILE|default] | import FILE [--dry-run] | show | validate FILE | diff [FILE|vN] | history | default [FILE|rm] | clear AGENT [LEVEL] | endpoint [AGENT URL|auto] | label path|deliverable|connector|trigger|secret|runner KEY LEVEL | unlabel KIND KEY | prompt AGENT | check | intake [add|rm] | explain | signoff [list|show|approve|reject] | audit [N] | gateway [AGENT] | prune", cmdPolicy)
 }
 
 const policyUsage = `usage:
@@ -43,6 +43,7 @@ const policyUsage = `usage:
   sb policy label connector|trigger|secret|runner NAME LEVEL
   sb policy unlabel path|deliverable|connector|trigger|secret|runner KEY
   sb policy prompt AGENT                     the policy block in the agent's role prompt
+  sb policy endpoint [AGENT URL|auto]       where an agent's model API is (what sb reads, or your override for what it cannot see)
   sb policy check                            would each agent start under the policy now? (engine, model, folders)
   sb policy intake [add RULE|rm N]           which incoming work is held for your review (rule: from X [to Y] [when Z])
   sb policy explain [--to AGENT|--level L] [TEXT|-]   dry run: what the detectors and the levels do to a text
@@ -59,6 +60,13 @@ func policyWho() string {
 }
 
 func cmdPolicy(args []string) error {
+	if err := cmdPolicyRun(args); err != errPolicyHelp {
+		return err
+	}
+	return nil
+}
+
+func cmdPolicyRun(args []string) error {
 	if os.Getenv("SB_AGENT") != "" && len(args) > 0 {
 		switch args[0] {
 		case "show", "prompt", "status", "":
@@ -73,6 +81,16 @@ func cmdPolicy(args []string) error {
 	if sub == "help" || sub == "-h" || sub == "--help" {
 		fmt.Println(policyUsage)
 		return nil
+	}
+	// --help / -h anywhere (never a file called --help). Not in an explain
+	// text or an intake rule, where it is a word.
+	if sub != "explain" && sub != "intake" {
+		for _, a := range args {
+			if a == "-h" || a == "--help" {
+				fmt.Println(policyUsage)
+				return nil
+			}
+		}
 	}
 	// The user-level default needs no office.
 	if sub == "default" {
@@ -127,6 +145,8 @@ func cmdPolicy(args []string) error {
 		return nil
 	case "check":
 		return policyCheck(h)
+	case "endpoint":
+		return policyEndpoint(h, args)
 	case "signoff":
 		return policySignoff(h, args)
 	case "intake":
@@ -205,8 +225,10 @@ func policyInit(h *hive.Hive, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	from := fs.String("from", "", "a policy file, or \"default\" for the user-level default")
 	force := fs.Bool("force", false, "replace an existing policy")
-	if err := fs.Parse(args); err != nil {
+	if pos, err := parseAnywhere(fs, args); err != nil {
 		return err
+	} else if len(pos) > 0 {
+		return errors.New("usage: sb policy init [--from FILE|default] [--force]")
 	}
 	if policy.Active(h) && !*force {
 		return errors.New("this office already has a policy (use import to change it, or --force)")
@@ -240,13 +262,14 @@ func policyInit(h *hive.Hive, args []string) error {
 func policyImport(h *hive.Hive, args []string) error {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
 	dry := fs.Bool("dry-run", false, "show the diff, change nothing")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseAnywhere(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(pos) != 1 {
 		return errors.New("usage: sb policy import FILE [--dry-run]")
 	}
-	np, err := policy.ReadFile(fs.Arg(0))
+	np, err := policy.ReadFile(pos[0])
 	if err != nil {
 		return err
 	}
@@ -268,6 +291,7 @@ func policyImport(h *hive.Hive, args []string) error {
 	}
 	if *dry {
 		fmt.Printf("(%d change(s); dry run)\n", len(diff))
+		reportRefused(h, &cp, "with this policy")
 		return nil
 	}
 	if _, err := policy.Save(h, np, policyWho()); err != nil {
@@ -275,6 +299,7 @@ func policyImport(h *hive.Hive, args []string) error {
 	}
 	cur, _ := policy.Load(h)
 	fmt.Printf("policy v%d saved (%d change(s)); running agents are told their new policy prompt at their next start.\n", cur.Version, len(diff))
+	reportRefused(h, cur, "under this policy")
 	return nil
 }
 
@@ -372,6 +397,7 @@ func policyClear(h *hive.Hive, args []string) error {
 			return err
 		}
 		fmt.Printf("%s: clearance %s. It applies at its next start (sandbox, connectors, gateway and prompt are rebuilt then): sb restart %s\n", args[0], orDefaultStr(lv, p.DefaultClear()+" (default)"), args[0])
+		reportRefused(h, p, "at this clearance")
 		return nil
 	}
 	return errors.New("usage: sb policy clear AGENT [LEVEL]")
@@ -473,36 +499,6 @@ func policyLabel(h *hive.Hive, args []string, set bool) error {
 	}
 	if len(diff) == 0 {
 		fmt.Println("no change")
-	}
-	return nil
-}
-
-func policyCheck(h *hive.Hive) error {
-	p, err := needPolicy(h)
-	if err != nil {
-		return err
-	}
-	bad := 0
-	for _, n := range office.Order(h) {
-		r, err := h.Role(n)
-		if err != nil {
-			continue
-		}
-		model := ""
-		if s, err := office.LoadSpec(h, n); err == nil {
-			model = s.Opts.Model
-		}
-		in := policy.LaunchInfo{Agent: n, Engine: r.Kind, Model: model, Cwd: r.Cwd, Sandbox: r.Sandbox,
-			Endpoint: policy.Classify(office.AgentEnv(h, n, r.Kind, model)[office.BaseURLVar(r.Kind)])}
-		if err := policy.CheckLaunch(h, in); err != nil {
-			bad++
-			fmt.Printf("%-16s (%s) REFUSED: %v\n", n, policy.ClearanceOf(h, p, n), err)
-			continue
-		}
-		fmt.Printf("%-16s (%s) ok\n", n, policy.ClearanceOf(h, p, n))
-	}
-	if bad > 0 {
-		return fmt.Errorf("%d agent(s) would not start", bad)
 	}
 	return nil
 }
@@ -626,12 +622,27 @@ func policyGateway(h *hive.Hive, args []string) error {
 		names = office.Order(h)
 	}
 	for _, n := range names {
-		_, lv, req := policy.GatewayLevel(h, n)
+		p, lv, req := policy.GatewayLevel(h, n)
 		if lv == "" {
 			return errors.New("this office has no policy")
 		}
 		s, up := policy.ReadGatewayState(h, n)
+		ex := ""
+		if req {
+			if r, err := h.Role(n); err == nil {
+				model := ""
+				if sp, err := office.LoadSpec(h, n); err == nil {
+					model = sp.Opts.Model
+				}
+				ep := office.EndpointOf(h, office.HireOpts{Name: n, Kind: r.Kind, Model: model})
+				if pr, ok := p.GatewayExempt(lv, r.Kind, model, ep); ok {
+					ex = pr.Endpoint
+				}
+			}
+		}
 		switch {
+		case ex != "":
+			fmt.Printf("%-16s %-12s exempt: on-prem endpoint %s (gateway_exempt), no gateway\n", n, lv, ex)
 		case !req:
 			fmt.Printf("%-16s %-12s not required\n", n, lv)
 		case !up:

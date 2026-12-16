@@ -132,6 +132,7 @@ func (p *yparser) seq(indent int) ([]any, error) {
 			out = append(out, v)
 		default:
 			p.i++
+			rest = p.joinFlow(rest)
 			v, err := scalar(rest, l.no)
 			if err != nil {
 				return nil, err
@@ -194,6 +195,7 @@ func (p *yparser) mapping(indent int) (map[string]any, error) {
 				out[key] = v
 			}
 		default:
+			rest = p.joinFlow(rest)
 			v, err := scalar(rest, l.no)
 			if err != nil {
 				return nil, err
@@ -201,6 +203,41 @@ func (p *yparser) mapping(indent int) (map[string]any, error) {
 			out[key] = v
 		}
 	}
+}
+
+// flowDepth is how many [ or { a flow value leaves open (quotes respected).
+func flowDepth(s string) int {
+	d := 0
+	var q rune
+	for _, r := range s {
+		switch {
+		case q != 0:
+			if r == q {
+				q = 0
+			}
+		case r == '"' || r == '\'':
+			q = r
+		case r == '[' || r == '{':
+			d++
+		case r == ']' || r == '}':
+			d--
+		}
+	}
+	return d
+}
+
+// joinFlow: a [..] or {..} value may span lines; take the following lines
+// (comments dropped) until its brackets balance. Unbalanced at the end of
+// the file stays as is, and the flow parser reports the missing bracket.
+func (p *yparser) joinFlow(rest string) string {
+	if rest == "" || (rest[0] != '[' && rest[0] != '{') {
+		return rest
+	}
+	for flowDepth(rest) > 0 && !p.done() {
+		rest += " " + strings.TrimSpace(stripComment(p.cur().raw))
+		p.i++
+	}
+	return rest
 }
 
 // blockScalar reads the indented lines under "key: |" (or ">", folded).

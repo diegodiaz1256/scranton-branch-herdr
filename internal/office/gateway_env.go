@@ -20,18 +20,11 @@ func BaseURLVar(kind string) string {
 	return ""
 }
 
-// EndpointOf is where an agent's model API is: a local model server, a base
-// URL set for it in the office's variables, or the engine's own API.
+// EndpointOf is where an agent's model API is (endpoint.go: the human's
+// override, a local model, the engine's own config, the environment).
 func EndpointOf(h *hive.Hive, o HireOpts) policy.Endpoint {
-	if s, _, ok := localModel(o.Model); ok {
-		return policy.Classify(s.Base)
-	}
-	if v := BaseURLVar(o.Kind); v != "" {
-		if u := AgentEnv(h, o.Name, o.Kind, o.Model)[v]; u != "" {
-			return policy.Classify(u)
-		}
-	}
-	return policy.Endpoint{Kind: "default"}
+	ep, _ := ResolveEndpoint(h, o)
+	return ep
 }
 
 // checkPolicyLaunch is policy.CheckLaunch with what only office knows:
@@ -43,8 +36,14 @@ func checkPolicyLaunch(h *hive.Hive, o HireOpts, cwd, mode string) error {
 		Cwd: cwd, Folders: extraFolders(h, o), Sandbox: mode}); err != nil {
 		return err
 	}
-	if !GatewayNeeded(h, o.Name, ep) {
+	if !GatewayNeeded(h, o, ep) {
 		return nil
+	}
+	// Only pi and claude have their config pinned to the gateway
+	// (PinPiGateway, pinClaudeSettings): an endpoint another engine takes
+	// from its own config would not follow OPENAI_BASE_URL.
+	if _, src := ResolveEndpoint(h, o); src == SrcEngine && o.Kind != "pi" && o.Kind != "claude" {
+		return fmt.Errorf("%w: %s needs the AI gateway, but its model endpoint is set in %s's own configuration, which the gateway cannot take over (set it as the office's %s, or exempt the endpoint with gateway_exempt)", policy.ErrRefused, o.Name, o.Kind, BaseURLVar(o.Kind))
 	}
 	// The gateway sits in front of the API its CLI is pointed at by
 	// environment. A login-based CLI (a ChatGPT or Google account) talks to
@@ -56,10 +55,15 @@ func checkPolicyLaunch(h *hive.Hive, o HireOpts, cwd, mode string) error {
 }
 
 // GatewayNeeded: agent's level requires the AI gateway and its model is
-// not on this machine (a loopback endpoint sends nothing out).
-func GatewayNeeded(h *hive.Hive, agent string, ep policy.Endpoint) bool {
-	_, _, req := policy.GatewayLevel(h, agent)
-	return req && ep.Kind != "local"
+// neither on this machine (a loopback endpoint sends nothing out) nor an
+// on-prem endpoint its level exempts (provider gateway_exempt).
+func GatewayNeeded(h *hive.Hive, o HireOpts, ep policy.Endpoint) bool {
+	p, lv, req := policy.GatewayLevel(h, o.Name)
+	if !req || ep.Kind == "local" {
+		return false
+	}
+	_, ex := p.GatewayExempt(lv, o.Kind, o.Model, ep)
+	return !ex
 }
 
 func init() {

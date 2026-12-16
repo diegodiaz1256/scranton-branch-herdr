@@ -52,7 +52,12 @@ func defaultUpstream(kind string) string {
 func upstreamFor(h *hive.Hive, spec *office.LaunchSpec) (*url.URL, error) {
 	v := office.BaseURLVar(spec.Kind)
 	raw := ""
-	if x := office.AgentEnv(h, spec.Name, spec.Kind, spec.Opts.Model)[v]; x != "" {
+	o := spec.Opts
+	o.Name, o.Kind = spec.Name, spec.Kind
+	if ep, src := office.ResolveEndpoint(h, o); src == office.SrcEngine || src == office.SrcOverride {
+		raw = ep.URL // what the engine's own config (or the human) says beats the variable
+	}
+	if x := office.AgentEnv(h, spec.Name, spec.Kind, spec.Opts.Model)[v]; x != "" && raw == "" {
 		if r, err := connect.Resolve(x); err == nil {
 			raw = r
 		}
@@ -79,9 +84,11 @@ func upstreamFor(h *hive.Hive, spec *office.LaunchSpec) (*url.URL, error) {
 func (s *aiGateway) ensure(spec *office.LaunchSpec) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, level, req := policy.GatewayLevel(s.h, s.name)
-	ep := office.EndpointOf(s.h, spec.Opts)
-	if !req || ep.Kind == "local" {
+	p, level, _ := policy.GatewayLevel(s.h, s.name)
+	o := spec.Opts
+	o.Name, o.Kind = s.name, spec.Kind
+	ep := office.EndpointOf(s.h, o)
+	if !office.GatewayNeeded(s.h, o, ep) {
 		s.stopLocked()
 		return nil, nil
 	}
@@ -205,6 +212,12 @@ func startGateway(gw *aiGateway, spec *office.LaunchSpec) ([]string, error) {
 	}
 	if len(env) == 0 {
 		return nil, nil
+	}
+	if spec.Kind == "pi" {
+		_, base, _ := strings.Cut(env[0], "=")
+		if err := office.PinPiGateway(gw.h, gw.name, spec.Opts.Model, base); err != nil {
+			return nil, errors.New("cannot pin the gateway in the agent's pi models.json: " + err.Error())
+		}
 	}
 	if spec.Kind == "claude" {
 		_, base, _ := strings.Cut(env[0], "=")

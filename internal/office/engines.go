@@ -120,11 +120,7 @@ func installPi(h *hive.Hive, name, sbBin string, env map[string]string) (string,
 	if err := hive.SafeDir(h.Root, home, true); err != nil {
 		return "", err
 	}
-	user, _ := os.UserHomeDir()
-	userPi := filepath.Join(user, ".pi", "agent")
-	if v := os.Getenv("PI_CODING_AGENT_DIR"); v != "" && !strings.HasPrefix(v, h.Root+string(filepath.Separator)) {
-		userPi = v
-	}
+	userPi := piUserDir(h)
 	if _, err := os.Stat(filepath.Join(userPi, "auth.json")); err == nil {
 		_ = os.Remove(filepath.Join(home, "auth.json"))
 		_ = os.Symlink(filepath.Join(userPi, "auth.json"), filepath.Join(home, "auth.json"))

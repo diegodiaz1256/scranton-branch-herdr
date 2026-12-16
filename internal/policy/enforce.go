@@ -69,6 +69,46 @@ func endpointMatch(rule, kind, u string) (bool, error) {
 	return u != "" && wildcard(rule, u), nil
 }
 
+// providerMatches: does this entry of a level accept engine, model and
+// endpoint (zero retention included)?
+func providerMatches(l *Level, pr Provider, engine, model string, ep Endpoint) bool {
+	if pr.Engine != "" && pr.Engine != "*" && pr.Engine != engine {
+		return false
+	}
+	if len(pr.Models) > 0 {
+		ok := false
+		for _, m := range pr.Models {
+			if wildcard(m, model) {
+				ok = true
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	if ok, _ := endpointMatch(pr.Endpoint, ep.Kind, ep.URL); !ok {
+		return false
+	}
+	return !l.RequireZeroRetention || pr.ZeroRetention
+}
+
+// GatewayExempt: the provider entry of level that lets this engine, model
+// and endpoint skip the AI gateway (gateway_exempt, an explicit on-prem URL
+// pattern), and whether there is one. The endpoint must come from sb's own
+// configuration, never from a file the agent can write.
+func (p *Policy) GatewayExempt(level, engine, model string, ep Endpoint) (Provider, bool) {
+	l := p.Level(level)
+	if l == nil || ep.Kind != "custom" || ep.URL == "" {
+		return Provider{}, false
+	}
+	for _, pr := range l.Providers {
+		if pr.GatewayExempt && strings.Contains(pr.Endpoint, "://") && providerMatches(l, pr, engine, model, ep) {
+			return pr, true
+		}
+	}
+	return Provider{}, false
+}
+
 // ProviderOK says whether an agent of this engine, model and endpoint may
 // work at level, and why not.
 func (p *Policy) ProviderOK(level, engine, model string, ep Endpoint) error {
@@ -80,27 +120,9 @@ func (p *Policy) ProviderOK(level, engine, model string, ep Endpoint) error {
 		return nil
 	}
 	for _, pr := range l.Providers {
-		if pr.Engine != "" && pr.Engine != "*" && pr.Engine != engine {
-			continue
+		if providerMatches(l, pr, engine, model, ep) {
+			return nil
 		}
-		if len(pr.Models) > 0 {
-			ok := false
-			for _, m := range pr.Models {
-				if wildcard(m, model) {
-					ok = true
-				}
-			}
-			if !ok {
-				continue
-			}
-		}
-		if ok, _ := endpointMatch(pr.Endpoint, ep.Kind, ep.URL); !ok {
-			continue
-		}
-		if l.RequireZeroRetention && !pr.ZeroRetention {
-			continue
-		}
-		return nil
 	}
 	where := ep.Kind
 	if ep.URL != "" {
@@ -140,6 +162,31 @@ func CheckLaunch(h *hive.Hive, in LaunchInfo) error {
 	if p == nil {
 		return nil
 	}
+	lv, errs := p.launchProblems(h, in)
+	if len(errs) > 0 {
+		h.Log(map[string]any{"kind": "policy-refused-start", "agent": in.Agent, "level": lv, "reasons": len(errs)})
+		Audit(h, map[string]any{"kind": "start-refused", "agent": in.Agent, "level": lv, "reasons": errs})
+		return refusal(in.Agent, lv, errs)
+	}
+	return nil
+}
+
+func refusal(agent, lv string, errs []string) error {
+	return fmt.Errorf("%w: %s (cleared %s) cannot start:\n  - %s", ErrRefused, agent, lv, strings.Join(errs, "\n  - "))
+}
+
+// WouldRefuse is CheckLaunch against p (a policy not saved yet, or the
+// stored one) without logging: nil when the agent would start.
+func WouldRefuse(h *hive.Hive, p *Policy, in LaunchInfo) error {
+	lv, errs := p.launchProblems(h, in)
+	if len(errs) > 0 {
+		return refusal(in.Agent, lv, errs)
+	}
+	return nil
+}
+
+// launchProblems: the agent's level under p and everything that stops it.
+func (p *Policy) launchProblems(h *hive.Hive, in LaunchInfo) (string, []string) {
 	lv := ClearanceOf(h, p, in.Agent)
 	var errs []string
 	if err := p.ProviderOK(lv, in.Engine, in.Model, in.Endpoint); err != nil {
@@ -148,7 +195,7 @@ func CheckLaunch(h *hive.Hive, in LaunchInfo) error {
 	if p.Rank(lv) > 0 && (in.Sandbox == "none" || in.Sandbox == "off") {
 		errs = append(errs, "an agent cleared above "+p.Lowest()+" must run inside an OS sandbox (not --unsafe-no-sandbox, not \"run without sandbox\")")
 	}
-	if l := p.Level(lv); l != nil && l.Gateway.Required && in.Endpoint.Kind != "local" {
+	if l := p.Level(lv); l != nil && l.Gateway.Required && in.Endpoint.Kind != "local" && !p.exempt(lv, in) {
 		if err := GatewaySupported(in.Engine, in.Endpoint); err != nil {
 			errs = append(errs, "level "+lv+" requires the AI gateway: "+err.Error())
 		}
@@ -161,12 +208,7 @@ func CheckLaunch(h *hive.Hive, in LaunchInfo) error {
 			errs = append(errs, fmt.Sprintf("%s is labelled %s, above %s's clearance %s (label it lower, or change the clearance)", d, l, in.Agent, lv))
 		}
 	}
-	if len(errs) > 0 {
-		h.Log(map[string]any{"kind": "policy-refused-start", "agent": in.Agent, "level": lv, "reasons": len(errs)})
-		Audit(h, map[string]any{"kind": "start-refused", "agent": in.Agent, "level": lv, "reasons": errs})
-		return fmt.Errorf("%w: %s (cleared %s) cannot start:\n  - %s", ErrRefused, in.Agent, lv, strings.Join(errs, "\n  - "))
-	}
-	return nil
+	return lv, errs
 }
 
 // GatewaySupported says whether the AI gateway can sit in front of this
@@ -306,4 +348,9 @@ func SecretLabelledAbove(h *hive.Hive, agent, name string) string {
 		return ""
 	}
 	return SecretOK(h, agent, name)
+}
+
+func (p *Policy) exempt(lv string, in LaunchInfo) bool {
+	_, ok := p.GatewayExempt(lv, in.Engine, in.Model, in.Endpoint)
+	return ok
 }

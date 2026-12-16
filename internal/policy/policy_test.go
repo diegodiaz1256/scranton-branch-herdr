@@ -555,3 +555,96 @@ func TestRedactOutbound(t *testing.T) {
 		t.Fatal("unexpected")
 	}
 }
+
+func TestYAMLMultiLineFlow(t *testing.T) {
+	p, err := Parse([]byte(`
+levels:
+  - name: a
+  - name: b
+    gateway:
+      actions: {email: pseudonymize, phone: "mask",   # a comment, with ] and }
+                iban: mask,
+                card: block}
+      allow: [one@x.com,
+              two.com]
+    providers:
+      - {endpoint: "https://*.corp.example/*",
+         gateway_exempt: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := p.Levels[1].Gateway
+	if g.Actions["card"] != "block" || g.Actions["phone"] != "mask" || len(g.Allow) != 2 || g.Allow[1] != "two.com" {
+		t.Fatalf("%+v", g)
+	}
+	if !p.Levels[1].Providers[0].GatewayExempt {
+		t.Fatal("exempt lost")
+	}
+	if _, err := Parse([]byte("levels:\n  - name: a\n  - name: b\n    gateway: {actions: {email: mask,\n")); err == nil {
+		t.Fatal("an unclosed map must fail")
+	}
+}
+
+// The README's policy example must validate.
+func TestReadmePolicyExample(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Skip(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "### The policy file")
+	if i < 0 {
+		t.Fatal("README has no policy file section")
+	}
+	s = s[i:]
+	j := strings.Index(s, "```yaml\n")
+	if j < 0 {
+		t.Fatal("no yaml block")
+	}
+	s = s[j+len("```yaml\n"):]
+	s = s[:strings.Index(s, "\n```")]
+	if _, err := Parse([]byte(s)); err != nil {
+		t.Fatalf("README example: %v", err)
+	}
+}
+
+func TestGatewayExemptRules(t *testing.T) {
+	bad := `levels:
+  - name: a
+  - name: b
+    providers: [{engine: pi, endpoint: any, gateway_exempt: true}]`
+	if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "gateway_exempt") {
+		t.Fatalf("any + gateway_exempt must be invalid: %v", err)
+	}
+	bad = strings.Replace(bad, "endpoint: any", "endpoint: local", 1)
+	if _, err := Parse([]byte(bad)); err == nil {
+		t.Fatal("local + gateway_exempt must be invalid")
+	}
+	p, err := Parse([]byte(`levels:
+  - name: a
+  - name: b
+    require_zero_retention: true
+    providers:
+      - {engine: pi, endpoint: "https://llm.internal.example/*", gateway_exempt: true}
+      - {engine: pi, models: ["big-*"], endpoint: "https://zr.example/*", gateway_exempt: true, zero_retention: true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := Classify("https://llm.internal.example/v1")
+	if _, ok := p.GatewayExempt("b", "pi", "x", in); ok {
+		t.Fatal("zero retention is required by the level: the entry without it does not count")
+	}
+	if _, ok := p.GatewayExempt("b", "pi", "big-1", Classify("https://zr.example/v1")); !ok {
+		t.Fatal("matching entry should exempt")
+	}
+	if _, ok := p.GatewayExempt("b", "pi", "small", Classify("https://zr.example/v1")); ok {
+		t.Fatal("model pattern must hold")
+	}
+	if _, ok := p.GatewayExempt("b", "codex", "big-1", Classify("https://zr.example/v1")); ok {
+		t.Fatal("engine must match")
+	}
+	if _, ok := p.GatewayExempt("b", "pi", "big-1", Endpoint{Kind: "default"}); ok {
+		t.Fatal("the engine's public API is never exempt")
+	}
+}

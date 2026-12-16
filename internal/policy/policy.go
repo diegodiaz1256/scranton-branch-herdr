@@ -77,6 +77,10 @@ type Provider struct {
 	// URL glob ("https://*.corp.example/*").
 	Endpoint      string `json:"endpoint,omitempty"`
 	ZeroRetention bool   `json:"zero_retention,omitempty"`
+	// GatewayExempt: an on-prem endpoint (a URL pattern) whose traffic does
+	// not go through the AI gateway at a level that requires it, as a
+	// loopback model does not. Only with an explicit URL pattern.
+	GatewayExempt bool `json:"gateway_exempt,omitempty"`
 }
 
 // Gateway: the AI gateway between the CLI and its model API.
@@ -220,6 +224,9 @@ func (p *Policy) Validate() error {
 			}
 			if _, err := endpointMatch(pr.Endpoint, "default", ""); err != nil {
 				bad("level %s: providers[%d].endpoint %q: %v", l.Name, j, pr.Endpoint, err)
+			}
+			if pr.GatewayExempt && !strings.Contains(pr.Endpoint, "://") {
+				bad("level %s: providers[%d].gateway_exempt needs an explicit endpoint URL pattern (https://llm.internal.example/*), not %q", l.Name, j, pr.Endpoint)
 			}
 		}
 		if l.Retention.AuditDays < 0 || l.Retention.MailDays < 0 {

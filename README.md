@@ -1325,12 +1325,13 @@ an agent's environment (`SB_AGENT` set), god included.
 
 ```sh
 sb policy init                      # the template (or your user default, or --from FILE)
-sb policy import company-policy.yaml --dry-run   # the diff first
-sb policy import company-policy.yaml             # versioned (v1, v2…), diff shown, logged
+sb policy import company-policy.yaml --dry-run   # the diff first, and the agents it would stop (flags go anywhere)
+sb policy import company-policy.yaml             # versioned (v1, v2…), diff shown, logged, then the agents refused at their next start
 sb policy clear ann confidential    # clearance (also: sb edit ann --clearance L, sb hire … --clearance L, the edit form)
 sb policy label path '~/work/finance/**' restricted
 sb policy label connector crm confidential
 sb policy check                     # would each agent start under the policy now?
+sb policy endpoint ann https://llm.internal.example/v1   # where ann's model API is, when sb cannot see it (auto: read it again)
 sb policy signoff                   # mail held for you (approve [--edit FILE] / reject --reason)
 sb policy intake add from connector when label>=confidential   # hold incoming work for your review (see Intake review)
 sb policy explain "text to check"   # dry run: entities, what each level does, which rules hold it
@@ -1370,6 +1371,7 @@ levels:                        # lowest first
     providers:                 # where an agent cleared here may run (empty: anywhere)
       - {engine: claude, models: ["claude-*"], endpoint: "https://*.corp.example/*", zero_retention: true}
       - {endpoint: local, zero_retention: true}     # default | local | any | a URL pattern
+      - {engine: pi, endpoint: "https://llm.internal.example/*", gateway_exempt: true}   # on-prem: no AI gateway
     gateway: {required: true, default: pseudonymize}
 labels:
   paths: [{glob: "~/work/finance/**", level: restricted}]   # ** crosses folders; links resolve
@@ -1390,11 +1392,14 @@ dictionary:                    # what the company calls sensitive (never shown t
 ```
 
 `sb policy import` reads YAML (a deliberate subset: block maps and lists, flow
-`[a, b]`/`{k: v}`, quoted strings, `|`/`>` blocks, comments; anchors and
+`[a, b]`/`{k: v}` (also over several lines), quoted strings, `|`/`>` blocks, comments; anchors and
 tags are errors) or JSON, validates everything (unknown fields and levels,
 bad regexes, bad actions are errors), shows the diff, stores the new version
 and logs it (paths only, never values). Agents that already started get a mail
-with their new policy prompt when their zone's text changes.
+with their new policy prompt when their zone's text changes. `import`
+(and `--dry-run`) and `clear` then run the same check as `sb policy check` and list
+the agents that would be refused at their next start, marking those running now;
+flags can go before or after the file, and `-h`/`--help` shows the usage.
 
 ### What is enforced, where
 
@@ -1444,6 +1449,29 @@ start unless the gateway does, and if the gateway dies the CLI's requests fail
   talks to an endpoint the gateway cannot take over); a plain-http remote API
   is refused; a non-JSON request (an upload) is not forwarded. A model
   endpoint on loopback (a local model) is exempt: nothing leaves the machine.
+  An on-prem endpoint that is not loopback is exempt when a provider entry of
+  the agent's level has `gateway_exempt: true` (only with an explicit URL
+  pattern, never `any`, `default` or `local`) and the agent's resolved endpoint
+  matches it: `sb policy check` and `sb policy gateway` show "exempt: on-prem
+  endpoint". An engine whose endpoint is set in its own config (codex, opencode)
+  is refused at a gateway level unless exempt: the gateway only takes over
+  pi (its `models.json` is pinned), claude (its `settings.json` is pinned) and
+  an endpoint set by the office's `OPENAI_BASE_URL`.
+
+**Where an agent's endpoint comes from.** The provider rules and the gateway
+need the URL of the agent's model API. `sb policy endpoint` lists what sb
+resolves per agent and from where, in this order: your override
+(`sb policy endpoint AGENT URL`, kept in the secrets folder, `auto` removes it);
+a local model server; the engine's own configuration in *your* files (pi:
+the provider of the model in `~/.pi/agent/models.json`, "provider/model" or a
+model id a provider lists, else pi's default provider; codex:
+`~/.codex/config.toml` `model_providers.<p>.base_url` of the selected
+`model_provider`, or `openai_base_url`; opencode: `provider.<p>.options.baseURL`
+in `opencode.json`; claude: `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json`;
+`PI_CODING_AGENT_DIR`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG` and
+`XDG_CONFIG_HOME` move them); the base URL variable of the office's variables; else the engine's public API. Never a copy in the agent's own
+folder, which the agent might write. For a setup sb cannot read, use the
+override.
 
 ### Intake review (revisión de entrada)
 

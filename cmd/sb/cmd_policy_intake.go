@@ -113,10 +113,11 @@ func policyExplain(h *hive.Hive, args []string) error {
 	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
 	to := fs.String("to", "", "an agent: its level, and the intake rules for it")
 	lv := fs.String("level", "", "one level")
-	if err := fs.Parse(args); err != nil {
+	pos, err := parseAnywhere(fs, args)
+	if err != nil {
 		return err
 	}
-	text := strings.Join(fs.Args(), " ")
+	text := strings.Join(pos, " ")
 	if text == "-" {
 		b, err := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
 		if err != nil {
