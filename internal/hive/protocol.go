@@ -60,7 +60,7 @@ var protocolDocs = []protocolDoc{
 			"- `cancelled` means the human stopped the task. Nobody works on a cancelled card: stop at once if it\n" +
 			"  was yours, don't move it out of `cancelled`, and keep it in tasks.json (it is history).\n" +
 			"- Deliverables for the human go in `research/<ticket>/` or `research/<yyyy-mm-dd>-<topic>/`: one main\n" +
-			"  document per folder; when you report, give its deliverable link (`sb://<office>/research/...`,\n" +
+			"  document per folder; when you report, give its deliverable link (`http://sb.localhost/<office>/research/...`,\n" +
 			"  see your instructions): the human Ctrl+clicks it to open it in the Deliverables view."},
 	{"guardrails.md", "Sandbox and tool guard", "everyone", "a tool call was refused, or you need to write somewhere new",
 		"Every agent runs inside an OS sandbox (Claude Code's own sandbox, or bubblewrap / sandbox-exec around\n" +

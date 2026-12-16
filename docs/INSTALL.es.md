@@ -254,7 +254,7 @@ y sigue funcionando.
 ### Enlaces a entregables
 
 Cuando un agente te entrega un archivo escribe un enlace como
-`sb://miempresa/research/2026-01-31-tema/informe.md`. En WSL, ejecuta una vez `sb links install` para que Windows abra los `sb://` en la oficina aunque Windows Terminal se quede el clic.
+`http://sb.localhost/miempresa/research/2026-01-31-tema/informe.md`. En Windows Terminal pon `"experimental.detectURLs": false` en `profiles.defaults` de su `settings.json`, o Windows Terminal abre el link en el navegador antes de que herdr vea el clic.
 Ctrl+clic en él abre el panel de la oficina en Entregables (Deliverables),
 con ese archivo elegido y su vista previa. Lo hace el plugin (un
 `[[link_handlers]]` de herdr); no hay que tocar `config.toml`, solo volver a
