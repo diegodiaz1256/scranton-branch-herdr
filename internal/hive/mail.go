@@ -720,3 +720,7 @@ func Clean(s string, max int) string {
 // Lock takes an exclusive flock on hive/.<name>.lock (one start of an
 // agent at a time); it returns the unlock.
 func (h *Hive) Lock(name string) func() { return h.lock(name) }
+
+// ForgetNudged lets the router announce name's unread mail again: after a
+// turn that failed or a restart, a nudge it was given went nowhere.
+func (h *Hive) ForgetNudged(name string) { _ = os.Remove(h.SeenPath(name, "nudged")) }

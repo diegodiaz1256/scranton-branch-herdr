@@ -193,6 +193,10 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 				rep.Waiting = append(rep.Waiting, name)
 				continue
 			}
+			if NudgeBackoff(h, name, time.Now()) > 0 {
+				rep.Waiting = append(rep.Waiting, name) // its last turn failed: its supervisor retries
+				continue
+			}
 			// The nudge itself lists the mail: mark it steered first, so the
 			// UserPromptSubmit hook the nudge fires does not add it again.
 			// If the prompt fails, the wake is retried (not "nudged").

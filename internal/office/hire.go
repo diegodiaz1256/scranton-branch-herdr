@@ -407,8 +407,13 @@ type Prepared struct {
 
 // autoLoaded: what a CLI loads by itself from the agent's folder (its
 // settings, hooks, plugins, extensions, MCP config). Wiped on every start.
+// .pi-agent is pi's whole home (PI_CODING_AGENT_DIR): only its controls go,
+// its sessions/ stay, or --continue never finds the conversation.
 var autoLoaded = []string{"settings.json", "mcp.json", "guard.json", "sandbox.sb", "role.json", "identity.md",
-	".claude", ".mcp.json", ".codex/config.toml", ".codex/hooks.json", ".codex/AGENTS.md", ".codex/auth.json", ".codex/prompts", ".codex/rules", ".codex/skills", ".codex/plugins", ".gemini", ".gemini-hive", ".pi-agent", ".opencode", "opencode.json", ".cursor"}
+	".claude", ".mcp.json", ".codex/config.toml", ".codex/hooks.json", ".codex/AGENTS.md", ".codex/auth.json", ".codex/prompts", ".codex/rules", ".codex/skills", ".codex/plugins", ".gemini", ".gemini-hive",
+	".pi-agent/settings.json", ".pi-agent/mcp.json", ".pi-agent/models.json", ".pi-agent/models-store.json", ".pi-agent/auth.json", ".pi-agent/trust.json", ".pi-agent/extensions", ".pi-agent/extensions.json",
+	".pi-agent/skills", ".pi-agent/prompts", ".pi-agent/themes", ".pi-agent/AGENTS.md", ".pi-agent/SYSTEM.md", ".pi-agent/APPEND_SYSTEM.md", ".pi-agent/keybindings.json",
+	".opencode", "opencode.json", ".cursor"}
 
 // WipeControls removes every auto-loaded config from an agent's folder.
 func WipeControls(dir string) error {

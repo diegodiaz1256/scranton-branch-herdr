@@ -548,7 +548,13 @@ func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) 
 	if p := deadPane(c, name, recorded); p != "" {
 		_ = c.PaneClose(p)
 	}
-	return launch(c, h, o, true)
+	res, err := launch(c, h, o, true)
+	if err == nil {
+		// A nudge it was given before went nowhere if the restart cut its
+		// turn: its unread mail is announced again once it has settled.
+		Restarted(h, name)
+	}
+	return res, err
 }
 
 // launch prepares the agent's folder and starts its supervisor as the
@@ -700,6 +706,7 @@ func Recycle(h *hive.Hive, name string) error {
 	if !SupervisorAlive(h, name) {
 		return fmt.Errorf("%s has no running supervisor", name)
 	}
+	Restarted(h, name) // as Restart: its unread mail is announced again
 	b, err := os.ReadFile(PidPath(h, name))
 	if err != nil {
 		return err

@@ -78,6 +78,10 @@ var Router func(h *hive.Hive)
 // agent's worktree (office.CheckpointTurn); nil in tests.
 var Checkpoint func(h *hive.Hive, agent string)
 
+// TurnEnd is called when a turn ends, failed (StopFailure: an API error)
+// or not (office.TurnEnded); nil in tests.
+var TurnEnd func(h *hive.Hive, agent string, failed bool)
+
 // Run handles one hook event: payload in, JSON answer out.
 func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 	raw, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
@@ -170,9 +174,15 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		return reply(map[string]any{}) // the CLI asks in its own pane
 	case "StopFailure":
 		spend(h, env, event, p) // an API error ended the turn: the breaker counts it
+		if TurnEnd != nil {
+			TurnEnd(h, env.Agent, true)
+		}
 		return reply(map[string]any{})
 	case "Stop", "SubagentStop":
 		spend(h, env, event, p)
+		if event == "Stop" && TurnEnd != nil {
+			TurnEnd(h, env.Agent, false)
+		}
 		if event == "Stop" && Checkpoint != nil {
 			Checkpoint(h, env.Agent)
 		}

@@ -65,7 +65,7 @@ func TestPreStagedConfigDoesNotSurvive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{".mcp.json", ".claude", ".opencode", ".pi-agent", ".codex/config.toml"} { // .codex/sessions stays (resume)
+	for _, gone := range []string{".mcp.json", ".claude", ".opencode", ".pi-agent/extensions", ".codex/config.toml"} { // .codex/sessions and .pi-agent/sessions stay (resume)
 		if _, err := os.Stat(filepath.Join(dir, gone)); err == nil {
 			t.Errorf("%s survived the restart", gone)
 		}

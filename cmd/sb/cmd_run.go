@@ -118,7 +118,7 @@ func cmdRun(args []string) error {
 	// agent's prompt line goes in once the line is free.
 	go func() {
 		for range time.Tick(office.DraftPoll()) {
-			if office.DraftWaiting(h, name) {
+			if office.DraftWaiting(h, name) || office.NudgeRetryDue(h, name, time.Now()) {
 				_, _ = office.RouteAndWake(c, h)
 			}
 		}
