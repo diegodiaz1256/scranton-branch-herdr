@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
 )
 
 // Opening an office while another runs asks first, three ways: keep it
@@ -90,5 +91,53 @@ func TestOfficesListShowsRunning(t *testing.T) {
 	pressAll(m, "c")
 	if m.modal == nil || !strings.HasPrefix(m.modal.title, "Close acme") {
 		t.Fatalf("c on a running office asks to close it: %+v", m.modal)
+	}
+}
+
+// With open_tabs ask, tabs in the workspace make the open ask first: own
+// workspace is the default answer, closing says what dies, and nothing
+// runs until the human picks.
+func TestOpenOfficeAsksAboutTabs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("SB_HOME", "")
+	old := strayTabsFn
+	defer func() { strayTabsFn = old }()
+	strayTabsFn = func(*tuiModel, string) []office.StrayTab {
+		return []office.StrayTab{{TabID: "t1", Label: "scratch"}, {TabID: "t2", Label: "dev", Busy: []string{"npm run dev"}}}
+	}
+	m := liveTUI(t)
+	m.solo = false
+
+	// The default (own): nothing to ask.
+	m.askOpenOffice("beta", "", true)
+	if m.modal != nil || !strings.HasPrefix(m.status, "opening beta") {
+		t.Fatalf("own opens at once: modal %+v status %q", m.modal, m.status)
+	}
+
+	if err := office.SetOpenTabsPref("ask"); err != nil {
+		t.Fatal(err)
+	}
+	m.status = ""
+	m.askOpenOffice("beta", "", true)
+	if m.modal == nil || m.modal.tag != "open-tabs" || m.status != "" {
+		t.Fatalf("no question: %+v status %q", m.modal, m.status)
+	}
+	out := wantFrame(t, "open tabs", m)
+	for _, s := range []string{"scratch", "idle shell", "npm run dev", "Closing them kills it", "Open in its own workspace", "Close them", "Keep them", "Remember this choice"} {
+		if !strings.Contains(out, s) {
+			t.Fatalf("%q missing:\n%s", s, out)
+		}
+	}
+	zoneAt(t, m, "m:ot:close")
+
+	pressAll(m, "esc")
+	if m.modal == nil || m.modal.tag != "offices" || strings.HasPrefix(m.status, "opening") {
+		t.Fatalf("Esc: back to the list, nothing opened (status %q)", m.status)
+	}
+
+	m.askOpenOffice("beta", "", true)
+	if pressAll(m, "r", "c") == nil || m.modal != nil || !strings.HasPrefix(m.status, "opening beta") || office.OpenTabsPref() != "close" {
+		t.Fatalf("r then c: close, and remember it: status %q pref %q", m.status, office.OpenTabsPref())
 	}
 }

@@ -3,6 +3,7 @@ package herdr
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -283,4 +284,65 @@ func (c *Client) WaitOutput(pane, match string, timeout time.Duration) error {
 // PaneClose closes a pane.
 func (c *Client) PaneClose(pane string) error {
 	return c.Call("pane.close", map[string]any{"pane_id": pane}, nil)
+}
+
+// Tab is herdr's TabInfo (the fields sb reads).
+type Tab struct {
+	TabID       string `json:"tab_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Label       string `json:"label"`
+	Number      int    `json:"number"`
+	PaneCount   int    `json:"pane_count"`
+	Focused     bool   `json:"focused"`
+}
+
+// Tabs lists the tabs of workspace ws (all workspaces when ws is empty).
+func (c *Client) Tabs(ws string) ([]Tab, error) {
+	p := map[string]any{}
+	if ws != "" {
+		p["workspace_id"] = ws
+	}
+	var r struct {
+		Tabs []Tab `json:"tabs"`
+	}
+	err := c.Call("tab.list", p, &r)
+	return r.Tabs, err
+}
+
+// TabClose closes a tab with all its panes (and what runs in them).
+func (c *Client) TabClose(tab string) error {
+	return c.Call("tab.close", map[string]any{"tab_id": tab}, nil)
+}
+
+// PaneProc is one foreground process of a pane.
+type PaneProc struct {
+	Name    string   `json:"name"`
+	Argv    []string `json:"argv"`
+	Cmdline string   `json:"cmdline"`
+}
+
+// Text is the process as the human would type it: its command line, else
+// its name.
+func (p PaneProc) Text() string {
+	if s := strings.TrimSpace(p.Cmdline); s != "" {
+		return s
+	}
+	if len(p.Argv) > 0 {
+		return strings.Join(p.Argv, " ")
+	}
+	return p.Name
+}
+
+// PaneProcs lists the foreground processes of pane; ok is false when herdr
+// cannot tell.
+func (c *Client) PaneProcs(pane string) (procs []PaneProc, ok bool) {
+	var r struct {
+		Info struct {
+			Procs []PaneProc `json:"foreground_processes"`
+		} `json:"process_info"`
+	}
+	if err := c.Call("pane.process_info", map[string]any{"pane_id": pane}, &r); err != nil {
+		return nil, false
+	}
+	return r.Info.Procs, true
 }
