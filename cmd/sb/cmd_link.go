@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -37,8 +38,10 @@ const winLinkKey = `HKCU\Software\Classes\sb`
 
 // winLinkCommand is what Windows runs for an sb:// link: this sb in this
 // WSL distro, opening it, with no console window (conhost --headless).
+// -e: wsl.exe runs sb itself, not through a shell, so a link with ; or
+// $(...) in it is only ever sb open's argument.
 func winLinkCommand(distro, sb string) string {
-	return `C:\Windows\System32\conhost.exe --headless C:\Windows\System32\wsl.exe -d ` + distro + ` -- "` + sb + `" open "%1"`
+	return `C:\Windows\System32\conhost.exe --headless C:\Windows\System32\wsl.exe -d ` + distro + ` -e "` + sb + `" open "%1"`
 }
 
 // cmdLinks registers sb:// with Windows, from WSL: a click the terminal
@@ -99,7 +102,23 @@ func cmdOpen(args []string) error {
 	if msg != "" {
 		fmt.Println(msg)
 	}
+	logOpen(args[0], msg, err)
 	return err
+}
+
+// logOpen notes each sb open in StateBase()/open.log: run by Windows for
+// an sb:// click (sb links install), nobody sees its output.
+func logOpen(link, msg string, err error) {
+	f, ferr := os.OpenFile(filepath.Join(hive.StateBase(), "open.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if ferr != nil {
+		return
+	}
+	defer f.Close()
+	res := "ok " + msg
+	if err != nil {
+		res = "error " + err.Error()
+	}
+	fmt.Fprintf(f, "%s %q %s\n", time.Now().Format(time.RFC3339), hive.Clean(link, 400), hive.Clean(res, 400))
 }
 
 // openLinkAction is the open-link action: the clicked URL (a link
