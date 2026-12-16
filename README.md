@@ -694,8 +694,12 @@ moment (only that card, whole or not at all), and the agents it concerns and
 the orchestrator are told by hive mail.
 
 **Deliverable links.** Agents print each file they hand you as
-`http://sb.localhost/<office>/research/...` (or `.../agents/<id>/...`), the
-path from the office's hive. Ctrl+click it in the agent's pane and this view
+`sb://<office>/research/...` (or `.../agents/<id>/...`), the path from the
+office's hive (older agents print `http://sb.localhost/<office>/...`, still
+understood). In WSL, run `sb links install` once: it registers `sb://` with
+Windows for your user (no administrator), so a click that Windows Terminal or
+a browser keeps for itself still opens the office (`sb links uninstall`
+undoes it, `sb links status` shows it). Ctrl+click it in the agent's pane and this view
 opens on Deliverables with that file selected and previewed. herdr makes
 OSC 8 hyperlinks and plain `http(s)://` URLs Ctrl+clickable, and sends a
 click whose URL matches a plugin's `[[link_handlers]]` pattern to that

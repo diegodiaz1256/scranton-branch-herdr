@@ -71,12 +71,14 @@ func TestDeliverableLinkRoundTrip(t *testing.T) {
 		os.WriteFile(p, []byte("# hi\n"), 0o644)
 	}
 	u := h.DeliverableURL(filepath.Join("research", "2026-01-31 plan", "report.md"))
-	if u != "http://sb.localhost/acme/research/2026-01-31%20plan/report.md" {
+	if u != "sb://acme/research/2026-01-31%20plan/report.md" {
 		t.Fatal(u)
 	}
 	l := loadDeliverables(h, 300)
 	for link, want := range map[string]string{
-		u:             f,
+		u: f,
+		"http://sb.localhost/acme/research/2026-01-31%20plan/report.md": f, // the older form
+		"sb://acme/research/2026-01-31%20plan/report.md/":               f, // as Windows may hand it over
 		"file://" + f: f, // a file:// hyperlink into the office
 		h.DeliverableURL("agents/w01/site/index.html"): site,
 		"research/2026-01-31 plan/report.md":           f, // a selected relative path, in the office's hive
@@ -106,7 +108,7 @@ func TestDeliverableLinkRoundTrip(t *testing.T) {
 		t.Fatal("a missing office resolved")
 	}
 	// The prompt tells every agent how to print the link.
-	if p := h.SystemPrompt(hive.Role{Name: "w01"}, ""); !strings.Contains(p, "http://sb.localhost/acme/research/") {
+	if p := h.SystemPrompt(hive.Role{Name: "w01"}, ""); !strings.Contains(p, "sb://acme/research/") {
 		t.Fatal(p)
 	}
 }

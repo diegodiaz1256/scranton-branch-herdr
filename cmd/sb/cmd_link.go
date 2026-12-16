@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -26,7 +27,68 @@ import (
 )
 
 func registerLinkCmds() {
-	register("open", "open a deliverable link or path in the office view: sb open <http://sb.localhost/...|file://...|PATH>", cmdOpen)
+	register("open", "open a deliverable link or path in the office view: sb open <sb://...|http://sb.localhost/...|file://...|PATH>", cmdOpen)
+	register("links", "sb:// deliverable links in Windows (WSL): sb links install|uninstall|status", cmdLinks)
+}
+
+// winLinkKey is where Windows looks for the sb: URL scheme (per user: no
+// administrator needed).
+const winLinkKey = `HKCU\Software\Classes\sb`
+
+// winLinkCommand is what Windows runs for an sb:// link: this sb in this
+// WSL distro, opening it, with no console window (conhost --headless).
+func winLinkCommand(distro, sb string) string {
+	return `C:\Windows\System32\conhost.exe --headless C:\Windows\System32\wsl.exe -d ` + distro + ` -- "` + sb + `" open "%1"`
+}
+
+// cmdLinks registers sb:// with Windows, from WSL: a click the terminal
+// keeps for itself (Windows Terminal, the browser) still opens the
+// office's Deliverables view.
+func cmdLinks(args []string) error {
+	distro := os.Getenv("WSL_DISTRO_NAME")
+	if _, err := exec.LookPath("reg.exe"); err != nil || distro == "" {
+		return errors.New("sb links is for WSL: elsewhere herdr's link handler opens sb:// links (Ctrl+click)")
+	}
+	reg := func(a ...string) error {
+		out, err := exec.Command("reg.exe", a...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("reg.exe %s: %v: %s", a[0], err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	switch strings.Join(args, " ") {
+	case "install":
+		sb := sbBin()
+		if abs, err := filepath.Abs(sb); err == nil {
+			sb = abs
+		}
+		for _, a := range [][]string{
+			{"add", winLinkKey, "/ve", "/d", "URL:Scranton Branch deliverable", "/f"},
+			{"add", winLinkKey, "/v", "URL Protocol", "/d", "", "/f"},
+			{"add", winLinkKey + `\shell\open\command`, "/ve", "/d", winLinkCommand(distro, sb), "/f"},
+		} {
+			if err := reg(a...); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("sb:// links now open in the office (Windows runs: %s)\n", winLinkCommand(distro, sb))
+		return nil
+	case "uninstall":
+		if err := reg("delete", winLinkKey, "/f"); err != nil {
+			return err
+		}
+		fmt.Println("sb:// links unregistered")
+		return nil
+	case "status", "":
+		out, err := exec.Command("reg.exe", "query", winLinkKey+`\shell\open\command`, "/ve").CombinedOutput()
+		if err != nil {
+			fmt.Println("sb:// links: not registered (sb links install)")
+			return nil
+		}
+		fmt.Printf("sb:// links: registered\n%s\n", strings.TrimSpace(string(out)))
+		return nil
+	}
+	return errors.New("usage: sb links install|uninstall|status")
 }
 
 func cmdOpen(args []string) error {
