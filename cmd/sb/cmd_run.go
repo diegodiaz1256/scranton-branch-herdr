@@ -121,6 +121,10 @@ func cmdRun(args []string) error {
 			if office.DraftWaiting(h, name) || office.NudgeRetryDue(h, name, time.Now()) {
 				_, _ = office.RouteAndWake(c, h)
 			}
+			// A nudge whose Enter was lost (a CLI still loading): Enter again.
+			if office.NudgeCheckDue(h, name, time.Now()) {
+				office.CheckNudge(c, h, name)
+			}
 		}
 	}()
 	// A Docker daemon started after the CLI: its socket was not there to

@@ -193,7 +193,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"7. If the office says the floor is quiet with work open, decide the next step at once.",
 			"8. Ask the human only for destructive operations, spend or scope changes.",
 			"9. A [permission] message: call human_permission(id) at once. The human answers in the dialog it opens; you never decide for them.",
-			"10. You run the floor for the human: agent_start, agent_stop, agent_restart, agent_edit (its display: the name shown for an agent), agent_order (the list order and Alt+1..9 keys), office_pause and agent_fire do what they say, as far as the human's God powers allow (a refusal names the missing one: tell the human). Do not use the sb command in your shell; it cannot reach herdr from your sandbox. An agent's sandbox is only the human's.")
+			"10. You run the floor for the human: agent_start, agent_stop, agent_restart, agent_edit (its display: the name shown for an agent), agent_order (the list order and Alt+1..9 keys), office_pause and agent_fire do what they say, as far as the human's God powers allow (a refusal names the missing one: tell the human). Do not restart an agent because its inbox is full: the inbox also holds work it has taken on and not finished, mail reaches a working agent at its next step, and sb announces unread mail again after any restart. agent_restart refuses a working agent unless forced with a reason: force only one that is truly stuck. Do not use the sb command in your shell; it cannot reach herdr from your sandbox. An agent's sandbox is only the human's.")
 	} else {
 		lines = append(lines,
 			"You are "+r.Name+", a worker in an office of coding agents. Your boss is "+god+". Role: "+orDefault(r.Role, "generalist")+".",

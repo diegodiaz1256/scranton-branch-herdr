@@ -77,8 +77,10 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 				logged("stop", n)
 				return n + " stopped", nil
 			}},
-		{Name: "agent_restart", Description: "Restart an agent (resumed): it picks up a change made with agent_edit, or gets unstuck.",
-			InputSchema: mcp.Obj([]string{"name"}, name),
+		{Name: "agent_restart", Description: "Restart an agent (resumed): it picks up a change made with agent_edit, or gets unstuck. Refused while it works or waits on a question (it would lose the turn: tests, builds, a commit half done): unread mail is no reason, sb announces it again after any restart. force with a reason restarts it anyway.",
+			InputSchema: mcp.Obj([]string{"name"}, map[string]any{"name": mcp.Str("the agent's name"),
+				"force":  mcp.Bool("restart even mid-turn (its turn is lost)"),
+				"reason": mcp.Str("why it must restart mid-turn (needed with force)")}),
 			Handler: func(a map[string]any) (string, error) {
 				if err := may("start", func(p hive.GodPowers) bool { return p.Start }); err != nil {
 					return "", err
@@ -86,6 +88,14 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 				n, err := member(a, true)
 				if err != nil {
 					return "", err
+				}
+				force, _ := a["force"].(bool)
+				reason, _ := a["reason"].(string)
+				if l, _ := office.LiveAgent(c, h, n); l != nil && (l.Status == "working" || l.Status == "blocked") {
+					if !force || strings.TrimSpace(reason) == "" {
+						return "", fmt.Errorf("%s is %s: a restart now cuts its turn. Wait until it is idle (its unread mail is announced again after any restart, and reaches it at its next step anyway), or pass force with a reason", n, l.Status)
+					}
+					h.Log(map[string]any{"kind": "god-manage", "op": "restart-forced", "agent": n, "status": l.Status, "reason": hive.Clean(reason, 200)})
 				}
 				logged("restart", n)
 				if office.Recycle(h, n) == nil {

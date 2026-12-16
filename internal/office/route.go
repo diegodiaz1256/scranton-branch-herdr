@@ -372,6 +372,7 @@ func wake(c *herdr.Client, h *hive.Hive, name, pane string, pending []hive.Messa
 	}
 	ClearDraftWait(h, name)
 	h.MarkSeen(name, "nudged", fresh)
+	expectNudge(h, name, pane) // nudgecheck.go: its Enter may be lost
 	return true, nil
 }
 

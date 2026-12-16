@@ -21,7 +21,8 @@ type fakeHerdr struct {
 	mu      sync.Mutex
 	status  map[string]string
 	prompts map[string][]string
-	calls   []string // "method target" of every other request
+	calls   []string          // "method target" of every other request
+	screen  map[string]string // pane id: what pane.read returns
 }
 
 func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerdr) {
@@ -32,7 +33,7 @@ func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerd
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	f := &fakeHerdr{status: status, prompts: map[string][]string{}}
+	f := &fakeHerdr{status: status, prompts: map[string][]string{}, screen: map[string]string{}}
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -66,6 +67,12 @@ func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerd
 					if st, ok := f.status[n]; ok {
 						res = map[string]any{"agent": map[string]any{"name": n, "agent_status": st, "pane_id": "p-" + n}}
 					}
+				case "pane.read":
+					p, _ := req.Params["pane_id"].(string)
+					res = map[string]any{"read": map[string]any{"text": f.screen[p]}}
+				case "pane.send_keys":
+					p, _ := req.Params["pane_id"].(string)
+					f.calls = append(f.calls, "pane.send_keys "+p)
 				case "pane.close":
 					p, _ := req.Params["pane_id"].(string)
 					f.calls = append(f.calls, "pane.close "+p)
