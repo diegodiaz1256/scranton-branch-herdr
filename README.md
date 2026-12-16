@@ -124,6 +124,7 @@ sb memory status                         # which mode, and why
 sb connectors catalog                    # presets: GitHub, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
 sb connectors add github --preset github --agent jim   # asks for the token (or --set KEY=op://…)
 sb office list | open <name> | close     # offices of this herdr session
+sb office tabs [own|ask|close|keep]  # open offices apart (default) or in your workspace
 sb office rename <old> <new> [--close]   # rename a closed office
 sb merge kim --squash --test "go test ./..." # land a worktree branch (or --pr: gh)
 sb fire jim [--remove-worktree [--force]] # close its pane, archive its folder
@@ -359,6 +360,20 @@ office.
   or Cancel (Esc). The picker marks running offices `● running`; `c` there
   closes the selected one. `sb office open <name>` keeps the others running;
   `--close-others` closes them first.
+- **Where an office opens.** By default each office opens in a clean
+  workspace of its own (its own workspace again when herdr still has it and
+  holds only its tabs), never in the one you are in, so shells and old tabs
+  are not mixed with its agents and several offices stay open side by side.
+  `sb office tabs ask|close|keep` (or `sb office open <name> --tabs ...`)
+  opens it in your workspace instead and decides what happens to the tabs
+  open there: `ask` lists them in the Offices dialog (idle shell or what
+  runs; closing a running one kills it) and offers Own workspace, Close them,
+  Keep them and "remember this choice"; `close` closes them; `keep` leaves
+  them. `sb office tabs own` goes back to the default, `sb office tabs`
+  shows it. The tab you run sb in, the tabs of open offices and sb's own
+  panes are never closed, and nothing closes unless you chose `close` (or
+  answered Close): without a screen to ask on (plain CLI, phone, startup),
+  `ask` keeps the tabs and prints how many.
 - herdr agent names are unique per server, so an agent of an office other
   than `default` runs in herdr as `<office>_<name>` (for example `acme_god`;
   a name longer than herdr's 32 characters ends in a short hash). You, the

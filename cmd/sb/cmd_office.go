@@ -24,7 +24,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -55,6 +55,7 @@ func cmdOffice(args []string) error {
 		ws := fs.String("workspace", os.Getenv("HERDR_WORKSPACE_ID"), "herdr workspace to bind it to")
 		noGod := fs.Bool("no-orchestrator", false, "open it without starting its orchestrator")
 		closeOthers := fs.Bool("close-others", false, "close the offices that run now (by default they keep running)")
+		tabs := fs.String("tabs", "", "own (a workspace of its own, the default) | ask | close | keep: where it opens and what happens to the tabs open there")
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 			return fmt.Errorf("usage: sb office %s <name> [--project DIR]", sub)
 		}
@@ -79,12 +80,14 @@ func cmdOffice(args []string) error {
 				fmt.Printf("office %s closed\n", live)
 			}
 		}
-		h, msg, err := openOffice(c, name, *project, *ws, !*noGod)
+		h, msg, err := openOffice(c, name, *project, *ws, !*noGod, *tabs)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("office %s open (%s): %s\n", name, h.Root, msg)
 		return nil
+	case "tabs":
+		return cmdOfficeTabs(args)
 	case "settings":
 		return cmdOfficeSettings(args) // cmd_rolemodels.go
 	case "rename":
@@ -134,7 +137,7 @@ func cmdOffice(args []string) error {
 
 // openOffice creates the office if needed, binds the workspace, marks it
 // open in this herdr server and (god) starts or resumes its orchestrator.
-func openOffice(c *herdr.Client, name, project, ws string, god bool) (*hive.Hive, string, error) {
+func openOffice(c *herdr.Client, name, project, ws string, god bool, tabs string) (*hive.Hive, string, error) {
 	s := office.Session(c)
 	if !hive.NameRe.MatchString(name) {
 		return nil, "", errors.New("office name must match [a-z][a-z0-9_-]{0,31}")
@@ -158,17 +161,51 @@ func openOffice(c *herdr.Client, name, project, ws string, god bool) (*hive.Hive
 	} else if h, err = hive.CreateOffice(s, name, project); err != nil {
 		return nil, "", err
 	}
-	// Its own workspace when another open office lives in the caller's.
-	if ws, err = office.OpenWorkspace(c, h, ws); err != nil {
+	// A clean workspace of its own by default; with --tabs ask|close|keep the
+	// caller's, and then what happens to the tabs open there is the human's
+	// choice (never closed unless it says close).
+	mode, err := resolveTabsMode(tabs)
+	if err != nil {
+		return nil, "", err
+	}
+	caller := os.Getenv("HERDR_PANE_ID")
+	if ws, err = office.OpenWorkspace(c, h, ws, mode, caller); err != nil {
 		return nil, "", err
 	}
 	office.BindOffice(c, h, ws)
 	office.Activate(c, h)
-	if !god {
-		return h, "orchestrator not started", nil
+	var stray []office.StrayTab
+	target := ""
+	if mode != office.TabsOwn {
+		if target = office.TargetWorkspace(c, h, ws); target != "" {
+			stray, _ = office.StrayTabs(c, target, caller, h)
+		}
 	}
-	msg, err := startOrchestrator(c, h, ws)
+	msg, err := "orchestrator not started", error(nil)
+	if god {
+		msg, err = startOrchestrator(c, h, ws)
+	}
+	// Closed after the start, so the workspace never runs out of tabs.
+	switch {
+	case len(stray) == 0:
+	case mode == office.TabsClose:
+		msg += fmt.Sprintf("; closed %d other tab(s)", office.CloseStray(c, target, stray))
+	case mode == office.TabsAsk:
+		msg += fmt.Sprintf("; %d other tab(s) in this workspace kept: --tabs close closes them, --tabs own opens offices in a workspace of their own", len(stray))
+	}
 	return h, msg, err
+}
+
+// resolveTabsMode: the --tabs flag, else the saved choice.
+func resolveTabsMode(flag string) (string, error) {
+	m, err := office.ParseTabsMode(flag)
+	if err != nil {
+		return "", err
+	}
+	if m == "" {
+		m = office.OpenTabsPref()
+	}
+	return m, nil
 }
 
 // startOrchestrator starts or resumes the office's god; a short note.
@@ -306,7 +343,7 @@ func officePicker(c *herdr.Client, in *bufio.Reader, ws, cwd, then string) bool 
 		}
 	}
 	fmt.Printf("opening %s…\n", name)
-	h, msg, err := openOffice(c, name, project, ws, true)
+	h, msg, err := openOffice(c, name, project, ws, true, "")
 	if err != nil {
 		fmt.Println(err)
 		pause(in)
@@ -389,4 +426,23 @@ func renameOffice(c *herdr.Client, from, to string, closeIt bool) (string, error
 		b.WriteString("\nwarning: " + w)
 	}
 	return b.String(), nil
+}
+
+// cmdOfficeTabs shows or sets where offices open: own (a clean workspace of
+// their own, the default) or in the caller's (ask | close | keep: what to do
+// with the tabs open there).
+func cmdOfficeTabs(args []string) error {
+	if len(args) == 0 {
+		fmt.Println(office.OpenTabsPref())
+		return nil
+	}
+	m, err := office.ParseTabsMode(args[0])
+	if err != nil || m == "" {
+		return fmt.Errorf("usage: sb office tabs [own|ask|close|keep]: own opens each office in a workspace of its own; ask, close and keep open it in your workspace and ask, close or keep the tabs open there")
+	}
+	if err := office.SetOpenTabsPref(m); err != nil {
+		return err
+	}
+	fmt.Println("offices open with tabs=" + m)
+	return nil
 }

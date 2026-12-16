@@ -266,8 +266,7 @@ func (m *tuiModel) switchFrom(name string) string {
 func (m *tuiModel) askOpenOffice(name, project string, god bool) tea.Cmd {
 	live := m.switchFrom(name)
 	if live == "" {
-		m.modal = nil
-		return m.soloBusy(m.openOfficeCmd("", name, project, god))
+		return m.openChecked("", name, project, god)
 	}
 	m.modal = newSwitchOffice(live, name, project, god)
 	return nil
@@ -278,8 +277,8 @@ func (m *tuiModel) askOpenOffice(name, project string, god bool) tea.Cmd {
 // goes back to the list.
 func newSwitchOffice(live, name, project string, god bool) *modal {
 	cl, cn := hive.Clean(live, 32), hive.Clean(name, 32)
-	keep := func(m *tuiModel) tea.Cmd { m.modal = nil; return m.soloBusy(m.openOfficeCmd("", name, project, god)) }
-	closeIt := func(m *tuiModel) tea.Cmd { m.modal = nil; return m.soloBusy(m.openOfficeCmd(live, name, project, god)) }
+	keep := func(m *tuiModel) tea.Cmd { return m.openChecked("", name, project, god) }
+	closeIt := func(m *tuiModel) tea.Cmd { return m.openChecked(live, name, project, god) }
 	md := &modal{kind: mCustom, title: "Open " + cn, wide: 90, tag: "switch-office"}
 	md.body = func(m *tuiModel, cw, room int) ([]string, []bz) {
 		var body []string
@@ -321,7 +320,7 @@ func newSwitchOffice(live, name, project string, god bool) *modal {
 	return md
 }
 
-func (m *tuiModel) openOfficeCmd(closing, name, project string, god bool) tea.Cmd {
+func (m *tuiModel) openOfficeCmd(closing, name, project string, god bool, tabs string) tea.Cmd {
 	if m.h != nil && m.h.Name() == name && m.off.isRunning(name) && project == "" && !m.solo {
 		m.status = name + " is the office shown"
 		return nil
@@ -333,7 +332,7 @@ func (m *tuiModel) openOfficeCmd(closing, name, project string, god bool) tea.Cm
 	if closing != "" {
 		m.status = "closing " + closing + ", " + m.status
 	}
-	s, j := office.Session(m.c), job{Do: "open", Closing: closing, Name: name, Project: project, WS: m.ctx.WorkspaceID, God: god, Focus: m.solo && (m.then == "" || m.then == "open")}
+	s, j := office.Session(m.c), job{Do: "open", Closing: closing, Name: name, Project: project, WS: m.ctx.WorkspaceID, God: god, Tabs: tabs, Focus: m.solo && (m.then == "" || m.then == "open")}
 	return m.jobs.track(func() tea.Msg {
 		text, err := j.detached()
 		msg := officeMsg{text: text, err: err}

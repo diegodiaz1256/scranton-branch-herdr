@@ -595,6 +595,21 @@ Límites: el gateway protege el canal con el modelo, no la red del shell ni los
 conectores; la detección no inventa nombres que no estén en el diccionario;
 `tasks.json` y `board.md` son compartidos y no se filtran.
 
+## Dónde se abre una oficina
+
+Por defecto cada oficina se abre en un workspace limpio, solo para ella (el
+suyo de antes si herdr aún lo tiene y solo contiene sus pestañas), nunca en
+el que estás: así no se mezclan shells ni pestañas viejas con sus agentes y
+varias oficinas pueden estar abiertas a la vez. `sb office tabs ask|close|keep`
+(o `sb office open <nombre> --tabs ...`) la abre en tu workspace y decide qué
+pasa con las pestañas que hay: `ask` las lista en el diálogo (shell en reposo
+o lo que ejecutan; cerrar una que ejecuta algo la mata) y ofrece Workspace
+propio, Cerrarlas, Conservarlas y recordar la elección; `close` las cierra;
+`keep` las deja. `sb office tabs own` vuelve al valor por defecto y
+`sb office tabs` lo muestra. Tu pestaña, las de oficinas abiertas y los
+paneles de sb nunca se cierran; sin pantalla donde preguntar (CLI, móvil,
+arranque), `ask` conserva las pestañas y avisa de cuántas hay.
+
 ## Cambiar el nombre de una oficina
 
 ```sh

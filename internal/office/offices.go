@@ -48,9 +48,11 @@ func BindOffice(c *herdr.Client, h *hive.Hive, ws string) {
 }
 
 // officeWorkspace picks the workspace a new agent pane opens in: the one
-// asked for, else the office's own (if herdr still has it), else the
-// caller's, else the first one; never one another open office lives in.
-// "" when there is none.
+// asked for, else the office's own (if herdr still has it and no other open
+// office took it). "" when there is none: the hire then creates one named
+// after the office. It never falls back to the caller's workspace or to
+// "the first one": agents land in the caller's workspace only when the
+// human asked for that (open_tabs ask|close|keep passes it as want).
 func officeWorkspace(c *herdr.Client, h *hive.Hive, want string) string {
 	list, err := c.Workspaces()
 	// A workspace remembered from before a herdr restart may be gone: only
@@ -60,12 +62,6 @@ func officeWorkspace(c *herdr.Client, h *hive.Hive, want string) string {
 	}
 	if ws := h.Office().Workspace; ws != "" && slices.Contains(list, ws) && !otherOfficeIn(c, h, ws) {
 		return ws
-	}
-	// Not a workspace another open office lives in: the hire makes one.
-	for _, ws := range append([]string{os.Getenv("HERDR_WORKSPACE_ID")}, list...) {
-		if ws != "" && slices.Contains(list, ws) && !otherOfficeIn(c, h, ws) {
-			return ws
-		}
 	}
 	return ""
 }
@@ -77,25 +73,32 @@ func otherOfficeIn(c *herdr.Client, h *hive.Hive, ws string) bool {
 	return n != "" && n != h.Name() && hive.IsOpen(s, n, c.ServerID())
 }
 
-// OpenWorkspace is the workspace h's office opens in: the caller's, unless
-// another open office lives there (offices run side by side, each in
-// workspaces of its own); then the office's own, if herdr still has it and
-// no other open office took it; else a new workspace named after it.
-func OpenWorkspace(c *herdr.Client, h *hive.Hive, caller string) (string, error) {
+// OpenWorkspace is the workspace h's office opens in. By default (mode
+// own) a clean one: the office's own, when herdr still has it, no other open
+// office took it and it holds nothing but this office's tabs; else a new
+// workspace named after it. Never the caller's, so the office is clean and
+// several can stay open side by side. With mode ask, close or keep the
+// human wants it where they are (caller is its workspace, callerPane its pane): the caller's workspace, unless another open
+// office lives there (then it is own).
+func OpenWorkspace(c *herdr.Client, h *hive.Hive, caller, mode, callerPane string) (string, error) {
 	s, srv := Session(c), c.ServerID()
 	taken := func(ws string) bool { return otherOfficeIn(c, h, ws) }
-	if caller != "" && !taken(caller) {
-		return caller, nil
-	}
-	if caller == "" && !slices.ContainsFunc(hive.OpenOffices(s, srv), func(n string) bool { return n != h.Name() }) {
-		return "", nil // alone: the hire picks one as before
+	if mode != TabsOwn && mode != "" {
+		if caller != "" && !taken(caller) {
+			return caller, nil
+		}
+		if caller == "" && !slices.ContainsFunc(hive.OpenOffices(s, srv), func(n string) bool { return n != h.Name() }) {
+			return "", nil // alone: the hire picks the office's own, or makes one
+		}
 	}
 	list, err := c.Workspaces()
 	if err != nil {
 		return "", err
 	}
-	if own := h.Office().Workspace; own != "" && own != caller && slices.Contains(list, own) && !taken(own) {
-		return own, nil
+	if own := h.Office().Workspace; own != "" && slices.Contains(list, own) && !taken(own) {
+		if stray, err := StrayTabs(c, own, callerPane, h); err == nil && len(stray) == 0 {
+			return own, nil
+		}
 	}
 	cwd := h.Office().Project
 	if st, err := os.Stat(cwd); cwd == "" || err != nil || !st.IsDir() {

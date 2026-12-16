@@ -31,8 +31,9 @@ type job struct {
 	Project string
 	WS      string
 	God     bool
-	Focus   bool // open: go to its orchestrator's pane
-	Close   bool // rename: close the office first
+	Focus   bool   // open: go to its orchestrator's pane
+	Tabs    string // open: own | ask | close | keep ("": the saved choice)
+	Close   bool   // rename: close the office first
 	// close, stop-all: closing time first (Graceful), or never (Now); by
 	// default the office's graceful_close says. closing-time: a graceful
 	// close.
@@ -102,7 +103,7 @@ func (j job) run(c *herdr.Client) (string, error) {
 				return "", fmt.Errorf("office not opened: close %s: %w", j.Closing, err)
 			}
 		}
-		h, msg, err := openOffice(c, j.Name, j.Project, j.WS, j.God)
+		h, msg, err := openOffice(c, j.Name, j.Project, j.WS, j.God, j.Tabs)
 		switch {
 		case h == nil:
 			return "", fmt.Errorf("office not opened: %w", err)
