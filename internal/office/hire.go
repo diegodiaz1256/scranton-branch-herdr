@@ -650,7 +650,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Hide:          append([]string{secrets, DockerDesktopWSLDir}, herdrDirs...),
 			HideFiles:     existing(append(hiddenFiles, realSSHAgent()...)),
 			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
-			DenySockets:   RealDockerSockets(),
+			DenySockets:   DeniedDockerSockets(),
 		}
 		// npx and uvx (most stdio connectors) write their caches under the
 		// home folder, read-only in here: they get the agent's own. Not the

@@ -52,7 +52,7 @@ func (s *dockerProxyServer) ensure(mode string) string {
 		return ""
 	}
 	_ = os.Chmod(sock, 0o600)
-	p := connect.NewDockerProxy(s.h, s.name, office.UserDockerHost())
+	p := connect.NewDockerProxy(s.h, s.name, office.UserDockerHost)
 	p.Peer = connect.PeerUnder(s.cli)
 	go p.Serve(ln)
 	s.ln = ln
@@ -192,7 +192,7 @@ func cmdAccessDocker(h *hive.Hive, args []string) error {
 
 // dockerPrune removes what agent made through the office, and says so.
 func dockerPrune(h *hive.Hive, agent string, out interface{ Write([]byte) (int, error) }) error {
-	done, err := connect.DockerPrune(connect.DockerDialer(office.UserDockerHost()), h.Name(), agent)
+	done, err := connect.DockerPrune(connect.DockerDialerFrom(office.UserDockerHost), h.Name(), agent)
 	h.Log(map[string]any{"kind": "docker-prune", "agent": agent, "removed": done, "error": errText(err)})
 	fmt.Fprintf(out, "%s's Docker objects removed: %s\n", agent, pruneText(done))
 	return err

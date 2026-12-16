@@ -218,6 +218,34 @@ func RealDockerSockets() []string {
 	return uniq(out)
 }
 
+// DeniedDockerSockets are the sockets a sandbox refuses a connect to by
+// path (macOS): every candidate, there or not yet, so a daemon started
+// after the agent is refused too.
+func DeniedDockerSockets() []string {
+	return uniq(append(dockerSocketCandidates(), RealDockerSockets()...))
+}
+
+// UnhiddenDockerSockets are the daemon sockets there now that a bwrap
+// command line (an agent's Wrap) does not hide: a daemon started after the
+// agent. Its supervisor starts it again, sandboxed anew.
+func UnhiddenDockerSockets(wrap []string) []string {
+	in := map[string]bool{}
+	for _, a := range wrap {
+		in[a] = true
+	}
+	var out []string
+	for _, p := range dockerSocketCandidates() {
+		if _, err := os.Lstat(p); err != nil || in[p] {
+			continue
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil && in[r] {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // DockerDesktopWSLDir: Docker Desktop's sockets shared with WSL distros.
 const DockerDesktopWSLDir = "/mnt/wsl/docker-desktop/shared-sockets"
 

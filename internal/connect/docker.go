@@ -74,13 +74,14 @@ type DockerProxy struct {
 
 // NewDockerProxy wires a proxy to the office: the agent's mode and scope,
 // the office's settings, approvals (the Secrets view) and log; upstream is
-// the human's daemon (unix:///path or tcp://host:port).
-func NewDockerProxy(h *hive.Hive, agent, upstream string) *DockerProxy {
+// the human's daemon (unix:///path or tcp://host:port), asked again at each
+// connection: a daemon started after the agent is found.
+func NewDockerProxy(h *hive.Hive, agent string, upstream func() string) *DockerProxy {
 	p := &DockerProxy{
 		Agent:    agent,
 		Office:   h.Name(),
 		Mode:     func() string { return office.DockerMode(h, agent) },
-		Upstream: DockerDialer(upstream),
+		Upstream: DockerDialerFrom(upstream),
 		Scope:    func() office.DockerScope { return office.DockerScopeOf(h, agent) },
 		Settings: func() office.DockerSettings { return office.LoadAccess(h).Docker },
 		Log:      func(rec map[string]any) { h.Log(rec) },
@@ -118,10 +119,17 @@ func NewDockerProxy(h *hive.Hive, agent, upstream string) *DockerProxy {
 
 // DockerDialer dials a DOCKER_HOST value (unix:// or tcp:// without TLS).
 func DockerDialer(host string) func() (net.Conn, error) {
+	return DockerDialerFrom(func() string { return host })
+}
+
+// DockerDialerFrom dials the DOCKER_HOST value host gives at each call:
+// the daemon may start (or move) while the agent runs.
+func DockerDialerFrom(hostOf func() string) func() (net.Conn, error) {
 	return func() (net.Conn, error) {
+		host := hostOf()
 		switch {
 		case host == "":
-			return nil, errors.New("no Docker daemon where the office runs")
+			return nil, errors.New("no Docker daemon where the office runs (start it, then try again)")
 		case strings.HasPrefix(host, "unix://"):
 			return net.DialTimeout("unix", strings.TrimPrefix(host, "unix://"), 3*time.Second)
 		case strings.HasPrefix(host, "tcp://"):

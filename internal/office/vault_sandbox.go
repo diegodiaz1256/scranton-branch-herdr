@@ -68,7 +68,7 @@ func RunnerSandbox(h *hive.Hive, agent string) (RunnerPlace, error) {
 		Home:        home,
 		Hide:        append([]string{filepath.Dir(SecretsDir(h)), DockerDesktopWSLDir}, herdrDirs...),
 		HideFiles:   existing(hiddenFiles),
-		DenySockets: RealDockerSockets(),
+		DenySockets: DeniedDockerSockets(),
 	}
 	switch k {
 	case sandbox.Bwrap:

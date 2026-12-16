@@ -718,7 +718,7 @@ func TestDockerApproveThroughOffice(t *testing.T) {
 	h := testHive(t)
 	DockerAskWait = 300 * time.Millisecond
 	defer func() { DockerAskWait = 90 * time.Second }()
-	p := NewDockerProxy(h, "jim", "")
+	p := NewDockerProxy(h, "jim", func() string { return "" })
 	save := func(mode string) {
 		a := office.LoadAccess(h)
 		a.Docker.Approval = mode
@@ -936,4 +936,31 @@ func TestNormalizeImage(t *testing.T) {
 	if !ImageMatches([]string{"python:*"}, "docker.io/library/python:3.12") || ImageMatches([]string{"python:*"}, "evil/python:1") {
 		t.Fatal("glob")
 	}
+}
+
+// The daemon is asked for at each connection: one started after the agent
+// (Docker Desktop still starting) is reached without restarting it.
+func TestDockerDialerLateDaemon(t *testing.T) {
+	host := ""
+	dial := DockerDialerFrom(func() string { return host })
+	if _, err := dial(); err == nil {
+		t.Fatal("dialed with no daemon")
+	}
+	sd, err := os.MkdirTemp("/tmp", "sbdd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sd)
+	sock := filepath.Join(sd, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	host = "unix://" + sock
+	c, err := dial()
+	if err != nil {
+		t.Fatal("the late daemon is not reached:", err)
+	}
+	c.Close()
 }

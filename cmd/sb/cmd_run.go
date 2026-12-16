@@ -123,6 +123,32 @@ func cmdRun(args []string) error {
 			}
 		}
 	}()
+	// A Docker daemon started after the CLI: its socket was not there to
+	// hide (bwrap), and the sandbox would reach it. The CLI starts again,
+	// resumed, sandboxed anew; the human is told.
+	var wrapNow atomic.Pointer[[]string]
+	if runtime.GOOS == "linux" {
+		go func() {
+			acted := "" // once per set of sockets: a start that could not hide them does not loop
+			for range time.Tick(dockerWatchEvery) {
+				w, p := wrapNow.Load(), cur.Load()
+				if w == nil || p == nil {
+					continue
+				}
+				u := office.UnhiddenDockerSockets(*w)
+				if len(u) == 0 || strings.Join(u, "\n") == acted {
+					continue
+				}
+				if wrapNow.CompareAndSwap(w, nil) {
+					acted = strings.Join(u, "\n")
+					h.Log(map[string]any{"kind": "docker-socket-appeared", "agent": name, "sockets": u})
+					toast(c, "sb: "+name+" restarts", "A Docker daemon started after it: restarted (resumed) so its sandbox hides the daemon's socket.")
+					recycle.Store(true)
+					signalCLI(p, syscall.SIGTERM)
+				}
+			}
+		}()
+	}
 	// bwrap dies with the thread that started it (--die-with-parent).
 	runtime.LockOSThread()
 	var exits []time.Time
@@ -311,6 +337,11 @@ func cmdRun(args []string) error {
 			// herdr recognises it, and Ctrl-C reaches it, not us.
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Foreground: true, Ctty: 0}
 		}
+		wrapNow.Store(nil)
+		if len(spec.Wrap) > 0 && spec.Wrap[0] == "bwrap" {
+			w := spec.Wrap
+			wrapNow.Store(&w)
+		}
 		runErr := cmd.Start()
 		if runErr == nil {
 			cur.Store(cmd)
@@ -390,6 +421,10 @@ func secretWarning(name string, vars []string) (pane, title, body string) {
 	pane = "\r\n\x1b[33msb: " + name + " starts without " + list + ": the secret could not be read (vault locked, or the secret was removed). Fix it in Office: manage (Setup or Secrets), then r restarts it.\x1b[0m\r\n"
 	return pane, name + ": secret not available", list + " could not be read: it starts without. Check the office's secrets, then restart it."
 }
+
+// dockerWatchEvery: how often a supervisor looks for a Docker daemon
+// started after its CLI.
+const dockerWatchEvery = 3 * time.Second
 
 // signalCLI signals the running CLI's process group. Inside a sandbox the
 // CLI is bwrap's child, in its own group (cmdForeground): bwrap itself

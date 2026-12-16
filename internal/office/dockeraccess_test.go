@@ -55,6 +55,50 @@ func TestDockerSocketHidden(t *testing.T) {
 	}
 }
 
+// A daemon started after the agent: its socket was not there to hide, so
+// the supervisor sees it unhidden and starts the agent again, which hides it.
+func TestDockerSocketLateDaemon(t *testing.T) {
+	if _, err := SandboxFor("codex", false); err != nil {
+		t.Skip("no OS sandbox here: ", err)
+	}
+	h, proj := testHive(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SB_HOME", t.TempDir())
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	sd, err := os.MkdirTemp("/tmp", "sbds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sd)
+	sock := filepath.Join(sd, "docker.sock")
+	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	if !strings.Contains(strings.Join(DeniedDockerSockets(), " "), sock) {
+		t.Fatal("a socket not there yet is not denied by path")
+	}
+	opts := HireOpts{Name: "cody", Kind: "opencode", Cwd: proj, SbBin: "/opt/sb"}
+	pr, err := Prepare(h, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := UnhiddenDockerSockets(pr.Wrap); len(u) != 0 {
+		t.Fatal("no daemon yet, unhidden:", u)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if u := UnhiddenDockerSockets(pr.Wrap); strings.Join(u, " ") != sock {
+		t.Fatal("the late daemon's socket is not seen:", u)
+	}
+	if pr, err = Prepare(h, opts); err != nil {
+		t.Fatal(err)
+	}
+	if u := UnhiddenDockerSockets(pr.Wrap); len(u) != 0 {
+		t.Fatal("prepared again, still unhidden:", u)
+	}
+}
+
 func TestDockerScopeAndSettings(t *testing.T) {
 	h, proj := testHive(t)
 	t.Setenv("SB_HOME", t.TempDir())
