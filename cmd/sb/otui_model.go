@@ -1412,9 +1412,40 @@ func (m *tuiModel) openHire() {
 }
 
 // delivAction: Enter opens (viewer pane, or the system app for rich
-// files), o the system app, d the folder.
+// files), z the viewer full screen (its own tab), e an editor (VS Code),
+// o the system app, d the folder, y copies the text, p the path.
 func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
 	switch k {
+	case "z":
+		return m.run(func() statusMsg {
+			if err := openViewerTab(m.c, d.Path); err != nil {
+				return failed("open: " + err.Error() + " · " + d.Path)
+			}
+			return statusMsg{text: "opened " + d.Rel + " full screen, in its own tab (q closes it)"}
+		}), true
+	case "e":
+		return m.run(func() statusMsg { return statusMsg{text: openEditor(d.Path)} }), true
+	case "y":
+		return m.run(func() statusMsg {
+			b, err := readCapped(d.Path)
+			if err != nil {
+				return failed("copy: " + err.Error())
+			}
+			if strings.ContainsRune(string(b[:min(len(b), 4096)]), 0) {
+				return failed("not a text file: p copies its path")
+			}
+			if err := copyClipboard(string(b)); err != nil {
+				return failed("copy: " + err.Error())
+			}
+			return statusMsg{text: fmt.Sprintf("copied %s (%d bytes)", d.Rel, len(b))}
+		}), true
+	case "p":
+		return m.run(func() statusMsg {
+			if err := copyClipboard(d.Path); err != nil {
+				return failed("copy: " + err.Error())
+			}
+			return statusMsg{text: "copied the path: " + d.Path}
+		}), true
 	case "enter":
 		return m.run(func() statusMsg {
 			if isRich(d.Path) {
@@ -1569,7 +1600,8 @@ func helpText() []string {
 		"  / f               search title, who, status · filter by status (Esc clears)",
 		"",
 		"Deliverables",
-		"  Enter o d         open · open with the system's app · its folder",
+		"  Enter z e o d     open · full screen · in an editor (VS Code) · system app · its folder",
+		"  y p               copy its text · copy its path",
 		"  → Space           scroll the preview · ← back to the list",
 		"  / f F v           search path · filter by type · by folder · order (Esc clears)",
 		"  H                 its git history: ↑↓ a commit, Enter shows that version",
