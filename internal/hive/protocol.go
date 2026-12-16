@@ -60,7 +60,7 @@ var protocolDocs = []protocolDoc{
 			"- `cancelled` means the human stopped the task. Nobody works on a cancelled card: stop at once if it\n" +
 			"  was yours, don't move it out of `cancelled`, and keep it in tasks.json (it is history).\n" +
 			"- Deliverables for the human go in `research/<ticket>/` or `research/<yyyy-mm-dd>-<topic>/`: one main\n" +
-			"  document per folder; when you report, give its deliverable link (`http://sb.localhost/<office>/research/...`,\n" +
+			"  document per folder; when you report, give its deliverable link as a Markdown link (`[name](http://sb.localhost/<office>/research/...)`,\n" +
 			"  see your instructions): the human Ctrl+clicks it to open it in the Deliverables view."},
 	{"guardrails.md", "Sandbox and tool guard", "everyone", "a tool call was refused, or you need to write somewhere new",
 		"Every agent runs inside an OS sandbox (Claude Code's own sandbox, or bubblewrap / sandbox-exec around\n" +
@@ -221,7 +221,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request, temp_request (a temp for one job), archive_request, schedule, task_cancel (also replaces)", false: ", task_cancel"}[r.Orchestrator]+".",
 		"SECRETS: you never see the human's secrets (API keys, passwords, database URLs); never look for, print or ask for one. A command that needs one is a RUNNER: runner_list shows them, runner_run(name) runs one in your folder and returns its output with secrets masked as ***; if none fits, runner_propose(name, command, secrets_needed, why) and the human decides.",
 		"YOUR HIVE FOLDER: "+dir+" (memory.md is yours). Never write into another agent's folder. Protocol details, only if needed: "+filepath.Join(h.Root, "PROTOCOL.md")+".",
-		"DELIVERABLE LINKS: when you hand the human a file (in "+filepath.Join(h.Root, "research")+" or your hive folder), print its link, the path from "+h.Root+" after "+h.DeliverableURL("")+", e.g. "+h.DeliverableURL("research/2026-01-31-topic/report.md")+". A Ctrl+click on it opens the office's Deliverables view on that file.")
+		"DELIVERABLE LINKS: when you hand the human a file (in "+filepath.Join(h.Root, "research")+" or your hive folder), print its link, the path from "+h.Root+" after "+h.DeliverableURL("")+", as a Markdown link, e.g. [report.md]("+h.DeliverableURL("research/2026-01-31-topic/report.md")+") (your terminal shows it as a clickable link). A Ctrl+click on it opens the office's Deliverables view on that file, full screen.")
 	if fence != "" {
 		lines = append(lines, fence)
 	}

@@ -279,6 +279,10 @@ func cmdRun(args []string) error {
 		// Not the human's whole shell (cleanenv.go): the system, its engine's
 		// login, and what follows.
 		cmd.Env = office.CleanEnv(os.Environ(), spec.Kind)
+		// Links as terminal hyperlinks (OSC 8): herdr hands a Ctrl+click on
+		// one to sb's link handler. A plain URL the outer terminal (Windows
+		// Terminal) takes for itself and gives the browser.
+		cmd.Env = append(cmd.Env, "FORCE_HYPERLINK=1")
 		for k, v := range spec.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
