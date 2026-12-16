@@ -169,11 +169,12 @@ func (m *tuiModel) delivs() []deliverable {
 			continue
 		}
 		if q != "" {
+			// The path, or else the text of the file (cached by time).
 			hay, ok := strings.ToLower(d.Rel), true
 			for _, w := range strings.Fields(q) {
 				ok = ok && strings.Contains(hay, w)
 			}
-			if !ok {
+			if !ok && !m.delivContentHas(d, strings.Fields(q)) {
 				continue
 			}
 		}
@@ -370,6 +371,9 @@ func (m *tuiModel) delivSearchLine(x0, y0, w int) string {
 	right := ""
 	if len(f) > 0 {
 		right = "  " + hive.Clean(strings.Join(f, " · "), 60)
+	}
+	if strings.TrimSpace(m.vf.delivIn.Value()) != "" {
+		right += "  ¶ in the text"
 	}
 	m.vf.delivIn.Width = max(w-vw(right)-4, 6)
 	m.z.add(x0, y0, w, 1, "fin:delivs")

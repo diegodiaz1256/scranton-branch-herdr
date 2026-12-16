@@ -118,13 +118,16 @@ func imagePreview(path string, w, h int) []string {
 	return out
 }
 
-func readCapped(path string) ([]byte, error) {
+func readCapped(path string) ([]byte, error) { return readCappedN(path, previewMaxBytes) }
+
+// readCappedN reads at most max bytes of a file.
+func readCappedN(path string, max int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b := make([]byte, previewMaxBytes)
+	b := make([]byte, max)
 	n, err := f.Read(b)
 	if n == 0 && err != nil {
 		return nil, err

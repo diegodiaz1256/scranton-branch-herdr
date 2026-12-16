@@ -1107,7 +1107,11 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 	for i := top; i < min(top+room, len(ds)); i++ {
 		d := ds[i]
 		meta := fit(strings.TrimSuffix(since(d.ModTime, m.clock), " ago"), 5) + fit(humanSize(d.Size), 7)
-		line := "  " + stFaint.Render(meta) + clipLeft(hive.Clean(d.Rel, 400), cw-14)
+		lead := "  "
+		if searching && m.delivContentOnly(d) {
+			lead = stGold.Render("¶ ") // found by its text, not its path
+		}
+		line := lead + stFaint.Render(meta) + clipLeft(hive.Clean(d.Rel, 400), cw-14)
 		if i == sel {
 			line = selLine(line, cw)
 		}
@@ -1144,15 +1148,34 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 		return m.histPanel(d, x0, y0, w, h)
 	}
 	cw := w - 4
-	btns, zs := flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"o", "System app", "dbtn:o", false}, {"d", "Folder", "dbtn:d", false}, {"H", "History", "dbtn:H", false}}, cw)
+	btns, zs := flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"o", "System app", "dbtn:o", false}, {"d", "Folder", "dbtn:d", false}, {"H", "History", "dbtn:H", false}, {"A", "Ask", "dbtn:A", false}}, cw)
 
 	head := humanSize(d.Size) + " · " + since(d.ModTime, m.clock) + " · "
 	body := []string{stDim.Render(head + clipLeft(hive.Clean(tilde(d.Path), 400), cw-vw(head))), ""}
+	if q := strings.TrimSpace(m.vf.delivIn.Value()); q != "" {
+		body[1] = stFaint.Render(clip(m.delivMatchNote(d), cw))
+	} else if n := len(m.dv.comments[d.Path]); n > 0 {
+		body[1] = stGold.Render(fmt.Sprintf("✎ %d comment(s) waiting: R sends them to %s", n, m.delivAuthor(d)))
+	}
 	room := max(h-2-len(btns)-1-len(body), 1)
-	lines := m.filePreview(d, cw, room)
+	gut := 0
+	if m.delivCommentable(d) {
+		gut = 2 // the cursor and comment marks
+	}
+	lines := m.filePreview(d, cw-gut, room)
+	m.delivSync(d, lines)
+	m.delivJump(d, lines)
 	m.prevMax = max(len(lines)-room, 0)
+	if m.dv.follow && m.prevOpen {
+		m.dv.follow = false
+		m.prevTop = clampInt(m.prevTop, m.dv.cur-room+1, m.dv.cur)
+	}
 	top := clampInt(m.prevTop, 0, m.prevMax)
 	for i := top; i < min(top+room, len(lines)); i++ {
+		if gut > 0 {
+			body = append(body, m.delivGutter(d, i)+lines[i])
+			continue
+		}
 		body = append(body, lines[i])
 	}
 	for len(body) < room+2 {
@@ -1163,6 +1186,9 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 		how := "→ or the wheel scrolls"
 		if m.prevOpen {
 			how = "↑↓ PgDn scroll · ← back"
+			if m.dv.ok {
+				how = "↑↓ line · space mark · c comment · R send · ← back"
+			}
 		}
 		rule = fmt.Sprintf("── %d–%d of %d · %s ", top+1, min(top+room, len(lines)), len(lines), how)
 	}

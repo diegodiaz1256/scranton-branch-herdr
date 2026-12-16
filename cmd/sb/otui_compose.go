@@ -33,6 +33,7 @@ func (m *tuiModel) openMessage(name, text string) {
 		return m.chat(name, v[0])
 	})
 	m.modal.ok = "Send"
+	m.modal.mentions = true
 }
 
 // chat sends a chat turn. From a popup the human goes where the answer
@@ -132,6 +133,7 @@ func (m *tuiModel) openCompose(to string) {
 		})
 	})
 	m.modal.ok = "Send"
+	m.modal.mentions = true
 	m.modal.focusField(2)
 	if to == "" {
 		m.modal.focusField(0)
