@@ -7,6 +7,7 @@ type Entity struct {
 	Start, End int    // byte offsets in the scanned text
 	Value      string
 	Canon      string // the dictionary term it stands for ("" : the value itself)
+	Rule       string // what found it: a built-in detector, a regex, the dictionary, the internal domains
 }
 
 // Scan lists what the engine detects, whatever the actions say about it
@@ -14,7 +15,7 @@ type Entity struct {
 func (e *Engine) Scan(text string) []Entity {
 	var out []Entity
 	for _, m := range e.detect(text) {
-		out = append(out, Entity{Type: m.entity, Start: m.start, End: m.end, Value: text[m.start:m.end], Canon: m.canon})
+		out = append(out, Entity{Type: m.entity, Start: m.start, End: m.end, Value: text[m.start:m.end], Canon: m.canon, Rule: m.rule})
 	}
 	return out
 }

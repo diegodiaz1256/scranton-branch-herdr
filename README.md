@@ -1487,7 +1487,7 @@ start unless the gateway does, and if the gateway dies the CLI's requests fail
   DNI/NIE (letter check), US SSN, IPv4/IPv6, API keys and tokens, private
   keys, the vault's secret values, titled person names, your dictionary
   (customers, projects, people, terms with aliases) and regexes. Per entity the
-  level picks: **pseudonymize** (stable `«PERSON_3»`, reversible), **mask**
+  level picks: **pseudonymize** (stable `«PERSON_n»`, reversible), **mask**
   (`[REDACTED:email]`), **generalize** (`10.1.2.x`, `<user>@acme.com`, last 4
   digits), **block** (the request is refused with a clear error) or allow.
   Tool schemas, ids, model names and signatures are never touched.
@@ -1501,6 +1501,38 @@ start unless the gateway does, and if the gateway dies the CLI's requests fail
   folder (0600), never in a file an agent can read.
 - **Audit**: counts per entity and per request, never values
   (`sb policy audit`, `sb policy gateway`).
+- **New rules at once**: a running gateway loads a changed policy (its
+  dictionary, regexes, actions, internal domains) and new vault values before
+  its next request, and every few seconds when idle, keeping its mapping:
+  a value keeps its placeholder. The agent's level stays the one it started
+  with until it restarts. `sb policy import` names the gateways that reload;
+  `sb policy gateway` shows the policy version each has loaded (and an error
+  if new rules would not load: it keeps the old ones).
+- **Example placeholders**: sb's own texts write examples as `«PERSON_n»`,
+  a shape no gateway restores. Placeholders a level's `prompt` or
+  `description` cites literally (`«PERSON_3»`) are reserved: no value is ever
+  given them, so an agent that copies the example never gets a real value
+  back in its place. `sb policy import` warns about them, and about an agent
+  whose mapping already gave one to a real value.
+- **Internal hosts and URLs**: list the company's domains and hosts under
+  them become placeholders that say what kind of server they are:
+
+  ```yaml
+  dictionary:
+    internal_domains: [corp.example, corp.internal]
+    host_kinds:                       # before the built-in table; first match wins
+      - {match: "forge|scm", entity: gitlab_host}
+    host_keep_path: true              # https://«GITLAB_HOST_1»/group/project/-/merge_requests/92
+  ```
+
+  The kind comes from the name before the internal domain, matched as whole
+  parts (`ci-01`, `pg-main.eu`): the policy's `host_kinds`, then the built-in
+  table (gitlab, github, git, atlassian for jira/confluence/wiki, registry,
+  ci, monitoring, auth, db, cluster, mail, api), else `host`
+  (`«HOST_1»`). Without `host_keep_path` a whole URL is one placeholder
+  (`«GITLAB_URL_1»`). An action for `host` in `gateway.actions` applies to
+  every kind; one for `gitlab_host` to that kind; `gateway.allow` keeps a
+  host. `sb policy explain TEXT` shows the rule that found each span.
 - **Refused rather than bypassed**: at a level that requires the gateway, an
   engine other than claude/codex/opencode/pi is refused; a non-Claude engine
   needs an OpenAI-compatible API with `OPENAI_API_KEY` (a login-based session

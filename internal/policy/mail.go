@@ -175,7 +175,7 @@ func judge(h *hive.Hive, m hive.Message, to string) (hive.Message, bool) {
 		out := m
 		out.Subject, out.Body = ps[0], ps[1]
 		if r.Total() > 0 {
-			out.Body += fmt.Sprintf("\n\n[policy: %d sensitive value(s) in this message are placeholders such as «MAIL-EMAIL_1»: it came from a %s zone. Use them as they are; the office puts the real value back for whoever is cleared for it]", r.Total(), fromLv)
+			out.Body += fmt.Sprintf("\n\n[policy: %d sensitive value(s) in this message are placeholders such as «MAIL-EMAIL_n»: it came from a %s zone. Use them as they are; the office puts the real value back for whoever is cleared for it]", r.Total(), fromLv)
 		}
 		return out, true
 	}

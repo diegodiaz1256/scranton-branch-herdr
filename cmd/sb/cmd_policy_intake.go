@@ -155,7 +155,7 @@ func renderExplain(x *policy.Explanation, to string) string {
 	} else {
 		fmt.Fprintf(&b, "Found %d sensitive value(s):\n", len(x.Entities))
 		for _, e := range x.Entities {
-			fmt.Fprintf(&b, "  %-12s %q  at %d-%d\n", e.Type, e.Value, e.Start, e.End)
+			fmt.Fprintf(&b, "  %-12s %q  at %d-%d  ← %s\n", e.Type, e.Value, e.Start, e.End, e.Rule)
 		}
 	}
 	for _, l := range x.Levels {

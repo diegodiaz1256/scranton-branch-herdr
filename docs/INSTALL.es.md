@@ -625,12 +625,26 @@ README. En resumen:
 - Con `gateway.required` el supervisor arranca un proxy local (gateway de IA)
   entre el CLI y la API del modelo: detecta correos, teléfonos, IBAN, tarjetas
   (Luhn), DNI/NIE, IP, claves, valores de la bóveda y tu diccionario, y los
-  sustituye por marcadores estables (`«PERSON_3»`), o los enmascara,
+  sustituye por marcadores estables (`«PERSON_n»`), o los enmascara,
   generaliza o bloquea según la política. Las respuestas, también en
   streaming, recuperan los valores reales. Si el gateway no arranca, el agente
   no arranca. Motores admitidos: claude (`ANTHROPIC_BASE_URL`) y, con clave de
   API compatible con OpenAI, codex, opencode y pi; el resto se rechaza en esos
   niveles.
+- El gateway recarga las reglas en caliente: tras `sb policy import` (o un
+  secreto nuevo en la bóveda) aplica las nuevas antes de la siguiente
+  petición, sin cambiar los marcadores ya dados. `sb policy gateway` muestra
+  qué versión de la política tiene cargada cada uno. El nivel del agente sí
+  espera a que se reinicie.
+- Hosts internos: con `dictionary.internal_domains: [corp.example]` los hosts
+  de esos dominios salen como `«GITLAB_HOST_1»`, `«ATLASSIAN_HOST_1»`… según
+  el tipo de servicio (`host_kinds` para tus propios patrones), y con
+  `host_keep_path: true` la URL conserva esquema y ruta:
+  `https://«GITLAB_HOST_1»/grupo/proyecto/-/merge_requests/92`.
+  `sb policy explain` dice qué regla detectó cada tramo.
+- En los textos de ejemplo escribe los marcadores como `«PERSON_n»`: los que
+  cites con número (`«PERSON_3»`) quedan reservados y nunca se asignan a un
+  valor real.
 - El prompt del agente lleva un bloque generado con su habilitación, lo que no
   puede ver, tu texto de zona y las reglas de manejo de datos sensibles.
 

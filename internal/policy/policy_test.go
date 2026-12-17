@@ -453,7 +453,7 @@ func TestDeliverableLabels(t *testing.T) {
 func TestPromptBlock(t *testing.T) {
 	h, _ := setup(t)
 	b := PromptBlock(h, "conf")
-	for _, want := range []string{"CONFIDENTIAL", "public < internal < confidential < restricted", "AI GATEWAY", "«PERSON_3»", "pub (public)", "web search and fetch are off", "ask the human"} {
+	for _, want := range []string{"CONFIDENTIAL", "public < internal < confidential < restricted", "AI GATEWAY", "«PERSON_n»", "pub (public)", "web search and fetch are off", "ask the human"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("missing %q in:\n%s", want, b)
 		}
@@ -646,5 +646,43 @@ func TestGatewayExemptRules(t *testing.T) {
 	}
 	if _, ok := p.GatewayExempt("b", "pi", "big-1", Endpoint{Kind: "default"}); ok {
 		t.Fatal("the engine's public API is never exempt")
+	}
+}
+
+// internal_domains, host_kinds and host_keep_path from a YAML policy reach
+// the gateway's rules, and explain says which rule found each span.
+func TestInternalDomainsPolicy(t *testing.T) {
+	h := office(t)
+	p, err := Parse([]byte(`levels:
+  - name: public
+  - name: secret
+    gateway: {required: true}
+dictionary:
+  internal_domains: [corp.example]
+  host_kinds:
+    - {match: "forge", entity: forge_host}
+  host_keep_path: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := Explain(h, p, "open https://forge.corp.example/g/p/-/issues/3 and jira.corp.example", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(x.Entities) != 2 || x.Entities[0].Type != "forge_host" || !strings.Contains(x.Entities[0].Rule, "host_kinds forge") || x.Entities[1].Type != "atlassian_host" {
+		t.Fatalf("%+v", x.Entities)
+	}
+	var sec LevelExplain
+	for _, l := range x.Levels {
+		if l.Level == "secret" {
+			sec = l
+		}
+	}
+	if sec.Text != "open https://«FORGE_HOST_1»/g/p/-/issues/3 and «ATLASSIAN_HOST_1»" {
+		t.Fatalf("%q", sec.Text)
+	}
+	if _, err := Parse([]byte("levels:\n  - name: a\n  - name: b\ndictionary:\n  host_kinds:\n    - {match: \"(\", entity: x_host}\n  internal_domains: [corp.example]\n")); err == nil {
+		t.Fatal("a bad host kind accepted")
 	}
 }

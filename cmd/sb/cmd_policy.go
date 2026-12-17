@@ -299,8 +299,32 @@ func policyImport(h *hive.Hive, args []string) error {
 	}
 	cur, _ := policy.Load(h)
 	fmt.Printf("policy v%d saved (%d change(s)); running agents are told their new policy prompt at their next start.\n", cur.Version, len(diff))
+	fmt.Print(policyReloadNote(h, cur))
 	reportRefused(h, cur, "under this policy")
 	return nil
+}
+
+// policyReloadNote: which running AI gateways pick the new rules up (all,
+// before their next request), and the policy's example placeholders.
+func policyReloadNote(h *hive.Hive, p *policy.Policy) string {
+	var b strings.Builder
+	var up []string
+	members := office.Order(h)
+	for _, n := range members {
+		if _, ok := policy.ReadGatewayState(h, n); ok {
+			up = append(up, n)
+		}
+	}
+	if len(up) > 0 {
+		fmt.Fprintf(&b, "AI gateways running for %s load the new rules (dictionary, regexes, actions, internal domains) before their next request, keeping their placeholders; their level stays until the agent restarts. Check: sb policy gateway\n", strings.Join(up, ", "))
+	}
+	if ex := p.ExampleTokens(); len(ex) > 0 {
+		fmt.Fprintf(&b, "note: the levels' texts cite %s: no value is ever given those placeholders, but write examples as «PERSON_n» so agents do not copy a real-looking one.\n", strings.Join(ex, ", "))
+		for a, toks := range policy.ExampleClashes(h, p, members) {
+			fmt.Fprintf(&b, "warning: %s's gateway already gave %s to a real value (before it was reserved); it is still restored there. Change the example in the policy's text.\n", a, strings.Join(toks, ", "))
+		}
+	}
+	return b.String()
 }
 
 func policyShow(h *hive.Hive, args []string) error {
@@ -653,7 +677,16 @@ func policyGateway(h *hive.Hive, args []string) error {
 				ents = append(ents, fmt.Sprintf("%s=%d", k, v))
 			}
 			sort.Strings(ents)
-			fmt.Printf("%-16s %-12s up %s since %s: %d requests, %d blocked, %d errors; %s\n", n, lv, s.Addr, s.Started, s.Requests, s.Blocked, s.Errors, strings.Join(ents, " "))
+			rules := fmt.Sprintf("rules of policy v%d", s.PolicyVersion)
+			switch {
+			case s.ReloadError != "":
+				rules += " (the newer ones do not load: " + s.ReloadError + ")"
+			case s.PolicyVersion != 0 && p.Version != s.PolicyVersion:
+				rules += fmt.Sprintf(" (v%d loads before its next request)", p.Version)
+			case s.PolicyVersion == 0:
+				rules = "rules of an older sb: restart the agent to see the version"
+			}
+			fmt.Printf("%-16s %-12s up %s since %s, %s: %d requests, %d blocked, %d errors; %s\n", n, lv, s.Addr, s.Started, rules, s.Requests, s.Blocked, s.Errors, strings.Join(ents, " "))
 		}
 	}
 	return nil

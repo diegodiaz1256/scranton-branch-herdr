@@ -37,6 +37,11 @@ type aiGateway struct {
 	base string
 	st   policy.GatewayState
 	last time.Time
+	// The rules in force (reload): the session keeps its mapping when they
+	// change; stamp is what they were read from.
+	sess   *anon.Session
+	stamp  string
+	reload sync.Mutex
 }
 
 // defaultUpstream is where an engine's CLI talks when nothing says otherwise.
@@ -105,7 +110,9 @@ func (s *aiGateway) ensure(spec *office.LaunchSpec) ([]string, error) {
 	}
 	// The mapping, the rules and the vault's values are read here, from the
 	// secrets folder only the human's processes reach.
-	eng, err := anon.NewEngine(p.AnonRules(level, policy.SecretValues(s.h)))
+	stamp := policy.RulesStamp(s.h)
+	rules := p.AnonRules(level, policy.SecretValues(s.h))
+	eng, err := anon.NewEngine(rules)
 	if err != nil {
 		return nil, fmt.Errorf("policy rules: %w", err)
 	}
@@ -113,8 +120,10 @@ func (s *aiGateway) ensure(spec *office.LaunchSpec) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.st = policy.GatewayState{Agent: s.name, Level: level, PID: os.Getpid(), Started: time.Now().UTC().Format(time.RFC3339), Upstream: up.Host, Entities: map[string]int{}}
-	gw, err := aigw.New(aigw.Config{Upstream: up, Session: sess, OnEvent: s.onEvent})
+	s.sess, s.stamp = sess, stamp
+	s.st = policy.GatewayState{Agent: s.name, Level: level, PID: os.Getpid(), Started: time.Now().UTC().Format(time.RFC3339), Upstream: up.Host, Entities: map[string]int{},
+		PolicyVersion: p.Version, RulesSum: policy.RulesSum(rules)}
+	gw, err := aigw.New(aigw.Config{Upstream: up, Session: sess, OnEvent: s.onEvent, Before: s.refresh})
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +133,7 @@ func (s *aiGateway) ensure(spec *office.LaunchSpec) ([]string, error) {
 	}
 	s.ln, s.gw, s.base = ln, gw, base
 	s.st.Addr = ln.Addr().String()
+	go s.watch(ln) // an idle gateway shows the version it would use too
 	policy.WriteGatewayState(s.h, s.st)
 	policy.Audit(s.h, map[string]any{"kind": "gateway-start", "agent": s.name, "level": level, "upstream": up.Host})
 	s.h.Log(map[string]any{"kind": "ai-gateway", "agent": s.name, "level": level, "upstream": up.Host})
@@ -135,6 +145,73 @@ func (s *aiGateway) ensure(spec *office.LaunchSpec) ([]string, error) {
 }
 
 func (s *aiGateway) envLocked(v string) []string { return []string{v + "=" + s.base} }
+
+// RulesCheck is how often an idle gateway looks for new rules (a request
+// always looks first).
+var RulesCheck = 2 * time.Second
+
+func (s *aiGateway) watch(ln net.Listener) {
+	for {
+		time.Sleep(RulesCheck)
+		s.mu.Lock()
+		live := s.ln == ln
+		s.mu.Unlock()
+		if !live {
+			return
+		}
+		s.refresh()
+	}
+}
+
+// refresh loads the policy's rules again when the policy or the vault
+// changed: same level (a clearance change still waits for the agent's
+// restart), same mapping (every value keeps its token). New rules that do
+// not compile leave the old ones in force, and say so.
+func (s *aiGateway) refresh() {
+	s.reload.Lock()
+	defer s.reload.Unlock()
+	stamp := policy.RulesStamp(s.h)
+	s.mu.Lock()
+	sess, level, same := s.sess, s.st.Level, stamp == s.stamp
+	s.mu.Unlock()
+	if sess == nil || same {
+		return
+	}
+	p, err := policy.Load(s.h)
+	if err != nil || p == nil {
+		return // a policy file that is gone or broken: keep what is in force
+	}
+	rules := p.AnonRules(level, policy.SecretValues(s.h))
+	sum := policy.RulesSum(rules)
+	s.mu.Lock()
+	unchanged := sum == s.st.RulesSum
+	s.mu.Unlock()
+	var eng *anon.Engine
+	if !unchanged {
+		if eng, err = anon.NewEngine(rules); err != nil {
+			s.mu.Lock()
+			s.stamp, s.st.ReloadError = stamp, hive.Clean(err.Error(), 200)
+			st := s.st
+			s.mu.Unlock()
+			policy.WriteGatewayState(s.h, st)
+			policy.Audit(s.h, map[string]any{"kind": "gateway-reload-failed", "agent": s.name, "level": level, "version": p.Version, "error": hive.Clean(err.Error(), 200)})
+			return
+		}
+		sess.SetEngine(eng)
+	}
+	s.mu.Lock()
+	old := s.st.PolicyVersion
+	s.stamp, s.st.PolicyVersion, s.st.RulesSum, s.st.ReloadError = stamp, p.Version, sum, ""
+	if !unchanged {
+		s.st.Reloaded = time.Now().UTC().Format(time.RFC3339)
+	}
+	st := s.st
+	s.mu.Unlock()
+	policy.WriteGatewayState(s.h, st)
+	if !unchanged {
+		policy.Audit(s.h, map[string]any{"kind": "gateway-reload", "agent": s.name, "level": level, "from": old, "version": p.Version})
+	}
+}
 
 func (s *aiGateway) healthLocked() error {
 	c := http.Client{Timeout: 3 * time.Second}
@@ -177,7 +254,7 @@ func (s *aiGateway) stop() {
 func (s *aiGateway) stopLocked() {
 	if s.ln != nil {
 		_ = s.ln.Close()
-		s.ln, s.gw = nil, nil
+		s.ln, s.gw, s.sess = nil, nil, nil
 		policy.ClearGatewayState(s.h, s.name)
 	}
 }

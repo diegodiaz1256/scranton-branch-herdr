@@ -41,7 +41,7 @@ func PromptBlock(h *hive.Hive, agent string) string {
 		fmt.Fprintf(&b, " Material you handle is %s from the moment you read it: do not copy it, summarize it or quote it into a lower zone (deliverables other agents can read, shared memory, the board and task cards, mail to an agent cleared below you, commit messages, issue trackers, chat tools). The office redacts, holds or blocks mail that goes down a level (%s), so write what you send down without the sensitive part instead of counting on that.", lv, mailDownWords(l.MailDown))
 	}
 	if l.Gateway.Required {
-		b.WriteString(" AI GATEWAY: everything you send to your model passes a gateway that swaps sensitive values (people, customers, e-mails, phones, IDs, IPs, secrets, project names) for placeholders such as «PERSON_3» or «EMAIL_1», and swaps them back in what you get. Use a placeholder exactly as it is written, brackets and number included, in plans, code, commands and answers; your tools and the human see the real value, the model never does. Never try to guess, infer or reconstruct what is behind a placeholder, and never ask a tool to reveal it to you. Values the policy masks appear as [REDACTED:kind]: work around the gap or ask the human. If the gateway refuses a request, do not retry with the value spelled differently: tell the human.")
+		b.WriteString(" AI GATEWAY: everything you send to your model passes a gateway that swaps sensitive values (people, customers, e-mails, phones, IDs, IPs, secrets, project names) for placeholders such as «PERSON_n» or «EMAIL_n» (n is a number), and swaps them back in what you get. Use a placeholder exactly as it is written, brackets and number included, in plans, code, commands and answers; your tools and the human see the real value, the model never does. Never try to guess, infer or reconstruct what is behind a placeholder, and never ask a tool to reveal it to you. Values the policy masks appear as [REDACTED:kind]: work around the gap or ask the human. If the gateway refuses a request, do not retry with the value spelled differently: tell the human.")
 	}
 	var no []string
 	if l.Egress.DenyWeb {
@@ -60,7 +60,7 @@ func PromptBlock(h *hive.Hive, agent string) string {
 	}
 	for _, hl := range p.Levels[rank+1:] {
 		if hl.MailDown == MailPseudonymize {
-			b.WriteString(" MAIL PLACEHOLDERS: mail from a higher zone may carry placeholders such as «MAIL-EMAIL_1» or «MAIL-PERSON_2» in place of values you are not cleared for. Write them exactly as they are when you answer or refer to them: the office puts the real value back for whoever is cleared for it. Never try to guess or reconstruct what is behind one.")
+			b.WriteString(" MAIL PLACEHOLDERS: mail from a higher zone may carry placeholders such as «MAIL-EMAIL_n» or «MAIL-PERSON_n» (n is a number) in place of values you are not cleared for. Write them exactly as they are when you answer or refer to them: the office puts the real value back for whoever is cleared for it. Never try to guess or reconstruct what is behind one.")
 			break
 		}
 	}
@@ -125,7 +125,7 @@ func mailDownWords(a string) string {
 	case MailRedact:
 		return "sensitive values are stripped"
 	case MailPseudonymize:
-		return "sensitive values are swapped for placeholders such as «MAIL-EMAIL_1»"
+		return "sensitive values are swapped for placeholders such as «MAIL-EMAIL_n»"
 	case MailSignoff:
 		return "the human reviews it first"
 	case MailAllow:

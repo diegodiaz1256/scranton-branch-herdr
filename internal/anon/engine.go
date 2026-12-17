@@ -55,6 +55,12 @@ type Rules struct {
 	// Allow: values and domains that are public and left alone (public
 	// e-mail domains, the company's own support address...).
 	Allow []string `json:"allow,omitempty"`
+	// Hosts: the company's internal hosts and URLs (hosts.go).
+	Hosts *HostRules `json:"hosts,omitempty"`
+	// Reserved: tokens no value is ever given (the examples a policy's own
+	// text cites, such as «PERSON_3»): an agent that copies an example never
+	// gets a real value back in its place.
+	Reserved []string `json:"-"`
 }
 
 type termInfo struct{ entity, canon string }
@@ -72,11 +78,27 @@ type Engine struct {
 	custom  []customRe
 	terms   map[string]*termInfo // lowercase spelling -> term
 	termRe  *regexp.Regexp
+	hosts   *hostDetector
+	hostEnt map[string]bool // the entities hosts.go makes
+	reserve map[string]bool
 }
 
 // NewEngine compiles rules. A bad custom regex is an error.
 func NewEngine(r Rules) (*Engine, error) {
-	e := &Engine{rules: r, off: map[string]bool{}, terms: map[string]*termInfo{}, allow: map[string]bool{}}
+	e := &Engine{rules: r, off: map[string]bool{}, terms: map[string]*termInfo{}, allow: map[string]bool{}, hostEnt: map[string]bool{}, reserve: map[string]bool{}}
+	for _, t := range r.Reserved {
+		e.reserve[t] = true
+	}
+	if r.Hosts != nil && len(r.Hosts.Internal) > 0 {
+		hd, err := newHostDetector(*r.Hosts)
+		if err != nil {
+			return nil, err
+		}
+		e.hosts = hd
+		for _, ent := range hd.entities() {
+			e.hostEnt[ent] = true
+		}
+	}
 	for ent, a := range r.Actions {
 		if !ValidAction(a) {
 			return nil, fmt.Errorf("entity %s: unknown action %q", ent, a)
@@ -156,6 +178,11 @@ func (e *Engine) allowed(v string) bool {
 func (e *Engine) action(entity string) string {
 	if a, ok := e.rules.Actions[entity]; ok {
 		return a
+	}
+	if e.hostEnt[entity] { // "host" sets every kind of host at once
+		if a, ok := e.rules.Actions[EntHost]; ok {
+			return a
+		}
 	}
 	if e.rules.Default != "" {
 		return e.rules.Default
@@ -279,6 +306,38 @@ func NewSessionNS(e *Engine, path, ns string) (*Session, error) {
 	return s, nil
 }
 
+// SetEngine swaps the rules (a new policy) and keeps the mapping: every
+// value keeps its token, so the model's context stays consistent.
+func (s *Session) SetEngine(e *Engine) {
+	s.mu.Lock()
+	s.eng = e
+	s.mu.Unlock()
+}
+
+// Has: does the mapping hold this token?
+func (s *Session) Has(token string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.rev[token]
+	return ok
+}
+
+// FindTokens lists the restorable token shapes in text («PERSON_3»,
+// «MAIL-EMAIL_1»), unique, in order.
+func FindTokens(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range anyTokenRe.FindAllString(text, -1) {
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var anyTokenRe = regexp.MustCompile(tokOpen + `(?:[A-Z][A-Z0-9]{0,11}-)?[A-Z][A-Z0-9_]*_[0-9]+` + tokClose)
+
 // Save writes the mapping if it changed.
 func (s *Session) Save() error {
 	s.mu.Lock()
@@ -328,12 +387,18 @@ func (s *Session) tokenFor(entity, value string) string {
 	if t, ok := s.fwd[key]; ok {
 		return t
 	}
-	s.next[entity]++
 	ns := ""
 	if s.ns != "" {
 		ns = s.ns + "-"
 	}
-	t := tokOpen + ns + strings.ToUpper(entity) + "_" + strconv.Itoa(s.next[entity]) + tokClose
+	var t string
+	for {
+		s.next[entity]++
+		t = tokOpen + ns + strings.ToUpper(entity) + "_" + strconv.Itoa(s.next[entity]) + tokClose
+		if !s.eng.reserve[t] {
+			break
+		}
+	}
 	s.fwd[key] = t
 	s.rev[t] = value
 	s.dirty = true
@@ -356,7 +421,10 @@ func (s *Session) anonymize(text, label string, keep func(old, cur string) strin
 	}
 	// What the model gave us earlier (our own tokens, restored then sent back
 	// by the CLI) is plain text again: nothing to protect in a token.
-	ms := s.eng.detect(text)
+	s.mu.Lock()
+	eng := s.eng
+	s.mu.Unlock()
+	ms := eng.detect(text)
 	if len(ms) == 0 {
 		return text, res
 	}
@@ -366,7 +434,7 @@ func (s *Session) anonymize(text, label string, keep func(old, cur string) strin
 	last := 0
 	for _, m := range ms {
 		v := text[m.start:m.end]
-		act := s.eng.action(m.entity)
+		act := eng.action(m.entity)
 		b.WriteString(text[last:m.start])
 		last = m.end
 		switch act {

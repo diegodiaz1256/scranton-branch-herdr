@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 	"time"
 
+	"scranton-branch-herdr/internal/anon"
 	"scranton-branch-herdr/internal/hive"
 )
 
@@ -26,6 +28,45 @@ type GatewayState struct {
 	Errors   int            `json:"errors"`
 	Entities map[string]int `json:"entities,omitempty"`
 	Upstream string         `json:"upstream,omitempty"` // host only
+	// PolicyVersion: the policy whose rules the gateway has loaded; it
+	// loads a new one before its next request. ReloadError: the last new
+	// rules it could not load (it keeps the ones it had).
+	PolicyVersion int    `json:"policy_version,omitempty"`
+	RulesSum      string `json:"rules_sum,omitempty"`
+	Reloaded      string `json:"reloaded,omitempty"`
+	ReloadError   string `json:"reload_error,omitempty"`
+}
+
+// RulesStamp changes when anything the gateway's rules come from does: the
+// policy file and the vault (its values are never let out).
+func RulesStamp(h *hive.Hive) string {
+	st := ""
+	for _, p := range []string{policyPath(h), StampFile(h)} {
+		if fi, err := os.Stat(p); err == nil {
+			st += fmt.Sprintf("%s:%d:%d|", p, fi.ModTime().UnixNano(), fi.Size())
+		}
+	}
+	return st
+}
+
+// StampFile, set by office, is the vault's file (RulesStamp watches it).
+var StampFile = func(h *hive.Hive) string { return "" }
+
+// RulesSum: a digest of a level's rules, vault values included (never
+// stored as such).
+func RulesSum(r anon.Rules) string {
+	b, _ := json.Marshal(r)
+	sum := sha256.New()
+	sum.Write(b)
+	for _, s := range r.Secrets {
+		sum.Write([]byte{0})
+		sum.Write([]byte(s))
+	}
+	for _, s := range r.Reserved {
+		sum.Write([]byte{1})
+		sum.Write([]byte(s))
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:8])
 }
 
 func statePath(h *hive.Hive, agent string) string {
@@ -100,4 +141,27 @@ func notifyChanged(h *hive.Hive) {
 		notify(h, a, "", "[policy] your sensitivity policy changed",
 			block+"\n\nFollow this from now on. Your sandbox, tools and AI gateway are rebuilt at your next start.")
 	}
+}
+
+// ExampleClashes: the agents whose mapping already gave a real value one
+// of the policy's example tokens (before it was reserved). The gateway
+// still restores those: the example in the prompt is ambiguous for them.
+func ExampleClashes(h *hive.Hive, p *Policy, agents []string) map[string][]string {
+	ex := p.ExampleTokens()
+	if len(ex) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, a := range agents {
+		s, err := anon.NewSession(nil, MapPath(h, a))
+		if err != nil {
+			continue
+		}
+		for _, t := range ex {
+			if s.Has(t) {
+				out[a] = append(out[a], t)
+			}
+		}
+	}
+	return out
 }

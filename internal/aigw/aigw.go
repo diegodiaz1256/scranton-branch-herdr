@@ -52,6 +52,10 @@ type Config struct {
 	Client   *http.Client // nil: a plain client without a timeout (streams are long)
 	MaxBody  int64
 	OnEvent  func(Event) // called after each request (audit, stats)
+	// Before runs ahead of each request, before it is scanned: the place to
+	// load changed rules (Session.SetEngine) so no request goes out under
+	// rules that are no longer the policy's.
+	Before func()
 }
 
 // Gateway is the proxy. Serve it with http.Server or Listen.
@@ -172,6 +176,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	ev := Event{Path: r.URL.Path}
+	if g.cfg.Before != nil {
+		g.cfg.Before()
+	}
 	defer func() {
 		if rec := recover(); rec != nil {
 			// Fail closed: whatever broke, nothing was forwarded after it.

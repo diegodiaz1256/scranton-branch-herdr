@@ -37,6 +37,7 @@ type match struct {
 	entity     string
 	canon      string // the dictionary term it stands for ("" : the matched text itself)
 	prio       int    // higher wins an overlap at equal start
+	rule       string // what found it (policy explain)
 }
 
 var (
@@ -192,7 +193,7 @@ func boundaryOK(s string, a, b int) bool {
 func (e *Engine) detect(s string) []match {
 	var out []match
 	on := func(ent string) bool { return !e.off[ent] }
-	add := func(re *regexp.Regexp, ent string, prio int, ok func(string) bool) {
+	add := func(re *regexp.Regexp, ent string, prio int, ok func(string) bool, rule string) {
 		if !on(ent) {
 			return
 		}
@@ -201,10 +202,10 @@ func (e *Engine) detect(s string) []match {
 			if ok != nil && !ok(t) {
 				continue
 			}
-			out = append(out, match{start: loc[0], end: loc[1], entity: ent, prio: prio})
+			out = append(out, match{start: loc[0], end: loc[1], entity: ent, prio: prio, rule: rule})
 		}
 	}
-	add(reSecrets, EntSecret, 90, nil)
+	add(reSecrets, EntSecret, 90, nil, "built-in: credential pattern")
 	if on(EntSecret) {
 		for _, v := range e.secrets {
 			for from := 0; ; {
@@ -212,31 +213,34 @@ func (e *Engine) detect(s string) []match {
 				if i < 0 {
 					break
 				}
-				out = append(out, match{start: from + i, end: from + i + len(v), entity: EntSecret, prio: 100})
+				out = append(out, match{start: from + i, end: from + i + len(v), entity: EntSecret, prio: 100, rule: "a vault secret's value"})
 				from += i + len(v)
 			}
 		}
 	}
-	add(reEmail, EntEmail, 50, func(t string) bool { return !e.allowed(t) })
-	add(reIBAN, EntIBAN, 70, ibanOK)
-	add(reCard, EntCard, 60, func(t string) bool { return luhn(digitsOf(t)) })
-	add(reDNI, EntNational, 65, dniOK)
-	add(reNIE, EntNational, 65, nieOK)
-	add(reSSN, EntNational, 65, ssnOK)
-	add(rePhoneI, EntPhone, 40, func(t string) bool { n := len(digitsOf(t)); return n >= 8 && n <= 15 })
-	add(rePhoneS, EntPhone, 30, nil)
-	add(reIPv4, EntIP, 45, func(t string) bool { return ipv4OK(t) && !e.allowed(t) })
-	add(reIPv6, EntIP, 45, nil)
-	add(rePerson, EntPerson, 20, nil)
+	add(reEmail, EntEmail, 50, func(t string) bool { return !e.allowed(t) }, "built-in: e-mail")
+	add(reIBAN, EntIBAN, 70, ibanOK, "built-in: IBAN (mod 97)")
+	add(reCard, EntCard, 60, func(t string) bool { return luhn(digitsOf(t)) }, "built-in: card number (Luhn)")
+	add(reDNI, EntNational, 65, dniOK, "built-in: DNI (letter checked)")
+	add(reNIE, EntNational, 65, nieOK, "built-in: NIE (letter checked)")
+	add(reSSN, EntNational, 65, ssnOK, "built-in: SSN")
+	add(rePhoneI, EntPhone, 40, func(t string) bool { n := len(digitsOf(t)); return n >= 8 && n <= 15 }, "built-in: international phone")
+	add(rePhoneS, EntPhone, 30, nil, "built-in: Spanish phone")
+	add(reIPv4, EntIP, 45, func(t string) bool { return ipv4OK(t) && !e.allowed(t) }, "built-in: IPv4")
+	add(reIPv6, EntIP, 45, nil, "built-in: IPv6")
+	add(rePerson, EntPerson, 20, nil, "built-in: title and name")
 	for _, c := range e.custom {
 		if e.off[c.entity] {
 			continue
 		}
 		for _, loc := range c.re.FindAllStringIndex(s, -1) {
 			if loc[1] > loc[0] {
-				out = append(out, match{start: loc[0], end: loc[1], entity: c.entity, prio: 80})
+				out = append(out, match{start: loc[0], end: loc[1], entity: c.entity, prio: 80, rule: "regex " + c.entity})
 			}
 		}
+	}
+	if e.hosts != nil {
+		out = append(out, e.hosts.detect(s, e.allowed, e.off)...)
 	}
 	if e.termRe != nil {
 		for _, loc := range e.termRe.FindAllStringIndex(s, -1) {
@@ -247,7 +251,7 @@ func (e *Engine) detect(s string) []match {
 			if t == nil || e.off[t.entity] {
 				continue
 			}
-			out = append(out, match{start: loc[0], end: loc[1], entity: t.entity, canon: t.canon, prio: 85})
+			out = append(out, match{start: loc[0], end: loc[1], entity: t.entity, canon: t.canon, prio: 85, rule: "dictionary (" + t.entity + ")"})
 		}
 	}
 	return resolve(out)

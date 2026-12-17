@@ -133,6 +133,15 @@ type Dictionary struct {
 	Projects  []string     `json:"projects,omitempty"` // codenames
 	Terms     []anon.Term  `json:"terms,omitempty"`
 	Regexes   []anon.Regex `json:"regexes,omitempty"`
+	// InternalDomains: the company's own domains. Hosts under them, and the
+	// URLs that name them, become «GITLAB_HOST_1», «ATLASSIAN_HOST_2»…
+	// (anon/hosts.go): the kind comes from HostKinds, then a built-in table.
+	InternalDomains []string        `json:"internal_domains,omitempty"`
+	HostKinds       []anon.HostKind `json:"host_kinds,omitempty"`
+	// HostKeepPath: keep a URL's scheme, port and path visible and replace
+	// only its host (the model keeps the context). Off: the whole URL is
+	// one placeholder.
+	HostKeepPath bool `json:"host_keep_path,omitempty"`
 }
 
 var levelRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,23}$`)
@@ -304,7 +313,22 @@ func (p *Policy) AnonRules(level string, secrets []string) anon.Rules {
 	}
 	r.Terms = append(r.Terms, d.Terms...)
 	r.Regexes = d.Regexes
+	if len(d.InternalDomains) > 0 {
+		r.Hosts = &anon.HostRules{Internal: d.InternalDomains, Kinds: d.HostKinds, KeepPath: d.HostKeepPath}
+	}
+	r.Reserved = p.ExampleTokens()
 	return r
+}
+
+// ExampleTokens: the placeholders the policy's own texts cite (a level's
+// prompt), which no value is ever given: an agent that copies an example
+// gets nothing real back in its place. Write examples as «PERSON_n».
+func (p *Policy) ExampleTokens() []string {
+	var out []string
+	for _, l := range p.Levels {
+		out = append(out, anon.FindTokens(l.Prompt+" "+l.Description)...)
+	}
+	return out
 }
 
 // Template is the starting policy of `sb policy init`.
@@ -323,7 +347,7 @@ func Template() *Policy {
 					"email": "pseudonymize", "phone": "pseudonymize", "iban": "mask", "card": "mask",
 					"national_id": "mask", "ip": "generalize", "secret": "mask", "person": "pseudonymize"}},
 				Egress: Egress{DenyWeb: true, DenyTriggers: true},
-				Prompt: "Confidential material: customer, personal and financial data. Placeholders such as «PERSON_3» stand for real people or values: use them as they are and never try to guess or reconstruct what is behind one."},
+				Prompt: "Confidential material: customer, personal and financial data. Placeholders such as «PERSON_n» stand for real people or values: use them as they are and never try to guess or reconstruct what is behind one."},
 			{Name: "restricted", Description: "Regulated or secret data; only local or zero-retention models.",
 				MailDown:             MailBlock,
 				RequireZeroRetention: true,

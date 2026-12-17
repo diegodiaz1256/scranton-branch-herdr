@@ -67,6 +67,7 @@ func GatewayNeeded(h *hive.Hive, o HireOpts, ep policy.Endpoint) bool {
 }
 
 func init() {
+	policy.StampFile = vaultPath
 	// The vault's own values: the gateway and the mail redactor never let
 	// them out (policy.SecretValues).
 	policy.SecretValues = func(h *hive.Hive) []string {
