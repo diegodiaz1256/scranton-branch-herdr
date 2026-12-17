@@ -31,6 +31,9 @@ func cmdHires(args []string) error {
 		}
 		for _, p := range ps {
 			fmt.Printf("%-14s %-24s %-14s from %-10s %s\n", hive.Clean(p.Name, 32), hive.Clean(p.Role, 60), hive.Clean(orDefaultStr(p.Kind, "claude"), 32), hive.Clean(p.From, 32), hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 200))
+			if t := p.AccessText(); t != "" {
+				fmt.Printf("%-14s asks: %s\n", "", t)
+			}
 		}
 		fmt.Printf("auto-approve for the orchestrator: %v\n", office.AutoApproveHires(h))
 		return nil

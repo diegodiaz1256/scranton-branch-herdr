@@ -35,6 +35,33 @@ type HireRequest struct {
 	Cwd      string `json:"cwd"`
 	Model    string `json:"model,omitempty"`
 	Worktree bool   `json:"worktree,omitempty"` // its own git worktree (branch sb/<name>/work)
+	// Access it asks for: Docker through the office (DockerRead or
+	// DockerManage) and git over SSH. A request that asks for any starts by
+	// itself only from the orchestrator with that God power; otherwise the
+	// human sees it in the review and decides.
+	Docker string `json:"docker,omitempty"`
+	GitSSH bool   `json:"git_ssh,omitempty"`
+}
+
+// AsksAccess: the request asks for Docker or git over SSH.
+func (r HireRequest) AsksAccess() bool { return r.Docker != DockerOff || r.GitSSH }
+
+// AccessText is what it asks for, for the review ("" : nothing).
+func (r HireRequest) AccessText() string {
+	var a []string
+	if r.Docker != DockerOff {
+		a = append(a, "Docker "+r.Docker)
+	}
+	if r.GitSSH {
+		a = append(a, "git over SSH")
+	}
+	return strings.Join(a, ", ")
+}
+
+// GodMayGrant: may the orchestrator's powers start this request's access
+// without the human?
+func GodMayGrant(p hive.GodPowers, r HireRequest) bool {
+	return (r.Docker == DockerOff || p.Docker) && (!r.GitSSH || p.Git)
 }
 
 // PendingHire is a request waiting for the human (hive/.hires/<name>.json).
@@ -180,7 +207,14 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 			if req.Model == "" && (req.Kind == "" || req.Kind == "claude") && RoleDefault(h, ClassHire, "claude").Model == "" {
 				req.Model = officeModel(h, "claude")
 			}
-			if who == off.Orchestrator && auto {
+			if req.Docker == "off" {
+				req.Docker = DockerOff
+			}
+			if err := CheckDockerMode(req.Docker); err != nil {
+				refuse(req.Name, err.Error())
+				continue
+			}
+			if who == off.Orchestrator && auto && GodMayGrant(off.Powers(), req) {
 				res, err := startHire(c, h, req, sbBin)
 				if err != nil {
 					refuse(req.Name, err.Error())
@@ -215,8 +249,33 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 
 func startHire(c *herdr.Client, h *hive.Hive, req HireRequest, sbBin string) (*Result, error) {
 	off := h.Office()
-	return Hire(c, h, HireOpts{Name: req.Name, Kind: req.Kind, Role: req.Role, Goal: req.Goal, Cwd: req.Cwd,
-		Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin, Worktree: req.Worktree})
+	res, err := Hire(c, h, HireOpts{Name: req.Name, Kind: req.Kind, Role: req.Role, Goal: req.Goal, Cwd: req.Cwd,
+		Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin, Worktree: req.Worktree,
+		Docker: req.Docker, GitSSH: req.GitSSH})
+	if err == nil && req.AsksAccess() {
+		if req.GitSSH {
+			// Its project's remotes, readable (as `sb access git on`).
+			if _, e := GitSeedRemotes(h, req.Name); e != nil {
+				h.Log(map[string]any{"kind": "git-seed-failed", "agent": req.Name, "error": e.Error()})
+			}
+		}
+		h.Log(map[string]any{"kind": "hire-access", "agent": req.Name, "docker": req.Docker, "git_ssh": req.GitSSH})
+	}
+	return res, err
+}
+
+// SetHireAccess changes what a waiting request asks for (the human, in the
+// review).
+func SetHireAccess(h *hive.Hive, name, docker string, gitSSH bool) (*PendingHire, error) {
+	if err := CheckDockerMode(docker); err != nil {
+		return nil, err
+	}
+	p, err := loadPending(h, name)
+	if err != nil {
+		return nil, err
+	}
+	p.Docker, p.GitSSH = docker, gitSSH
+	return p, hive.WriteJSONAtomic(pendingPath(h, name), p)
 }
 
 func hiredBody(res *Result) string {

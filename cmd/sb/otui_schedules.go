@@ -360,6 +360,9 @@ func (m *tuiModel) replaceCard(card taskCard) tea.Cmd {
 // whole job before saying yes.
 func requestText(p office.PendingHire) []string {
 	out := []string{"From    " + hive.Clean(p.From, 32), "Asks    " + hive.Clean(p.Role, 400)}
+	if t := p.AccessText(); t != "" {
+		out = append(out, "Access  "+t)
+	}
 	if p.Temp == nil {
 		return out
 	}
@@ -368,4 +371,12 @@ func requestText(p office.PendingHire) []string {
 		out = append(out, fmt.Sprintf("Cap     %d tokens", p.Temp.TokenCap))
 	}
 	return append(append(out, "", "The job:"), cleanLines(p.Temp.Objective, 400)...)
+}
+
+// accessNote is the access a hire request asks for, on its review row.
+func accessNote(r office.HireRequest) string {
+	if t := r.AccessText(); t != "" {
+		return stFaint.Render("  ·  ") + stGold.Render("asks "+t)
+	}
+	return ""
 }

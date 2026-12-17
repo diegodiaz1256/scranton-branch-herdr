@@ -168,6 +168,8 @@ type GodPowers struct {
 	Fire    bool `json:"fire"`    // fire an agent (its folder is archived)
 	Folders bool `json:"folders"` // an agent's folder and the folders it may write in
 	Perms   bool `json:"perms"`   // an agent's permission mode
+	Docker  bool `json:"docker"`  // Docker through the office (read or manage), at hire and after
+	Git     bool `json:"git"`     // git over SSH through the office, at hire and after
 }
 
 // DefaultGodPowers: running the floor, not widening anyone's reach.

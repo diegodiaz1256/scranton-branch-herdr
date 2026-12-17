@@ -113,7 +113,9 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 				"role":    mcp.Str("what it does"), "goal": mcp.Str("its standing goal"), "instructions": mcp.Str("how it should work (replaces the current ones)"),
 				"engine": mcp.Str("claude, codex, gemini... (a new session)"), "model": mcp.Str("model id or alias"), "effort": mcp.Str("low, medium, high, xhigh, max"),
 				"permissions": mcp.Str("auto, manual, acceptEdits or never"), "folders": mcp.Str("other folders it may write in, comma separated (replaces them)"),
-				"cwd": mcp.Str("its folder (a new session)")}),
+				"cwd":    mcp.Str("its folder (a new session)"),
+				"docker": mcp.Str("Docker through the office: off, read or manage (needs the God power Docker)"),
+				"git":    mcp.Str("git over SSH through the office: on or off; on lets it fetch its project's remotes, pushing needs a rule only the human adds (needs the God power Git)")}),
 			Handler: func(a map[string]any) (string, error) {
 				if err := may("edit", func(p hive.GodPowers) bool { return p.Edit }); err != nil {
 					return "", err
@@ -153,9 +155,47 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 						return "", err
 					}
 				}
+				var dockerTo string
+				if set("docker", &dockerTo) {
+					if err := may("Docker", func(p hive.GodPowers) bool { return p.Docker }); err != nil {
+						return "", err
+					}
+					if dockerTo == "off" {
+						dockerTo = office.DockerOff
+					}
+					if err := office.CheckDockerMode(dockerTo); err != nil {
+						return "", err
+					}
+					e.Docker = dockerTo
+				}
+				var gitTo string
+				gitOn := false
+				if set("git", &gitTo) {
+					if err := may("Git", func(p hive.GodPowers) bool { return p.Git }); err != nil {
+						return "", err
+					}
+					switch strings.ToLower(gitTo) {
+					case "on", "true", "yes":
+						gitOn = !e.GitSSH
+						e.GitSSH = true
+					case "off", "false", "no":
+						e.GitSSH = false
+					default:
+						return "", fmt.Errorf("git %q: on or off", hive.Clean(gitTo, 20))
+					}
+				}
 				msg, err := office.Edit(c, h, n, e) // e.NoSandbox stays as the human left it
 				if err != nil {
 					return "", err
+				}
+				if gitOn {
+					// Its project's remotes, readable (as `sb access git on`).
+					if _, err := office.GitSeedRemotes(h, n); err != nil {
+						h.Log(map[string]any{"kind": "git-seed-failed", "agent": n, "error": err.Error()})
+					}
+				}
+				if dockerTo != "" || gitTo != "" || a["docker"] != nil {
+					h.Log(map[string]any{"kind": "god-access", "agent": n, "by": self, "docker": e.Docker, "git_ssh": e.GitSSH})
 				}
 				logged("edit", n)
 				return msg, nil

@@ -113,3 +113,57 @@ func mailTo(h *hive.Hive, who, subject string) *hive.Message {
 }
 
 func hasMail(h *hive.Hive, who, subject string) bool { return mailTo(h, who, subject) != nil }
+
+// A hire that asks for Docker or git over SSH starts by itself only from the
+// orchestrator with that God power; otherwise it waits for the human, who
+// sees the access and can take it out.
+func TestHireAccessNeedsGodPower(t *testing.T) {
+	h, proj := testHive(t)
+	t.Setenv("SB_AUTO_APPROVE_HIRES", "1")
+	_ = h.EnsureAgent(hive.Role{Name: "god", Kind: "claude", Orchestrator: true, Cwd: proj})
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude", Cwd: proj})
+	_ = h.SetOffice(hive.Office{Orchestrator: "god"})
+	fileHire(t, h, "god", "dock", `{"name":"dock","role":"ops","docker":"manage"}`)
+	fileHire(t, h, "god", "gitty", `{"name":"gitty","role":"dev","git_ssh":true}`)
+	fileHire(t, h, "god", "bad", `{"name":"bad","role":"x","docker":"root"}`)
+	fileHire(t, h, "jim", "sneak", `{"name":"sneak","role":"x","docker":"read"}`)
+	if got := ProcessHires(nil, h, "sb"); len(got) != 0 {
+		t.Fatalf("started without the power: %v", got)
+	}
+	by := map[string]PendingHire{}
+	for _, p := range PendingHires(h) {
+		by[p.Name] = p
+	}
+	if by["dock"].Docker != DockerManage || by["dock"].AccessText() != "Docker manage" {
+		t.Fatalf("dock: %+v", by["dock"])
+	}
+	if !by["gitty"].GitSSH || by["gitty"].AccessText() != "git over SSH" {
+		t.Fatalf("gitty: %+v", by["gitty"])
+	}
+	if _, ok := by["sneak"]; !ok {
+		t.Fatal("a worker's request with access must wait for the human")
+	}
+	if _, ok := by["bad"]; ok || !hasMail(h, "god", "[hire refused] bad") {
+		t.Fatal("a bad docker mode must be refused")
+	}
+	// The human takes the access out before approving.
+	p, err := SetHireAccess(h, "dock", DockerOff, false)
+	if err != nil || p.AsksAccess() {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := SetHireAccess(h, "dock", "root", false); err == nil {
+		t.Fatal("bad mode accepted")
+	}
+
+	pw := hive.GodPowers{Docker: true}
+	if !GodMayGrant(pw, HireRequest{Docker: DockerRead}) || GodMayGrant(pw, HireRequest{Docker: DockerRead, GitSSH: true}) {
+		t.Fatal("docker power")
+	}
+	pw = hive.GodPowers{Git: true}
+	if !GodMayGrant(pw, HireRequest{GitSSH: true}) || GodMayGrant(pw, HireRequest{Docker: DockerManage}) || !GodMayGrant(hive.GodPowers{}, HireRequest{}) {
+		t.Fatal("git power")
+	}
+	if d := hive.DefaultGodPowers(); d.Docker || d.Git {
+		t.Fatal("Docker and Git powers must be off by default")
+	}
+}

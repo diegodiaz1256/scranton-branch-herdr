@@ -177,9 +177,16 @@ Nothing else.
 start, stop and restart agents, edit them (role, goal, instructions, engine,
 model, effort), pause and resume one or the whole office, and fire. Settings
 (`,` then office settings) says which: start/stop, edit and pause are on by
-default; fire, folders and permission modes are off until you turn them on;
-its hires without your review are "Hire without asking". An agent's sandbox
-is never among them. A change applies at once, without a restart. Mail to an
+default; fire, folders, permission modes, Docker and git over SSH are off
+until you turn them on; its hires without your review are "Hire without
+asking". With *God: Docker* or *God: git over SSH* on, it can give an agent
+Docker through the office (`read` or `manage`) or switch git over SSH on, in
+`hire_request` and later with `agent_edit` (`docker: off|read|manage`, `git:
+on|off`); git on makes its project's remotes readable, and push rules stay
+yours (`sb access git allow`). A hire that asks for access god may not give,
+or any hire while "Hire without asking" is off, waits in your review with the
+access shown (Edit takes it out before you approve). An agent's sandbox is
+never among them. A change applies at once, without a restart. Mail to an
 agent that is not running starts it, resumed.
 
 **Without sandbox.** In an agent's edit form, Sandbox → Off, or `sb edit

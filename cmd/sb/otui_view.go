@@ -1244,7 +1244,7 @@ func (m *tuiModel) viewHires(x0, y0, w, h int) []string {
 			mark+m.glyph(p.Name, p.Role, engine)+stBold.Render(hive.Clean(p.Name, 32))+stDim.Render("  asked by "+hive.Clean(p.From, 32)+" · "+asked),
 			"    "+kv("Role", hive.Clean(orDefaultStr(p.Role, "agent"), 200), 8)+stFaint.Render("  ·  ")+kv("Engine", fg(colThinking).Render(hive.Clean(engine, 40)), 8),
 			"    "+kv("Goal", hive.Clean(orDefaultStr(p.Goal, map[bool]string{true: "(an agent to archive, not to hire)", false: "(none given)"}[p.Archive]), 400), 8),
-			"    "+kv("Folder", hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 300), 8)+stFaint.Render("  ·  worktree "+wt))
+			"    "+kv("Folder", hive.Clean(orDefaultStr(p.Cwd, "(office project)"), 300), 8)+stFaint.Render("  ·  worktree "+wt)+accessNote(p.HireRequest))
 		bl, zs := flowButtons([]btnSpec{{"y", "Approve", "hbtn:y:" + itoa(i), true}, {"e", "Edit", "hbtn:e:" + itoa(i), false}, {"n", "Reject", "hbtn:n:" + itoa(i), false}}, cw-4)
 		m.addZones(x0+2+4, y0+1+len(body), zs)
 		body = append(body, "    "+bl[0], "")

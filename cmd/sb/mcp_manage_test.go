@@ -77,3 +77,44 @@ func TestAgentRestartRefusesMidTurn(t *testing.T) {
 		t.Fatal("forced with a reason, still refused")
 	}
 }
+
+// god changes an agent's Docker and git access only with those God powers.
+func TestAgentEditAccessNeedsPowers(t *testing.T) {
+	h, err := hive.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude", Cwd: t.TempDir()})
+	c := fakeAgents(t, "idle")
+	edit := func() func(map[string]any) (string, error) {
+		for _, tl := range manageTools(c, h, "god") {
+			if tl.Name == "agent_edit" {
+				return tl.Handler
+			}
+		}
+		return nil
+	}()
+	for _, a := range []map[string]any{{"name": "jim", "docker": "manage"}, {"name": "jim", "git": "on"}} {
+		if _, err := edit(a); err == nil || !strings.Contains(err.Error(), "has not given you this power") {
+			t.Fatalf("%v without the power: %v", a, err)
+		}
+	}
+	p := hive.DefaultGodPowers()
+	p.Docker, p.Git = true, true
+	if err := h.SetOffice(hive.Office{Orchestrator: "god", GodPowers: &p}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edit(map[string]any{"name": "jim", "docker": "root"}); err == nil || !strings.Contains(err.Error(), "off, read or manage") {
+		t.Fatalf("bad docker mode: %v", err)
+	}
+	if _, err := edit(map[string]any{"name": "jim", "git": "maybe"}); err == nil {
+		t.Fatal("bad git value accepted")
+	}
+	// With the powers it gets past the checks (and here may fail later: no
+	// launch spec, no supervisor).
+	for _, a := range []map[string]any{{"name": "jim", "docker": "read"}, {"name": "jim", "git": "on"}} {
+		if _, err := edit(a); err != nil && strings.Contains(err.Error(), "power") {
+			t.Fatalf("%v with the power: %v", a, err)
+		}
+	}
+}
