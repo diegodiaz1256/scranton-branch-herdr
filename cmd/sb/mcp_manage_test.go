@@ -10,6 +10,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/mcp"
 	"scranton-branch-herdr/internal/office"
 	"scranton-branch-herdr/internal/testsock"
 )
@@ -137,4 +138,59 @@ func TestAgentEditAccessNeedsPowers(t *testing.T) {
 func sandboxUsable() bool {
 	_, err := office.SandboxFor("claude", false)
 	return err == nil
+}
+
+// hive_done never answers "moved 0" to a call it could not read: id is an
+// alias, nothing usable is an error, and every id not moved is named.
+func TestHiveDoneArgs(t *testing.T) {
+	h, err := hive.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude", Cwd: "/tmp"})
+	var done func(map[string]any) (string, error)
+	var schema map[string]any
+	for _, tl := range mcpServer(nil, h, "jim").Tools {
+		if tl.Name == "hive_done" {
+			done, schema = tl.Handler, tl.InputSchema
+		}
+	}
+	m1 := h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "a", "body": "x"}, "human", nil)
+	m2 := h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "b", "body": "y"}, "human", nil)
+	m3 := h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "c", "body": "z"}, "human", nil)
+	// The field report: {"id": "<msg-id>"}.
+	out, err := done(map[string]any{"id": m1.ID})
+	if err != nil || !strings.Contains(out, "Moved 1 message(s)") || !strings.Contains(out, m1.ID) {
+		t.Fatalf("id alias: %q %v", out, err)
+	}
+	if bad, note := mcp.CheckArgs(schema, map[string]any{"id": m1.ID}); bad != "" || note != "" {
+		t.Fatalf("id is part of the schema: %q %q", bad, note)
+	}
+	for _, a := range []map[string]any{{}, {"ids": []any{}}, {"ids": 3}, {"ids": []any{1}}, {"ids": []any{"all", m2.ID}}, {"idz": []any{m2.ID}}} {
+		if _, err := done(a); err == nil {
+			t.Fatalf("%v accepted", a)
+		}
+	}
+	if _, err := done(map[string]any{}); !strings.Contains(err.Error(), "ids is required") {
+		t.Fatal(err)
+	}
+	// Nothing moved, an unknown id: an error that says so.
+	if _, err := done(map[string]any{"ids": []any{"nope-1"}}); err == nil || !strings.Contains(err.Error(), "nope-1 (no such message in this inbox)") {
+		t.Fatalf("unknown: %v", err)
+	}
+	// Already handled alone: no error, but said.
+	if out, err := done(map[string]any{"ids": []any{m1.ID}}); err != nil || !strings.Contains(out, "already handled") {
+		t.Fatalf("again: %q %v", out, err)
+	}
+	// Mixed: moved, and the rest named.
+	out, err = done(map[string]any{"ids": []any{m2.ID, "nope-2"}})
+	if err != nil || !strings.Contains(out, "Moved 1") || !strings.Contains(out, "nope-2 (no such message") {
+		t.Fatalf("mixed: %q %v", out, err)
+	}
+	if out, err := done(map[string]any{"ids": m3.ID}); err != nil || !strings.Contains(out, "Moved 1") {
+		t.Fatalf("ids as a string: %q %v", out, err)
+	}
+	if len(h.Pending("jim")) != 0 {
+		t.Fatal("left in the inbox")
+	}
 }

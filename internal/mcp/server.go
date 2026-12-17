@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
+	"strings"
 	"sync"
 )
 
@@ -209,11 +211,17 @@ func (s *Server) handle(req request) (any, *rpcError) {
 				if t.Ask != nil {
 					do = t.Ask
 				}
+				// Clients do not always hold calls to the schema: a missing
+				// required argument is refused here, an unknown one named.
+				bad, note := CheckArgs(t.InputSchema, p.Arguments)
+				if bad != "" {
+					return map[string]any{"content": []any{map[string]any{"type": "text", "text": bad}}, "isError": true}, nil
+				}
 				text, err := safeCall(do, p.Arguments)
 				if err != nil {
-					return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
+					return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error() + note}}, "isError": true}, nil
 				}
-				return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}, nil
+				return map[string]any{"content": []any{map[string]any{"type": "text", "text": text + note}}}, nil
 			}
 		}
 		return nil, &rpcError{-32602, "unknown tool " + p.Name}
@@ -232,6 +240,55 @@ func safeCall(h func(map[string]any) (string, error), a map[string]any) (s strin
 		}
 	}()
 	return h(a)
+}
+
+// CheckArgs holds a call's arguments to a tool's schema: bad says which
+// required ones are missing (the call is refused); note names the ones the
+// tool does not take, which were ignored.
+func CheckArgs(schema, args map[string]any) (bad, note string) {
+	props, _ := schema["properties"].(map[string]any)
+	var names []string
+	for k := range props {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	takes := "it takes no arguments"
+	if len(names) > 0 {
+		takes = "it takes: " + strings.Join(names, ", ")
+	}
+	var missing []string
+	switch req := schema["required"].(type) {
+	case []string:
+		for _, k := range req {
+			if args[k] == nil {
+				missing = append(missing, k)
+			}
+		}
+	case []any:
+		for _, x := range req {
+			if k, ok := x.(string); ok && args[k] == nil {
+				missing = append(missing, k)
+			}
+		}
+	}
+	var unknown []string
+	for k := range args {
+		if _, ok := props[k]; !ok {
+			unknown = append(unknown, k)
+		}
+	}
+	sort.Strings(unknown)
+	if len(missing) > 0 {
+		bad = "missing required argument(s): " + strings.Join(missing, ", ") + " (" + takes + ")"
+		if len(unknown) > 0 {
+			bad += "; not arguments of this tool: " + strings.Join(unknown, ", ")
+		}
+		return bad + ". Nothing was done.", ""
+	}
+	if len(unknown) > 0 {
+		note = "\n(ignored: " + strings.Join(unknown, ", ") + " is not an argument of this tool; " + takes + ")"
+	}
+	return "", note
 }
 
 // Obj builds a JSON schema object.

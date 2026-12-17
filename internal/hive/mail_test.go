@@ -235,3 +235,25 @@ func TestHumanInboxGetsMailToHumanAndNeedsHuman(t *testing.T) {
 		t.Fatal("mark read")
 	}
 }
+
+// MarkDoneReport says, per id, why one was not moved.
+func TestMarkDoneReport(t *testing.T) {
+	h := newHive(t, "jim")
+	a := h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "a", "body": "x"}, "human", nil)
+	b := h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "b", "body": "y"}, "human", nil)
+	r, err := h.MarkDoneReport("jim", []string{a.ID + ".json"})
+	if err != nil || len(r.Moved) != 1 || r.Moved[0] != a.ID || len(r.NotDone) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, _ = h.MarkDoneReport("jim", []string{a.ID, "nope-1", "../x", b.ID, b.ID})
+	why := map[string]string{}
+	for _, n := range r.NotDone {
+		why[n.ID] = n.Why
+	}
+	if len(r.Moved) != 1 || r.Moved[0] != b.ID || why[a.ID] != WhyAlreadyDone || why["nope-1"] != WhyUnknown || why["../x"] != WhyBadID || len(r.NotDone) != 3 {
+		t.Fatalf("%+v", r)
+	}
+	if len(h.Pending("jim")) != 0 {
+		t.Fatal("still pending")
+	}
+}

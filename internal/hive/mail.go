@@ -539,27 +539,82 @@ func (h *Hive) pendingIn(dir string) []Message {
 
 // MarkDone moves inbox messages to inbox/.done (by id; "all" for every one).
 func (h *Hive) MarkDone(name string, ids []string) int {
+	r, _ := h.MarkDoneReport(name, ids)
+	return len(r.Moved)
+}
+
+// DoneReport says what MarkDoneReport did with each id.
+type DoneReport struct {
+	Moved   []string
+	NotDone []NotDone // the ids it did not move, and why
+}
+
+// NotDone is one id MarkDoneReport did not move.
+type NotDone struct{ ID, Why string }
+
+// Why an id was not moved.
+const (
+	WhyAlreadyDone = "already handled: it is in inbox/.done"
+	WhyUnknown     = "no such message in this inbox"
+	WhyBadID       = "not a message id"
+)
+
+// MarkDoneReport moves inbox messages to inbox/.done (ids, or ["all"]) and
+// says, per id, what happened. err: the inbox itself could not be used.
+func (h *Hive) MarkDoneReport(name string, ids []string) (DoneReport, error) {
+	var r DoneReport
 	dir := filepath.Join(h.AgentDir(name), "inbox")
 	if name == "human" {
 		dir = filepath.Join(h.HumanDir(), "inbox")
 	}
-	if SafeDir(h.Root, filepath.Join(dir, ".done"), true) != nil {
-		return 0
+	if err := SafeDir(h.Root, filepath.Join(dir, ".done"), true); err != nil {
+		return r, fmt.Errorf("the inbox of %s cannot be used: %w", name, err)
 	}
-	n := 0
 	all := len(ids) == 1 && ids[0] == "all"
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[strings.TrimSuffix(id, ".json")] = true
-	}
+	pending := map[string]bool{}
+	var order []string
 	for _, m := range h.Pending(name) {
-		if all || want[m.ID] {
-			if os.Rename(filepath.Join(dir, m.ID+".json"), filepath.Join(dir, ".done", m.ID+".json")) == nil {
-				n++
+		pending[m.ID] = true
+		order = append(order, m.ID)
+	}
+	move := func(id string) {
+		if err := os.Rename(filepath.Join(dir, id+".json"), filepath.Join(dir, ".done", id+".json")); err != nil {
+			why := "could not be moved: " + err.Error()
+			if os.IsNotExist(err) {
+				why = WhyAlreadyDone // another call moved it a moment ago
 			}
+			r.NotDone = append(r.NotDone, NotDone{id, why})
+			return
+		}
+		r.Moved = append(r.Moved, id)
+	}
+	if all {
+		for _, id := range order {
+			move(id)
+		}
+		return r, nil
+	}
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		id := strings.TrimSuffix(strings.TrimSpace(raw), ".json")
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		switch {
+		case !SafeMsgID.MatchString(id):
+			r.NotDone = append(r.NotDone, NotDone{Clean(raw, 80), WhyBadID})
+		case pending[id]:
+			move(id)
+		default:
+			why := WhyUnknown
+			if _, err := os.Lstat(filepath.Join(dir, ".done", id+".json")); err == nil {
+				why = WhyAlreadyDone
+			}
+			r.NotDone = append(r.NotDone, NotDone{id, why})
 		}
 	}
-	return n
+	return r, nil
 }
 
 // WriteOutbox writes a message file into an agent's own outbox, with a

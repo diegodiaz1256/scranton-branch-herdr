@@ -113,18 +113,20 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				b, _ := json.MarshalIndent(p, "", "  ")
 				return string(b), nil
 			}},
-		{Name: "hive_done", Description: "Move handled inbox messages to inbox/.done (ids, or [\"all\"]).",
-			InputSchema: mcp.Obj([]string{"ids"}, map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}),
+		{Name: "hive_done", Description: "Move handled inbox messages to inbox/.done: ids is an array of message ids, or [\"all\"]. It says which ids it did not move, and why.",
+			InputSchema: mcp.Obj(nil, map[string]any{
+				"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "message ids, or [\"all\"]"},
+				"id":  mcp.Str("one message id (the same as ids with one)")}),
 			Handler: func(a map[string]any) (string, error) {
-				var ids []string
-				if arr, ok := a["ids"].([]any); ok {
-					for _, x := range arr {
-						if s, ok := x.(string); ok {
-							ids = append(ids, s)
-						}
-					}
+				ids, err := doneIDs(a)
+				if err != nil {
+					return "", err
 				}
-				return fmt.Sprintf("Moved %d message(s) to inbox/.done.", h.MarkDone(self, ids)), nil
+				r, err := h.MarkDoneReport(self, ids)
+				if err != nil {
+					return "", err
+				}
+				return doneText(r)
 			}},
 		{Name: "hive_roster", Description: "Every hive agent: herdr state (idle, working, blocked, done), engine, role, sandbox and unread mail.",
 			InputSchema: mcp.Obj(nil, map[string]any{}),
@@ -376,4 +378,67 @@ func cmdMCP(args []string) error {
 	h := &hive.Hive{Root: root}
 	office.HireBin = sbBin()
 	return mcpServer(c, h, self).Serve(os.Stdin, os.Stdout)
+}
+
+// doneIDs reads hive_done's ids: an array (ids), or one id (id, or ids
+// given as a string). Nothing usable is an error, never "moved 0".
+func doneIDs(a map[string]any) ([]string, error) {
+	const need = `ids is required: an array of message ids, such as {"ids": ["<id>"]}, or ["all"]`
+	var ids []string
+	for _, k := range []string{"ids", "id"} {
+		switch v := a[k].(type) {
+		case nil:
+		case string:
+			ids = append(ids, strList(v)...)
+		case []any:
+			for _, x := range v {
+				s, ok := x.(string)
+				if !ok {
+					return nil, fmt.Errorf("%s: every id is a string (got %v). %s", k, x, need)
+				}
+				if s = strings.TrimSpace(s); s != "" {
+					ids = append(ids, s)
+				}
+			}
+		default:
+			return nil, fmt.Errorf("%s: %T is not a list of ids. %s", k, v, need)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New(need)
+	}
+	if len(ids) > 1 {
+		for _, id := range ids {
+			if id == "all" {
+				return nil, errors.New(`"all" goes alone: {"ids": ["all"]}`)
+			}
+		}
+	}
+	return ids, nil
+}
+
+// doneText is hive_done's answer: what moved, and each id that did not with
+// its reason. Nothing moved, for any reason but "already handled", is an
+// error.
+func doneText(r hive.DoneReport) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Moved %d message(s) to inbox/.done", len(r.Moved))
+	if len(r.Moved) > 0 {
+		b.WriteString(": " + strings.Join(r.Moved, ", "))
+	}
+	b.WriteString(".")
+	if len(r.NotDone) > 0 {
+		b.WriteString(" Not moved:")
+		for _, n := range r.NotDone {
+			fmt.Fprintf(&b, " %s (%s);", n.ID, n.Why)
+		}
+		out := strings.TrimSuffix(b.String(), ";") + ". hive_inbox lists the ids still in your inbox."
+		for _, n := range r.NotDone {
+			if len(r.Moved) == 0 && n.Why != hive.WhyAlreadyDone {
+				return "", errors.New(out)
+			}
+		}
+		return out, nil
+	}
+	return b.String(), nil
 }
