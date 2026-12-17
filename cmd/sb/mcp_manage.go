@@ -115,7 +115,7 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 				"permissions": mcp.Str("auto, manual, acceptEdits or never"), "folders": mcp.Str("other folders it may write in, comma separated (replaces them)"),
 				"cwd":    mcp.Str("its folder (a new session)"),
 				"docker": mcp.Str("Docker through the office: off, read or manage (needs the God power Docker)"),
-				"git":    mcp.Str("git over SSH through the office: on or off; on lets it fetch its project's remotes, pushing needs a rule only the human adds (needs the God power Git)")}),
+				"git":    mcp.Str("git over SSH through the office to its project's remotes: off, read (fetch) or write (also push; main, master and deleting stay out) (needs the God power Git)")}),
 			Handler: func(a map[string]any) (string, error) {
 				if err := may("edit", func(p hive.GodPowers) bool { return p.Edit }); err != nil {
 					return "", err
@@ -168,34 +168,34 @@ func manageTools(c *herdr.Client, h *hive.Hive, self string) []mcp.Tool {
 					}
 					e.Docker = dockerTo
 				}
-				var gitTo string
-				gitOn := false
+				var gitTo, gitMode string
 				if set("git", &gitTo) {
 					if err := may("Git", func(p hive.GodPowers) bool { return p.Git }); err != nil {
 						return "", err
 					}
 					switch strings.ToLower(gitTo) {
-					case "on", "true", "yes":
-						gitOn = !e.GitSSH
-						e.GitSSH = true
+					case "read", "on", "true", "yes":
+						gitMode, e.GitSSH = office.GitRead, true
+					case "write":
+						gitMode, e.GitSSH = office.GitWrite, true
 					case "off", "false", "no":
 						e.GitSSH = false
 					default:
-						return "", fmt.Errorf("git %q: on or off", hive.Clean(gitTo, 20))
+						return "", fmt.Errorf("git %q: off, read or write", hive.Clean(gitTo, 20))
 					}
 				}
 				msg, err := office.Edit(c, h, n, e) // e.NoSandbox stays as the human left it
 				if err != nil {
 					return "", err
 				}
-				if gitOn {
-					// Its project's remotes, readable (as `sb access git on`).
-					if _, err := office.GitSeedRemotes(h, n); err != nil {
-						h.Log(map[string]any{"kind": "git-seed-failed", "agent": n, "error": err.Error()})
+				if gitMode != "" {
+					// Its project's remotes, readable or writable.
+					if _, err := office.GitSetRemotes(h, n, gitMode); err != nil {
+						return msg, fmt.Errorf("git over SSH is on, but its rules could not be set: %w", err)
 					}
 				}
-				if dockerTo != "" || gitTo != "" || a["docker"] != nil {
-					h.Log(map[string]any{"kind": "god-access", "agent": n, "by": self, "docker": e.Docker, "git_ssh": e.GitSSH})
+				if gitTo != "" || a["docker"] != nil {
+					h.Log(map[string]any{"kind": "god-access", "agent": n, "by": self, "docker": e.Docker, "git_ssh": e.GitSSH, "git": gitMode})
 				}
 				logged("edit", n)
 				return msg, nil

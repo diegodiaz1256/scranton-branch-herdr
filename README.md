@@ -180,10 +180,12 @@ model, effort), pause and resume one or the whole office, and fire. Settings
 default; fire, folders, permission modes, Docker and git over SSH are off
 until you turn them on; its hires without your review are "Hire without
 asking". With *God: Docker* or *God: git over SSH* on, it can give an agent
-Docker through the office (`read` or `manage`) or switch git over SSH on, in
+Docker through the office (`read` or `manage`) or git over SSH to its
+project's remotes (`read`: fetch, or `write`: fetch and push), in
 `hire_request` and later with `agent_edit` (`docker: off|read|manage`, `git:
-on|off`); git on makes its project's remotes readable, and push rules stay
-yours (`sb access git allow`). A hire that asks for access god may not give,
+off|read|write`). A write grant keeps the office's protections: main and
+master are not pushed and nothing is deleted; those, and rules for other
+repositories, stay yours (`sb access git allow`). A hire that asks for access god may not give,
 or any hire while "Hire without asking" is off, waits in your review with the
 access shown (Edit takes it out before you approve). An agent's sandbox is
 never among them. A change applies at once, without a restart. Mail to an

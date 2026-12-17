@@ -449,7 +449,7 @@ func (m *tuiModel) openSettings() {
 		toggleField("God: folders", pw.Folders, "change an agent's folder and the folders it may write in"),
 		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
 		toggleField("God: Docker", pw.Docker, "give an agent Docker through the office (read or manage), when hiring it and after"),
-		toggleField("God: git over SSH", pw.Git, "switch git over SSH on or off for an agent, when hiring it and after (push rules stay yours)"),
+		toggleField("God: git over SSH", pw.Git, "give an agent git over SSH to its project's remotes, read or write (never main, master or deletes), when hiring it and after"),
 		withHint(selectField("Breaker ladder", []string{"steer", "halt", "stop"}, orDefaultStr(o.BreakerLadder, "steer")), "a breaker signal (error storm, token velocity, no progress) warns, steers, then halts or stops the agent"),
 		toggleField("Graceful close", o.GracefulClose, "closing and stop-all run closing time first: agents save their work and ACK"),
 		withHint(textField("Usage alerts at", o.UsageAlerts, "80,95"), "a toast when a plan's 5-hour or weekly window passes these percentages; off for none"),

@@ -2,6 +2,7 @@ package office
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,7 +125,8 @@ func TestHireAccessNeedsGodPower(t *testing.T) {
 	_ = h.EnsureAgent(hive.Role{Name: "jim", Kind: "claude", Cwd: proj})
 	_ = h.SetOffice(hive.Office{Orchestrator: "god"})
 	fileHire(t, h, "god", "dock", `{"name":"dock","role":"ops","docker":"manage"}`)
-	fileHire(t, h, "god", "gitty", `{"name":"gitty","role":"dev","git_ssh":true}`)
+	fileHire(t, h, "god", "gitty", `{"name":"gitty","role":"dev","git_ssh":true,"git_write":true}`)
+	fileHire(t, h, "jim", "odd", `{"name":"odd","role":"dev","git_write":true}`)
 	fileHire(t, h, "god", "bad", `{"name":"bad","role":"x","docker":"root"}`)
 	fileHire(t, h, "jim", "sneak", `{"name":"sneak","role":"x","docker":"read"}`)
 	if got := ProcessHires(nil, h, "sb"); len(got) != 0 {
@@ -137,7 +139,10 @@ func TestHireAccessNeedsGodPower(t *testing.T) {
 	if by["dock"].Docker != DockerManage || by["dock"].AccessText() != "Docker manage" {
 		t.Fatalf("dock: %+v", by["dock"])
 	}
-	if !by["gitty"].GitSSH || by["gitty"].AccessText() != "git over SSH" {
+	if by["odd"].AsksAccess() {
+		t.Fatalf("git_write without git_ssh asks nothing: %+v", by["odd"])
+	}
+	if by["gitty"].GitMode() != GitWrite || by["gitty"].AccessText() != "git over SSH (write)" {
 		t.Fatalf("gitty: %+v", by["gitty"])
 	}
 	if _, ok := by["sneak"]; !ok {
@@ -147,11 +152,17 @@ func TestHireAccessNeedsGodPower(t *testing.T) {
 		t.Fatal("a bad docker mode must be refused")
 	}
 	// The human takes the access out before approving.
-	p, err := SetHireAccess(h, "dock", DockerOff, false)
+	if p, err := SetHireAccess(h, "gitty", DockerOff, GitRead); err != nil || p.GitMode() != GitRead {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := SetHireAccess(h, "gitty", DockerOff, "admin"); err == nil {
+		t.Fatal("bad git mode accepted")
+	}
+	p, err := SetHireAccess(h, "dock", DockerOff, "")
 	if err != nil || p.AsksAccess() {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if _, err := SetHireAccess(h, "dock", "root", false); err == nil {
+	if _, err := SetHireAccess(h, "dock", "root", ""); err == nil {
 		t.Fatal("bad mode accepted")
 	}
 
@@ -165,5 +176,58 @@ func TestHireAccessNeedsGodPower(t *testing.T) {
 	}
 	if d := hive.DefaultGodPowers(); d.Docker || d.Git {
 		t.Fatal("Docker and Git powers must be off by default")
+	}
+}
+
+// God's Git power sets the project's remotes to read or write, leaving the
+// agent's other rules alone.
+func TestGitSetRemotes(t *testing.T) {
+	h, proj := testHive(t)
+	t.Setenv("SB_HOME", t.TempDir())
+	if out, err := exec.Command("git", "-C", proj, "init", "-q").CombinedOutput(); err != nil {
+		t.Skip(string(out))
+	}
+	_ = exec.Command("git", "-C", proj, "remote", "add", "origin", "git@github.com:org/proj.git").Run()
+	_ = h.EnsureAgent(hive.Role{Name: "ann", Kind: "claude", Cwd: proj})
+	if err := SaveSpec(h, &LaunchSpec{Name: "ann", Cwd: proj}); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := AddGitRule(h, "ann", GitRule{Host: "gitlab.example.org", Repo: "x/y", Mode: GitWrite, Refs: []string{"sb/ann/*"}})
+	mode := func() string {
+		for _, r := range GitRules(h, "ann") {
+			if r.Host == "github.com" && r.Repo == "org/proj" {
+				return r.Mode
+			}
+		}
+		return ""
+	}
+	if _, err := GitSetRemotes(h, "ann", GitWrite); err != nil || mode() != GitWrite {
+		t.Fatalf("write: %q %v", mode(), err)
+	}
+	pol := GitPolicy{Rules: GitRules(h, "ann")}
+	r, ok, _ := pol.Match("github.com", 22, "org/proj", GitWrite)
+	if !ok {
+		t.Fatal("no write")
+	}
+	if ok, _ := r.RefAllowed("ann", "refs/heads/main", false); ok {
+		t.Fatal("main pushable by god's grant")
+	}
+	if ok, _ := r.RefAllowed("ann", "refs/heads/feature", true); ok {
+		t.Fatal("delete allowed by god's grant")
+	}
+	if _, err := GitSetRemotes(h, "ann", GitRead); err != nil || mode() != GitRead {
+		t.Fatalf("read: %q %v", mode(), err)
+	}
+	found := false
+	for _, r := range GitRules(h, "ann") {
+		if r.Key() == other.Key() && r.Mode == GitWrite && len(r.Refs) == 1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("another rule was touched")
+	}
+	if _, err := GitSetRemotes(h, "ann", "admin"); err == nil {
+		t.Fatal("bad mode")
 	}
 }

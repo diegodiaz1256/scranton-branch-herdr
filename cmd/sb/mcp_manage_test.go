@@ -95,7 +95,7 @@ func TestAgentEditAccessNeedsPowers(t *testing.T) {
 		}
 		return nil
 	}()
-	for _, a := range []map[string]any{{"name": "jim", "docker": "manage"}, {"name": "jim", "git": "on"}} {
+	for _, a := range []map[string]any{{"name": "jim", "docker": "manage"}, {"name": "jim", "git": "write"}} {
 		if _, err := edit(a); err == nil || !strings.Contains(err.Error(), "has not given you this power") {
 			t.Fatalf("%v without the power: %v", a, err)
 		}
@@ -113,7 +113,7 @@ func TestAgentEditAccessNeedsPowers(t *testing.T) {
 	}
 	// With the powers it gets past the checks (and here may fail later: no
 	// launch spec, no supervisor).
-	for _, a := range []map[string]any{{"name": "jim", "docker": "read"}, {"name": "jim", "git": "on"}} {
+	for _, a := range []map[string]any{{"name": "jim", "docker": "read"}, {"name": "jim", "git": "write"}} {
 		if _, err := edit(a); err != nil && strings.Contains(err.Error(), "power") {
 			t.Fatalf("%v with the power: %v", a, err)
 		}

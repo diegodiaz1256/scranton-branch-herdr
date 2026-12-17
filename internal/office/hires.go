@@ -41,6 +41,20 @@ type HireRequest struct {
 	// human sees it in the review and decides.
 	Docker string `json:"docker,omitempty"`
 	GitSSH bool   `json:"git_ssh,omitempty"`
+	// GitWrite: with GitSSH, its project's remotes may be pushed to too
+	// (GitSetRemotes), not only fetched.
+	GitWrite bool `json:"git_write,omitempty"`
+}
+
+// GitMode is the git access it asks for: "", GitRead or GitWrite.
+func (r HireRequest) GitMode() string {
+	switch {
+	case !r.GitSSH:
+		return ""
+	case r.GitWrite:
+		return GitWrite
+	}
+	return GitRead
 }
 
 // AsksAccess: the request asks for Docker or git over SSH.
@@ -52,8 +66,8 @@ func (r HireRequest) AccessText() string {
 	if r.Docker != DockerOff {
 		a = append(a, "Docker "+r.Docker)
 	}
-	if r.GitSSH {
-		a = append(a, "git over SSH")
+	if m := r.GitMode(); m != "" {
+		a = append(a, "git over SSH ("+m+")")
 	}
 	return strings.Join(a, ", ")
 }
@@ -214,6 +228,7 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 				refuse(req.Name, err.Error())
 				continue
 			}
+			req.GitWrite = req.GitWrite && req.GitSSH
 			if who == off.Orchestrator && auto && GodMayGrant(off.Powers(), req) {
 				res, err := startHire(c, h, req, sbBin)
 				if err != nil {
@@ -253,20 +268,23 @@ func startHire(c *herdr.Client, h *hive.Hive, req HireRequest, sbBin string) (*R
 		Model: req.Model, Auto: off.Auto, Unsafe: off.AllowUnsandboxed, SbBin: sbBin, Worktree: req.Worktree,
 		Docker: req.Docker, GitSSH: req.GitSSH})
 	if err == nil && req.AsksAccess() {
-		if req.GitSSH {
-			// Its project's remotes, readable (as `sb access git on`).
-			if _, e := GitSeedRemotes(h, req.Name); e != nil {
+		if m := req.GitMode(); m != "" {
+			// Its project's remotes, readable or writable.
+			if _, e := GitSetRemotes(h, req.Name, m); e != nil {
 				h.Log(map[string]any{"kind": "git-seed-failed", "agent": req.Name, "error": e.Error()})
 			}
 		}
-		h.Log(map[string]any{"kind": "hire-access", "agent": req.Name, "docker": req.Docker, "git_ssh": req.GitSSH})
+		h.Log(map[string]any{"kind": "hire-access", "agent": req.Name, "docker": req.Docker, "git": req.GitMode()})
 	}
 	return res, err
 }
 
 // SetHireAccess changes what a waiting request asks for (the human, in the
 // review).
-func SetHireAccess(h *hive.Hive, name, docker string, gitSSH bool) (*PendingHire, error) {
+func SetHireAccess(h *hive.Hive, name, docker, git string) (*PendingHire, error) {
+	if git != "" && git != GitRead && git != GitWrite {
+		return nil, fmt.Errorf("git %q: off, read or write", hive.Clean(git, 20))
+	}
 	if err := CheckDockerMode(docker); err != nil {
 		return nil, err
 	}
@@ -274,7 +292,7 @@ func SetHireAccess(h *hive.Hive, name, docker string, gitSSH bool) (*PendingHire
 	if err != nil {
 		return nil, err
 	}
-	p.Docker, p.GitSSH = docker, gitSSH
+	p.Docker, p.GitSSH, p.GitWrite = docker, git != "", git == GitWrite
 	return p, hive.WriteJSONAtomic(pendingPath(h, name), p)
 }
 

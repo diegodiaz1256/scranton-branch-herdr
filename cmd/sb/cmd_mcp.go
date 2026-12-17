@@ -157,7 +157,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 			InputSchema: mcp.Obj([]string{"name", "role"}, map[string]any{"name": mcp.Str("herdr agent name [a-z][a-z0-9_-]{0,31}"), "role": mcp.Str("one-line role"),
 				"goal": mcp.Str("standing goal (optional)"), "kind": mcp.Str("claude (default), codex, gemini, opencode, pi..."), "cwd": mcp.Str("absolute folder it works in (optional; leave empty for the office project or the agent's own folder; a deliverable for the human can use the hive's research/<topic>/)"), "model": mcp.Str("model (optional; default: the office's)"), "worktree": mcp.Bool("work in its own git worktree of the folder, on branch sb/<name> (optional)"),
 				"docker": mcp.Str("Docker through the office: read (list, inspect, logs) or manage (also run, build, stop) (optional; default off). Needs the God power Docker, or the human approves it"),
-				"git":    mcp.Bool("git over SSH through the office: it may fetch its project's remotes; pushing needs a rule only the human adds (optional). Needs the God power Git, or the human approves it")}),
+				"git":    mcp.Str("git over SSH through the office to its project's remotes: read (fetch) or write (also push; main, master and deleting stay out) (optional; default off). Needs the God power Git, or the human approves it")}),
 			Handler: func(a map[string]any) (string, error) {
 				name := str(a, "name")
 				if !hive.NameRe.MatchString(name) {
@@ -168,7 +168,16 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 					return "", err
 				}
 				req := office.HireRequest{Name: name, Role: str(a, "role"), Goal: str(a, "goal"), Kind: str(a, "kind"), Cwd: str(a, "cwd"), Model: str(a, "model"), Worktree: a["worktree"] == true,
-					Docker: str(a, "docker"), GitSSH: a["git"] == true}
+					Docker: str(a, "docker")}
+				switch g := strings.ToLower(fmt.Sprint(a["git"])); g {
+				case "read", "true", "on":
+					req.GitSSH = true
+				case "write":
+					req.GitSSH, req.GitWrite = true, true
+				case "off", "false", "", "<nil>":
+				default:
+					return "", fmt.Errorf("git %q: read or write", hive.Clean(g, 20))
+				}
 				if req.Docker == "off" {
 					req.Docker = office.DockerOff
 				}

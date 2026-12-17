@@ -452,6 +452,34 @@ func GitSeedRemotes(h *hive.Hive, agent string) ([]GitRule, error) {
 	return defs, SetGitRules(h, agent, defs)
 }
 
+// GitSetRemotes gives agent rules for its project's remotes in mode (read
+// or write; what God's Git power grants). A remote without a rule gets one;
+// a read rule becomes a write one with the office's default protections
+// (main and master are not pushed, nothing is deleted); a write rule kept
+// as it is for write, made read for read. Its other rules are not touched.
+func GitSetRemotes(h *hive.Hive, agent, mode string) ([]GitRule, error) {
+	if mode != GitRead && mode != GitWrite {
+		return nil, fmt.Errorf("git %q: read or write", hive.Clean(mode, 20))
+	}
+	have := map[string]GitRule{}
+	for _, r := range GitRules(h, agent) {
+		have[r.Key()] = r
+	}
+	var set []GitRule
+	for _, r := range GitDefaultRules(GitCwd(h, agent)) {
+		if old, ok := have[r.Key()]; ok && old.Mode == mode {
+			continue
+		}
+		r.Mode = mode
+		nr, err := AddGitRule(h, agent, r)
+		if err != nil {
+			return set, err
+		}
+		set = append(set, nr)
+	}
+	return set, nil
+}
+
 // GitDefaultRules are read rules for the remotes of the repository at cwd:
 // what GitSeedRemotes and the edit form suggest, never applied on their own.
 func GitDefaultRules(cwd string) []GitRule {

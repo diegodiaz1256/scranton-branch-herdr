@@ -1301,7 +1301,7 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 		fields := []field{textField("Role", p.Role, "agent"), engineField(orDefaultStr(p.Kind, "claude")), modelField(orDefaultStr(p.Kind, "claude"), p.Model),
 			textField("Folder", p.Cwd, "office project (~ and relative paths are fine)"), toggleField("Own worktree", p.Worktree, "a git worktree on branch sb/"+name+"/work (git folders only)"),
 			withHint(selectField("Docker", []string{"off", "read", "manage"}, orDefaultStr(p.Docker, "off")), "Docker through the office"),
-			toggleField("Git over SSH", p.GitSSH, "fetch its project's remotes through the office; push rules stay yours")}
+			withHint(selectField("Git over SSH", []string{"off", "read", "write"}, orDefaultStr(p.GitMode(), "off")), "its project's remotes through the office: fetch, or fetch and push (not main, master or deletes)")}
 		m.modal = newForm("Edit hire request "+cn, fields, func(m *tuiModel, v []string) tea.Cmd {
 			cwd := v[3]
 			if cwd != "" {
@@ -1318,8 +1318,8 @@ func (m *tuiModel) hireAction(k string, p office.PendingHire) tea.Cmd {
 			if err == nil && (v[4] == "y") != p2.Worktree && office.IsGitRepo(orDefaultStr(p2.Cwd, m.h.Office().Project)) {
 				_, err = office.SetHireWorktree(m.h, name, v[4] == "y")
 			}
-			if dk := strings.TrimPrefix(v[5], "off"); err == nil && (dk != p2.Docker || (v[6] == "y") != p2.GitSSH) {
-				_, err = office.SetHireAccess(m.h, name, dk, v[6] == "y")
+			if dk, gm := strings.TrimPrefix(v[5], "off"), strings.TrimPrefix(v[6], "off"); err == nil && (dk != p2.Docker || gm != p2.GitMode()) {
+				_, err = office.SetHireAccess(m.h, name, dk, gm)
 			}
 			if err != nil {
 				m.modal.err = "edit: " + err.Error()
