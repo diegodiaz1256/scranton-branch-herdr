@@ -10,6 +10,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
 	"scranton-branch-herdr/internal/testsock"
 )
 
@@ -117,4 +118,23 @@ func TestAgentEditAccessNeedsPowers(t *testing.T) {
 			t.Fatalf("%v with the power: %v", a, err)
 		}
 	}
+	// Where the office can prepare an agent (an OS sandbox here), the change
+	// is saved: its next start gets it.
+	if sandboxUsable() {
+		e, err := office.CurrentEdit(h, "jim")
+		if err != nil || e.Docker != office.DockerRead || !e.GitSSH {
+			t.Fatalf("not saved: %+v %v", e, err)
+		}
+		if _, err := edit(map[string]any{"name": "jim", "docker": "off", "git": "off"}); err != nil {
+			t.Fatal(err)
+		}
+		if e, _ := office.CurrentEdit(h, "jim"); e.Docker != office.DockerOff || e.GitSSH {
+			t.Fatalf("not switched off: %+v", e)
+		}
+	}
+}
+
+func sandboxUsable() bool {
+	_, err := office.SandboxFor("claude", false)
+	return err == nil
 }

@@ -555,17 +555,20 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 	for _, other := range otherAgentDirs(h, o.Name) {
 		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
 	}
-	// Folders, files and deliverables labelled above its clearance.
 	// Mail of a higher zone: the inboxes and outboxes of agents cleared above
 	// it, and the human's (mail placeholders are put back there).
-	hiddenDirs = append(hiddenDirs, policy.HiddenMailDirs(h, o.Name)...)
+	policyDirs := policy.HiddenMailDirs(h, o.Name)
+	// Folders, files and deliverables labelled above its clearance.
 	for _, d := range policy.DeniedFor(h, o.Name) {
 		if st, err := os.Stat(d); err == nil && !st.IsDir() {
 			hiddenFiles = append(hiddenFiles, d)
 		} else {
-			hiddenDirs = append(hiddenDirs, d)
+			policyDirs = append(policyDirs, d)
 		}
 	}
+	// Claude's denyRead takes them below; a wrapped engine's profile too
+	// (Hide), not only its tool guard.
+	hiddenDirs = append(hiddenDirs, policyDirs...)
 
 	switch o.Kind {
 	case "claude":
@@ -650,7 +653,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 			Controls:      append(append(append([]string{}, controls...), ts.Controls...), gitReadOnly...),
 			Home:          home,
 			Expose:        o.Expose,
-			Hide:          append([]string{secrets, DockerDesktopWSLDir}, herdrDirs...),
+			Hide:          append(append([]string{secrets, DockerDesktopWSLDir}, herdrDirs...), existing(policyDirs)...),
 			HideFiles:     existing(append(hiddenFiles, realSSHAgent()...)),
 			ReadFiles:     existing([]string{AgentConnectorsPath(h, o.Name), AgentTokenPath(h, o.Name)}),
 			DenySockets:   DeniedDockerSockets(),
