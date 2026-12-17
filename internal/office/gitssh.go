@@ -580,16 +580,66 @@ func answerGit(h *hive.Hive, a RunnerAsk, allow, always bool) error {
 	return nil
 }
 
-// GitSSHEnv is what the agent's environment gets while git over SSH is on:
-// git's ssh is `sb git-ssh` (never probed: GIT_SSH_VARIANT), which finds the
-// supervisor's socket.
-func GitSSHEnv(sbBin, sock string) []string {
-	return []string{
-		"GIT_SSH_COMMAND=" + shellQuote(sbBin) + " git-ssh",
+// GitSSHEnv adds to an agent's environment what git over SSH needs: git's
+// ssh is `sb git-ssh` (never probed: GIT_SSH_VARIANT), which finds the
+// supervisor's socket. GIT_SSH_COMMAND alone is not enough: Claude Code's
+// native sandbox replaces it in its shell with its own `ssh -o
+// ProxyCommand=…`, which never reaches the office. So shimDir (GitSSHShim),
+// with an `ssh` that is `sb git-ssh`, goes first in PATH, which the CLI
+// keeps: whichever GIT_SSH_COMMAND git sees, its `ssh` is the office's.
+func GitSSHEnv(env []string, sbBin, sock, shimDir string) []string {
+	env = append(env,
+		"GIT_SSH_COMMAND="+shellQuote(sbBin)+" git-ssh",
 		"GIT_SSH_VARIANT=ssh",
-		"SB_GITSSH_SOCK=" + sock,
+		"SB_GITSSH_SOCK="+sock,
+	)
+	if shimDir == "" {
+		return env
 	}
+	path := ""
+	out := env[:0:0]
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v // the last one is the one the CLI gets
+			continue
+		}
+		out = append(out, kv)
+	}
+	if path == "" {
+		path = os.Getenv("PATH")
+	}
+	if path == "" {
+		return append(out, "PATH="+shimDir)
+	}
+	return append(out, "PATH="+shimDir+string(os.PathListSeparator)+path)
 }
+
+// GitSSHShimDir is the folder of agent's `ssh` shim, next to its git-ssh
+// socket in the run folder: readable in its sandbox, never writable.
+func GitSSHShimDir(h *hive.Hive, name string) string {
+	return strings.TrimSuffix(GitSocket(h, name), ".sock") + ".bin"
+}
+
+// GitSSHShim writes dir/ssh, a script that runs `sb git-ssh` as ssh (with
+// AsSSHFlag: the sandbox's own transport options are dropped).
+func GitSSHShim(sbBin, dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(dir, 0o700)
+	script := "#!/bin/sh\n# sb: git over SSH through the office (sb access git). Not a real ssh.\nexec " + shellQuote(sbBin) + " git-ssh " + GitSSHAsSSHFlag + ` "$@"` + "\n"
+	tmp := filepath.Join(dir, ".ssh.tmp")
+	if err := os.WriteFile(tmp, []byte(script), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o700); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "ssh"))
+}
+
+// GitSSHAsSSHFlag is connect.AsSSHFlag (office cannot import connect).
+const GitSSHAsSSHFlag = "--as-ssh"
 
 // WithoutSSHAgent drops SSH_AUTH_SOCK from an environment: an agent on git
 // over SSH never gets an ssh-agent.

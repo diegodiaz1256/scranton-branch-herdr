@@ -83,6 +83,7 @@ func (s *gitSSHServer) stop() {
 	if s.ln != nil {
 		s.ln.Close()
 		_ = os.Remove(office.GitSocket(s.h, s.name))
+		_ = os.RemoveAll(office.GitSSHShimDir(s.h, s.name))
 		s.ln = nil
 	}
 }

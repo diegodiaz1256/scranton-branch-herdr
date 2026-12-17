@@ -14,8 +14,14 @@ import (
 // RunGitSSH is `sb git-ssh`, the ssh git runs in the sandbox: it parses
 // git's ssh arguments, sends the request to the supervisor's socket and
 // relays the streams. It returns the exit code git sees.
+// Called as the PATH shim (first argument AsSSHFlag), the sandbox's own
+// transport options are dropped (ParseSSHArgsAsSSH).
 func RunGitSSH(args []string, sock string, stdin io.Reader, stdout, stderr io.Writer, gitProtocol string) int {
-	in, err := ParseSSHArgs(args)
+	parse := ParseSSHArgs
+	if len(args) > 0 && args[0] == AsSSHFlag {
+		args, parse = args[1:], ParseSSHArgsAsSSH
+	}
+	in, err := parse(args)
 	if err != nil {
 		fmt.Fprintln(stderr, "sb git-ssh: "+err.Error())
 		return 255
@@ -84,6 +90,9 @@ func RunGitSSH(args []string, sock string, stdin io.Reader, stdout, stderr io.Wr
 		}
 	}
 }
+
+// AsSSHFlag marks a call through the `ssh` shim in the agent's PATH.
+const AsSSHFlag = "--as-ssh"
 
 // GitProtocolEnv is the GIT_PROTOCOL git set for this call.
 func GitProtocolEnv() string { return os.Getenv("GIT_PROTOCOL") }

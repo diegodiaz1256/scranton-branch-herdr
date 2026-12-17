@@ -370,7 +370,10 @@ Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
 - **Git por SSH a través de la oficina** (apagado por defecto). En el
   formulario de editar un agente, *Git over SSH through the office*, o
   `sb access git on jim`. Une SSH a git: el git del agente usa `sb git-ssh`
-  como su ssh y habla por un socket unix con su supervisor, fuera del
+  como su ssh (`GIT_SSH_COMMAND` y además un `ssh` de sb al principio de su
+  `PATH`, porque la sandbox nativa de Claude Code sustituye
+  `GIT_SSH_COMMAND` por su propio `ssh` con proxy; ese `ssh` es entonces el
+  de sb) y habla por un socket unix con su supervisor, fuera del
   sandbox. El supervisor solo acepta los servicios de git (`git-upload-pack`,
   `git-upload-archive`, `git-receive-pack`, `git-lfs-authenticate`,
   `git-lfs-transfer`) sobre una ruta de repositorio validada, comprueba las

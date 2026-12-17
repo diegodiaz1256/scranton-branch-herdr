@@ -104,6 +104,33 @@ func TestParseSSHArgs(t *testing.T) {
 	}
 }
 
+// Claude Code's native sandbox puts its own ssh in GIT_SSH_COMMAND; the
+// `ssh` shim first in PATH gets its transport options and drops them.
+func TestParseSSHArgsAsSSH(t *testing.T) {
+	claude := []string{"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ProxyCommand=socat - PROXY:127.0.0.1:%h:%p,proxyport=3128,proxyauth=x:y",
+		"-o", "SendEnv=GIT_PROTOCOL", "-p", "2222", "git@github.com", "git-upload-pack 'a/b.git'"}
+	in, err := ParseSSHArgsAsSSH(claude)
+	if err != nil || in.Host != "github.com" || in.User != "git" || in.Port != 2222 || !in.GitProto || in.Command != "git-upload-pack 'a/b.git'" {
+		t.Errorf("%+v %v", in, err)
+	}
+	if _, err := ParseSSHArgs(claude); err == nil {
+		t.Error("sb git-ssh itself still refuses ProxyCommand")
+	}
+	for _, b := range [][]string{
+		{"-o", "SendEnv=HOME", "h.com", "git-upload-pack 'a/b'"},
+		{"-oStrictHostKeyChecking=no", "h.com", "git-upload-pack 'a/b'"},
+		{"-i", "/x", "h.com", "git-upload-pack 'a/b'"},
+		{"-J", "x", "h.com", "git-upload-pack 'a/b'"},
+	} {
+		if in, err := ParseSSHArgsAsSSH(b); err == nil {
+			t.Errorf("%q accepted: %+v", b, in)
+		}
+	}
+	if AsSSHFlag != office.GitSSHAsSSHFlag {
+		t.Errorf("AsSSHFlag %q, office's shim passes %q", AsSSHFlag, office.GitSSHAsSSHFlag)
+	}
+}
+
 // ---- recorded pkt-line streams ----
 
 func pkts(lines ...string) []byte {

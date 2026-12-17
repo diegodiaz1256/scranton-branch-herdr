@@ -318,7 +318,12 @@ func cmdRun(args []string) error {
 		if spec.Opts.GitSSH {
 			cmd.Env = office.WithoutSSHAgent(cmd.Env)
 			if sock := gitgw.ensure(true, spec.Cwd); sock != "" {
-				cmd.Env = append(cmd.Env, office.GitSSHEnv(sbBin(), sock)...)
+				shim := office.GitSSHShimDir(h, name)
+				if err := office.GitSSHShim(sbBin(), shim); err != nil {
+					h.Log(map[string]any{"kind": "git-ssh-shim-failed", "agent": name, "error": err.Error()})
+					shim = ""
+				}
+				cmd.Env = office.GitSSHEnv(cmd.Env, sbBin(), sock, shim)
 			}
 		} else {
 			gitgw.stop()

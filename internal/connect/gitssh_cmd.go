@@ -165,7 +165,21 @@ func ValidEndpoint(host string, port int, user string) (string, error) {
 // [-4|-6|-T|-x|-a|-q|-v|-C] [-p port] [-l user] [-o SendEnv=GIT_PROTOCOL]
 // [-o BatchMode=yes] [-o ConnectTimeout=n] [--] [user@]host command.
 // -G (git's variant probe) is noted. Every other option is refused.
-func ParseSSHArgs(args []string) (SSHInvocation, error) {
+func ParseSSHArgs(args []string) (SSHInvocation, error) { return parseSSHArgs(args, false) }
+
+// sandboxTransportOpts are the -o options Claude Code's native sandbox puts
+// in its own GIT_SSH_COMMAND (ssh -o ControlMaster=no -o ControlPath=none
+// -o ProxyCommand='socat … PROXY:…'): its route out through its network
+// proxy. Through the office they mean nothing: the supervisor's ssh makes
+// the connection with the human's config, and no option is ever passed on.
+var sandboxTransportOpts = map[string]bool{"controlmaster": true, "controlpath": true, "controlpersist": true, "proxycommand": true}
+
+// ParseSSHArgsAsSSH is ParseSSHArgs for the `ssh` shim first in the agent's
+// PATH (GitSSHShim): it is reached through whatever GIT_SSH_COMMAND the CLI
+// set, so the sandbox's transport options are dropped, not refused.
+func ParseSSHArgsAsSSH(args []string) (SSHInvocation, error) { return parseSSHArgs(args, true) }
+
+func parseSSHArgs(args []string, asSSH bool) (SSHInvocation, error) {
 	var in SSHInvocation
 	var pos []string
 	val := func(i *int, a string) (string, error) {
@@ -225,6 +239,9 @@ func ParseSSHArgs(args []string) (SSHInvocation, error) {
 				in.GitProto = true
 			case "batchmode", "connecttimeout":
 			default:
+				if asSSH && sandboxTransportOpts[strings.ToLower(k)] {
+					continue
+				}
 				return in, fmt.Errorf("ssh option -o %s is not allowed through the office", hive.Clean(v, 40))
 			}
 		default:

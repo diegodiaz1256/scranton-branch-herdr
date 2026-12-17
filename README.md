@@ -1127,7 +1127,10 @@ never hold a value.
 **Git over SSH through the office** (off by default; per agent: *Git over SSH
 through the office* in its edit form, or `sb access git on jim`). It binds SSH
 to git: the agent's git runs `sb git-ssh` as its ssh (`GIT_SSH_COMMAND`,
-`GIT_SSH_VARIANT=ssh`), which talks over a unix socket (in the run folder,
+`GIT_SSH_VARIANT=ssh`, and an `ssh` shim first in its `PATH`: Claude Code's
+native sandbox replaces `GIT_SSH_COMMAND` in its shell with its own
+`ssh -o ProxyCommand=…`, which then runs the shim; its proxy options are
+dropped, the office makes the connection), which talks over a unix socket (in the run folder,
 like the other gateways, peer-checked) to the agent's supervisor outside the
 sandbox. The supervisor accepts only git's own services
 (`git-upload-pack`, `git-upload-archive`, `git-receive-pack`,

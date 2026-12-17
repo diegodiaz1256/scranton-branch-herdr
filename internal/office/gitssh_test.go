@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -238,5 +239,40 @@ func TestGitSeedRemotesOnce(t *testing.T) {
 		if r.Repo == "other/secret" {
 			t.Fatal("a remote added later became a rule")
 		}
+	}
+}
+
+// The shim goes first in PATH, whatever PATH the environment had, and is an
+// executable `ssh` that runs `sb git-ssh --as-ssh` with git's arguments.
+func TestGitSSHShim(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "g.bin")
+	fake := filepath.Join(t.TempDir(), "sb it")
+	out := filepath.Join(t.TempDir(), "args")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+out+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := GitSSHShim(fake, dir); err != nil {
+		t.Fatal(err)
+	}
+	env := GitSSHEnv([]string{"HOME=/h", "PATH=/usr/bin:/bin"}, fake, "/run/g.sock", dir)
+	var path []string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = append(path, v)
+		}
+	}
+	if len(path) != 1 || path[0] != dir+":/usr/bin:/bin" {
+		t.Fatalf("PATH %q", path)
+	}
+	// As Claude Code's GIT_SSH_COMMAND runs it: `ssh` looked up in PATH.
+	cmd := exec.Command("/bin/sh", "-c", "ssh -o ProxyCommand='socat - PROXY:x' git@h.com \"git-upload-pack 'a/b'\"")
+	cmd.Env = env
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	got, _ := os.ReadFile(out)
+	want := "git-ssh\n--as-ssh\n-o\nProxyCommand=socat - PROXY:x\ngit@h.com\ngit-upload-pack 'a/b'\n"
+	if string(got) != want {
+		t.Errorf("shim ran sb with\n%s\nwant\n%s", got, want)
 	}
 }
