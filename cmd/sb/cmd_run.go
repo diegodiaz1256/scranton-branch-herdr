@@ -283,6 +283,9 @@ func cmdRun(args []string) error {
 		// one to sb's link handler. A plain URL the outer terminal (Windows
 		// Terminal) takes for itself and gives the browser.
 		cmd.Env = append(cmd.Env, "FORCE_HYPERLINK=1")
+		// The office's CA bundle (ca.go): Node, Python, curl, git and Go
+		// trust it; the office's own variables below may still override.
+		cmd.Env = append(cmd.Env, office.CAEnv(h)...)
 		for k, v := range spec.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}

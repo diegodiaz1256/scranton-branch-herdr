@@ -35,6 +35,9 @@ func openHive() (*herdr.Client, *hive.Hive, error) {
 		return c, nil, err
 	}
 	h, err := hive.Open(root)
+	if err == nil {
+		office.InstallCA(h) // sb's own HTTPS clients trust the office's CA bundle
+	}
 	return c, h, err
 }
 

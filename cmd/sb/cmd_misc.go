@@ -62,7 +62,7 @@ func syncConnectors(h *hive.Hive) error {
 	if err := writeMCPConfigs(h); err != nil {
 		return err
 	}
-	fmt.Printf("MCP config rewritten for %d agent(s); running agents pick it up on their next start.\n", len(h.Members()))
+	fmt.Printf("MCP config rewritten for %d agent(s). Servers that run through the gateway (keyed, remote) restart with changed settings on their next call; a connector added or removed, and keyless servers an agent runs itself, reach running agents on their next start.\n", len(h.Members()))
 	return nil
 }
 

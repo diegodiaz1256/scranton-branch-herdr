@@ -323,6 +323,28 @@ pregunta en *Requests* de la vista Secrets (`y` ejecutar, `a` siempre para ese a
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
+### CA corporativa o proxy con inspección TLS
+
+Si la red de la empresa inspecciona el TLS o tus servicios usan una CA
+privada, configúrala una vez:
+
+```sh
+sb config set ca_bundle ~/corp-ca.pem            # esta oficina
+sb config set ca_bundle ~/corp-ca.pem --global   # todas las oficinas sin ajuste propio
+sb config get ca_bundle
+```
+
+Llega a los conectores, al broker REST, a los disparadores (`gh`, `glab`) y a
+los agentes, en la variable de cada runtime: `NODE_EXTRA_CA_CERTS`,
+`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` y
+`NODE_USE_SYSTEM_CA=1`. Las que sustituyen el almacén del sistema apuntan a
+un fichero con las raíces del sistema más tu CA. El PEM se copia: si cambia,
+vuelve a ponerlo. Los servidores que ya corren por el gateway se reinician
+con el ajuste en su siguiente llamada; los agentes lo reciben al arrancar.
+`sb connectors test` hace además una llamada real de solo lectura a la API
+(GitHub, GitLab, Slack, Notion, Sentry) y, si falla por un certificado, lo
+dice. En macOS, `gh` y `glab` leen el Llavero: añade allí la CA para ellos.
+
 ### Disparadores (webhooks, Slack, GitHub, GitLab, Linear)
 
 Un disparador convierte algo de fuera en una petición a un agente, una

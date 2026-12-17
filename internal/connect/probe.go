@@ -3,6 +3,7 @@ package connect
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -96,8 +98,11 @@ func test(h *hive.Hive, id string, timeout time.Duration) Status {
 		st = testRemote(c, res, timeout)
 	default:
 		st = testStdio(h, c, res, timeout)
+		if st.OK {
+			st = withAPIProbe(h, c, res, st, timeout)
+		}
 	}
-	st.Msg = Mask(st.Msg, res.Secrets)
+	st.Msg = Mask(office.WithTLSHint(st.Msg), res.Secrets)
 	return st
 }
 
@@ -255,4 +260,152 @@ func testRest(c office.Connector, res *Resolved) Status {
 		return Status{Msg: fmt.Sprintf("HTTP %d %s", status, t)}
 	}
 	return Status{OK: true, Msg: fmt.Sprintf("HTTP %d on %s %s", status, m, orStr(p, "/"))}
+}
+
+// presetProbe: the probe of the connector's preset, filled from its env
+// ("" when it has none, or a value it needs is empty).
+func presetProbe(c office.Connector, res *Resolved) (url string, hdr map[string]string, okField string) {
+	var def *PresetDef
+	for i := range Catalog {
+		if Catalog[i].ID == c.Preset {
+			def = &Catalog[i]
+		}
+	}
+	if def == nil || def.Probe == nil {
+		return "", nil, ""
+	}
+	val := func(name string) string {
+		name, fallback, _ := strings.Cut(name, "|")
+		if v := strings.TrimSpace(res.Env[name]); v != "" {
+			return v
+		}
+		for _, f := range def.Fields {
+			if f.Key == name && f.Default != "" {
+				return f.Default
+			}
+		}
+		return fallback
+	}
+	missing := false
+	fill := func(t string) string {
+		return probeVarRe.ReplaceAllStringFunc(t, func(m string) string {
+			v := val(m[1 : len(m)-1])
+			if v == "" {
+				missing = true
+			}
+			return v
+		})
+	}
+	url = strings.TrimRight(fill(def.Probe.URL), "/")
+	if strings.HasSuffix(def.Probe.URL, "/") {
+		url += "/"
+	}
+	hdr = map[string]string{}
+	for k, v := range def.Probe.Headers {
+		hdr[k] = fill(v)
+	}
+	if missing || !strings.HasPrefix(url, "https://") {
+		return "", nil, ""
+	}
+	return url, hdr, def.Probe.OKField
+}
+
+var probeVarRe = regexp.MustCompile(`\{[A-Z][A-Z0-9_]*(\|[^}]*)?\}`)
+
+// probeAnswer is what one probe got.
+type probeAnswer struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
+	Error  string `json:"error"`
+}
+
+// nodeProbe is run by node with the server's own environment: the same
+// runtime, the same CA settings, so a CA Node does not trust fails here too.
+const nodeProbe = `const u=process.env.SB_PROBE_URL,h=JSON.parse(process.env.SB_PROBE_HEADERS||"{}");` +
+	`const out=o=>process.stdout.write(JSON.stringify(o));` +
+	`fetch(u,{headers:h,redirect:"manual",signal:AbortSignal.timeout(20000)})` +
+	`.then(async r=>out({status:r.status,body:(await r.text()).slice(0,2000)}))` +
+	`.catch(e=>{const c=e&&e.cause;out({error:c?((c.code?c.code+": ":"")+c.message):String(e)})});`
+
+// NodeBin is node (tests point it elsewhere).
+var NodeBin = "node"
+
+func nodeRuntime(c office.Connector) bool {
+	switch filepath.Base(c.Command) {
+	case "npx", "node", "npm", "pnpm", "pnpx", "yarn", "bunx", "bun":
+		return true
+	}
+	return false
+}
+
+// runProbe makes the GET: with node in the server's environment for a
+// Node server (when node is there), else with sb's own client and the
+// office's CA bundle.
+func runProbe(h *hive.Hive, c office.Connector, res *Resolved, url string, hdr map[string]string, timeout time.Duration) (probeAnswer, string) {
+	if nodeRuntime(c) {
+		if bin, err := exec.LookPath(NodeBin); err == nil {
+			hb, _ := json.Marshal(hdr)
+			cmd := exec.Command(bin, "-e", nodeProbe)
+			cmd.Env = append(ServerEnv(h, c, res), "SB_PROBE_URL="+url, "SB_PROBE_HEADERS="+string(hb))
+			var a probeAnswer
+			out, err := cmd.Output()
+			if err == nil && json.Unmarshal(out, &a) == nil {
+				return a, "node"
+			}
+		}
+	}
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return probeAnswer{Error: err.Error()}, "sb"
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("User-Agent", userAgent)
+	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{RootCAs: office.CAPool(h)}}
+	cl := &http.Client{Timeout: timeout, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := cl.Do(req)
+	if err != nil {
+		return probeAnswer{Error: err.Error()}, "sb"
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2000))
+	return probeAnswer{Status: resp.StatusCode, Body: string(b)}, "sb"
+}
+
+// withAPIProbe: a server that listed its tools also has to reach its API.
+func withAPIProbe(h *hive.Hive, c office.Connector, res *Resolved, st Status, timeout time.Duration) Status {
+	u, hdr, okField := presetProbe(c, res)
+	if u == "" {
+		return st
+	}
+	what := "GET " + u
+	if pu, err := url.Parse(u); err == nil {
+		what = "GET " + pu.Host + pu.Path
+	}
+	a, via := runProbe(h, c, res, u, hdr, timeout)
+	switch {
+	case a.Error != "":
+		return Status{Msg: fmt.Sprintf("the server starts (%s), but its API is not reachable: %s (%s, via %s)", st.Msg, a.Error, what, via)}
+	case a.Status == 401 || a.Status == 403:
+		return Status{Msg: fmt.Sprintf("the server starts, but the API refused the credential: HTTP %d on %s", a.Status, what)}
+	case a.Status >= 300:
+		return Status{Msg: fmt.Sprintf("the server starts, but the API answered HTTP %d on %s: %s", a.Status, what, clip1(a.Body))}
+	}
+	if okField != "" {
+		var m map[string]any
+		if json.Unmarshal([]byte(a.Body), &m) != nil || m[okField] != true {
+			return Status{Msg: fmt.Sprintf("the server starts, but the API said no on %s: %s", what, clip1(a.Body))}
+		}
+	}
+	st.Msg += fmt.Sprintf("; API ok (HTTP %d on %s, via %s)", a.Status, what, via)
+	return st
+}
+
+func clip1(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 120 {
+		s = s[:117] + "…"
+	}
+	return s
 }

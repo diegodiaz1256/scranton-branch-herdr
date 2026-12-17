@@ -82,7 +82,7 @@ func cmdConnectorExec(args []string) error {
 		connect.ExecReadOnly(h, agent, id, c, cwd, os.Stdin, os.Stdout)
 		return nil
 	}
-	env := os.Environ()
+	env := append(os.Environ(), office.ConnectorTLSEnv(h)...)
 	for k, v := range c.Env {
 		env = append(env, k+"="+v)
 	}
@@ -106,6 +106,7 @@ func cmdMCPGateway(args []string) error {
 	if err != nil {
 		return err
 	}
+	office.InstallCA(h) // remote MCP servers and the REST broker
 	lock, err := connect.Lock(h)
 	if err != nil {
 		return err

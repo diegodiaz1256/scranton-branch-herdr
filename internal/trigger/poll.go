@@ -29,6 +29,7 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
 	"scranton-branch-herdr/internal/policy"
 )
 
@@ -49,6 +50,7 @@ func ghCmd(h *hive.Hive, t Trigger, args ...string) (*exec.Cmd, error) {
 		}
 		cmd.Env = append(cmd.Env, "GH_TOKEN="+tok)
 	}
+	cmd.Env = append(cmd.Env, office.CAEnv(h)...)
 	cmd.Env = append(cmd.Env, "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
 	return cmd, nil
 }
@@ -149,6 +151,7 @@ func glabCmd(h *hive.Hive, t Trigger, args ...string) (*exec.Cmd, error) {
 	}
 	// No NO_PROMPT: new glabs warn on it, and the warning would hide the
 	// error. Without a terminal (stdin is /dev/null) glab never prompts.
+	cmd.Env = append(cmd.Env, office.CAEnv(h)...)
 	cmd.Env = append(cmd.Env, "GLAB_NO_PROMPT=1", "NO_COLOR=1")
 	return cmd, nil
 }

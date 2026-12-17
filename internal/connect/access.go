@@ -221,12 +221,12 @@ func liveLevel(h *hive.Hive, agent, id string) func() string {
 // server itself, so this keeps its tools honest rather than fencing it.
 func ExecReadOnly(h *hive.Hive, agent, id string, c office.Connector, cwd string, in io.Reader, out io.Writer) {
 	gate := newToolGate(id, agent, c, func() string { return c.Level(agent) })
-	env := os.Environ()
+	env := append(os.Environ(), office.ConnectorTLSEnv(h)...)
 	for k, v := range c.Env {
 		env = append(env, k+"="+v)
 	}
 	g := &Gateway{H: h}
-	g.serveStdio(id, c, &Resolved{}, env, cwd, gate, in, out)
+	g.serveStdio(id, c, &Resolved{}, env, cwd, gate, in, out, nil)
 }
 
 // readOnlyMethods: what the broker tells a read-only agent it may do.

@@ -38,6 +38,11 @@ type PresetDef struct {
 	Fields    []Field
 	Docs      string
 	Overrides []string // uv overrides (uvx servers)
+	// Probe: a cheap authenticated read of the service's API that
+	// `connectors test` makes after the server lists its tools, so a server
+	// that starts but cannot reach its API (a token refused, a CA not
+	// trusted) does not pass.
+	Probe *ProbeDef
 	// REST
 	BaseURL    string
 	Auth       string
@@ -48,6 +53,17 @@ type PresetDef struct {
 const docsGitHubPAT = "https://github.com/settings/personal-access-tokens/new"
 
 const docsGitLabPAT = "https://gitlab.com/-/user_settings/personal_access_tokens"
+
+// ProbeDef is one read-only HTTPS GET. {NAME} in URL and Headers is the
+// connector's env value NAME (or its field's default); a probe with an
+// empty value is skipped.
+type ProbeDef struct {
+	URL     string
+	Headers map[string]string
+	// OKField: a JSON boolean the answer must have true (Slack answers
+	// 200 with "ok": false).
+	OKField string
+}
 
 // Catalog: MCP servers first (keyless, then keyed), then REST APIs, then
 // the custom entries.
@@ -71,6 +87,7 @@ var Catalog = []PresetDef{
 		Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-github"}, Docs: docsGitHubPAT,
 		Fields: []Field{{Key: "GITHUB_PERSONAL_ACCESS_TOKEN", Label: "Personal access token", Secret: true, Placeholder: "github_pat_…",
 			Help: "A fine-grained token with access to the repos the agents work on (Contents, Issues, Pull requests)."}},
+		Probe:    &ProbeDef{URL: "https://api.github.com/user", Headers: map[string]string{"Authorization": "Bearer {GITHUB_PERSONAL_ACCESS_TOKEN}"}},
 		Examples: []string{"List the open issues in <owner>/<repo> labelled bug.", "Open a pull request from this branch to main."}},
 	{ID: "github-remote", Name: "GitHub (remote MCP)", Desc: "GitHub's hosted MCP server, called through the gateway with your token.", Transport: "http",
 		URL: "https://api.githubcopilot.com/mcp/", Docs: docsGitHubPAT,
@@ -84,6 +101,7 @@ var Catalog = []PresetDef{
 			{Key: "GITLAB_API_URL", Label: "API URL", Default: "https://gitlab.com/api/v4", Help: "Your instance's /api/v4 when self-hosted."},
 			{Key: "GITLAB_PERMISSION_MODE", Label: "Permission mode (optional)", Optional: true, Placeholder: "modify",
 				Help: "readonly: reads only; modify: creates and edits, never deletes; full (default): everything."}},
+		Probe:    &ProbeDef{URL: "{GITLAB_API_URL}/user", Headers: map[string]string{"PRIVATE-TOKEN": "{GITLAB_PERSONAL_ACCESS_TOKEN}"}},
 		Examples: []string{"List the open issues in <group>/<project> labelled bug.", "Open a merge request from this branch to main."}},
 	{ID: "linear", Name: "Linear", Desc: "Linear's hosted MCP server: issues, projects, comments.", Transport: "http",
 		URL: "https://mcp.linear.app/mcp", Docs: "https://linear.app/settings/account/security",
@@ -94,16 +112,19 @@ var Catalog = []PresetDef{
 		Fields: []Field{
 			{Key: "SLACK_BOT_TOKEN", Label: "Bot token", Secret: true, Placeholder: "xoxb-…", Help: "Create an app, add bot scopes (channels:history, chat:write…), install it, copy the Bot User OAuth Token."},
 			{Key: "SLACK_TEAM_ID", Label: "Workspace (team) id", Placeholder: "T01234567", Help: "From the workspace URL or the app's Basic Information."},
-			{Key: "SLACK_CHANNEL_IDS", Label: "Channel ids (optional)", Optional: true, Placeholder: "C012,C034", Help: "Limit it to these channels; empty: every channel the bot is in."}}},
+			{Key: "SLACK_CHANNEL_IDS", Label: "Channel ids (optional)", Optional: true, Placeholder: "C012,C034", Help: "Limit it to these channels; empty: every channel the bot is in."}},
+		Probe: &ProbeDef{URL: "https://slack.com/api/auth.test", Headers: map[string]string{"Authorization": "Bearer {SLACK_BOT_TOKEN}"}, OKField: "ok"}},
 	{ID: "notion", Name: "Notion", Desc: "Search, read and edit the Notion pages shared with the integration.", Transport: "stdio",
 		Command: "npx", Args: []string{"-y", "@notionhq/notion-mcp-server"}, Docs: "https://www.notion.so/profile/integrations",
 		Fields: []Field{{Key: "NOTION_TOKEN", Label: "Integration secret", Secret: true, Placeholder: "ntn_…",
-			Help: "Create an internal integration, then share the pages it may use with it (••• → Connections)."}}},
+			Help: "Create an internal integration, then share the pages it may use with it (••• → Connections)."}},
+		Probe: &ProbeDef{URL: "https://api.notion.com/v1/users/me", Headers: map[string]string{"Authorization": "Bearer {NOTION_TOKEN}", "Notion-Version": "2022-06-28"}}},
 	{ID: "sentry", Name: "Sentry", Desc: "Issues, events and releases in Sentry.", Transport: "stdio",
 		Command: "npx", Args: []string{"-y", "@sentry/mcp-server"}, Docs: "https://sentry.io/settings/account/api/auth-tokens/",
 		Fields: []Field{
 			{Key: "SENTRY_ACCESS_TOKEN", Label: "User auth token", Secret: true, Placeholder: "sntryu_…", Help: "Scopes: org:read, project:read, project:write, team:read, team:write, event:write."},
-			{Key: "SENTRY_HOST", Label: "Host (self-hosted only)", Optional: true, HostOnly: true, Placeholder: "sentry.example.com", Help: "Leave empty for sentry.io."}}},
+			{Key: "SENTRY_HOST", Label: "Host (self-hosted only)", Optional: true, HostOnly: true, Placeholder: "sentry.example.com", Help: "Leave empty for sentry.io."}},
+		Probe: &ProbeDef{URL: "https://{SENTRY_HOST|sentry.io}/api/0/organizations/", Headers: map[string]string{"Authorization": "Bearer {SENTRY_ACCESS_TOKEN}"}}},
 	{ID: "jira-mcp", Name: "Jira (MCP)", Desc: "Search with JQL, read, create and edit issues, comment, change status. Jira Cloud or Server/Data Center. Needs uv (uvx).", Transport: "stdio",
 		Command: "uvx", Args: []string{"mcp-atlassian"}, Docs: "https://github.com/sooperset/mcp-atlassian",
 		Fields: []Field{

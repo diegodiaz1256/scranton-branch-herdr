@@ -1060,7 +1060,44 @@ sb connectors test gh · show gh · list · log · remove gh
   POSTs count as reads); redirects are not followed; answers are capped at
   256 KB and masked; the log keeps who, what, method, path and status.
 - **Test** starts the server (or calls the API) with its keys in sb's own
-  process and saves the result: the list shows reachable or failing.
+  process and saves the result: the list shows reachable or failing. A
+  server whose preset knows its API (GitHub, GitLab, Slack, Notion, Sentry)
+  must also pass one read-only call to it (`/user`, `auth.test`…), made
+  with the server's own runtime and environment (`node` for an npx server),
+  so a server that lists its tools but cannot reach its API (a token
+  refused, a CA it does not trust) fails. A certificate failure, here or in
+  the broker, says so and points at the CA bundle.
+- **Changed settings.** `sb connectors edit` (a new env value or header),
+  a secret's reference and the CA bundle reach running agents without a
+  restart: the gateway ends an idle connection whose server settings
+  changed, and the bridge connects again on the agent's next call and
+  replays the handshake, so that call gets a server started with the new
+  settings. A grant change restarts nothing. Keyless servers an agent runs
+  itself, and connectors added or removed, need the agent's restart.
+- **CA bundle** (a corporate or private CA, a TLS-inspecting proxy). One
+  setting instead of a variable per connector and per runtime:
+
+  ```sh
+  sb config set ca_bundle ~/corp-ca.pem            # this office
+  sb config set ca_bundle ~/corp-ca.pem --global   # every office without its own
+  sb config get ca_bundle · sb config unset ca_bundle [--global]
+  ```
+
+  The PEM is checked (certificates only, never a private key) and copied
+  under the state folder, so set it again after the file changes. Connector
+  servers, triggers (`gh`, `glab`) and every agent's processes get
+  `NODE_EXTRA_CA_CERTS` (the bundle), `NODE_USE_SYSTEM_CA=1`, and
+  `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
+  `GIT_SSL_CAINFO` pointing at the system's roots plus the bundle (those
+  replace the system's roots rather than add to them). sb's own clients (the
+  REST broker, remote MCP servers, Linear, Slack, the AI gateway) trust it
+  too. These come after what the gateway inherited from your shell, and a
+  connector's own env still wins. Without a bundle, connector servers still
+  get `NODE_USE_SYSTEM_CA=1` and `UV_NATIVE_TLS=1`: Node (≥ 22.15 / 23.8)
+  and uv then trust the system's store, where a corporate CA is usually
+  installed already, which neither does by default. On macOS, Go tools
+  (`gh`, `glab`) read the Keychain, not `SSL_CERT_FILE`: add the CA there
+  for them.
 
 ## Secrets and runners
 

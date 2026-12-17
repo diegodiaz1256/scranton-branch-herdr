@@ -366,7 +366,7 @@ func doUpstream(c office.Connector, method string, u *url.URL, body string, hdr 
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
 		// url.Error carries the URL (no secret: it never holds one).
-		return 0, "", "", fmt.Errorf("upstream request failed: %v", err)
+		return 0, "", "", errors.New(office.WithTLSHint(fmt.Sprintf("upstream request failed: %v", err)))
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))

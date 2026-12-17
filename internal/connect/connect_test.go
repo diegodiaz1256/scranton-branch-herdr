@@ -54,8 +54,9 @@ func fakeMCP() {
 		case "tools/call":
 			tok := os.Getenv("FAKE_TOKEN")
 			cwd, _ := os.Getwd()
-			txt := fmt.Sprintf("token=%s match=%v b64=%s arg=%s cwd=%s", tok, tok != "" && tok == os.Getenv("FAKE_EXPECT"),
-				base64.StdEncoding.EncodeToString([]byte(tok)), strings.Join(os.Args[1:], " "), cwd)
+			txt := fmt.Sprintf("token=%s match=%v b64=%s arg=%s cwd=%s ca=%s sys=%s mode=%s pid=%d", tok, tok != "" && tok == os.Getenv("FAKE_EXPECT"),
+				base64.StdEncoding.EncodeToString([]byte(tok)), strings.Join(os.Args[1:], " "), cwd,
+				os.Getenv("NODE_EXTRA_CA_CERTS"), os.Getenv("NODE_USE_SYSTEM_CA"), os.Getenv("FAKE_MODE"), os.Getpid())
 			res = map[string]any{"content": []any{map[string]any{"type": "text", "text": txt}}}
 		default:
 			res = map[string]any{}

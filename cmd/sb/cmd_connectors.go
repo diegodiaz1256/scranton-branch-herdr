@@ -567,7 +567,13 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 	if !edit && !*readWrite {
 		fmt.Fprintf(out, "\nread-only; to let an agent change things: sb connectors grant %s <agent|*> --read-write", id)
 	}
-	fmt.Fprintln(out, "\nagents get it on their next start; check it: sb connectors test", id)
+	if edit && c.ViaGateway() {
+		fmt.Fprintln(out, "\nagents that have it open get a server started with the new settings on their next call (the gateway restarts it); check it: sb connectors test", id)
+	} else if edit {
+		fmt.Fprintln(out, "\nan agent runs this one itself (no key): restart the agents that use it ("+grantText(c)+"); check it: sb connectors test", id)
+	} else {
+		fmt.Fprintln(out, "\nagents get it on their next start; check it: sb connectors test", id)
+	}
 	return nil
 }
 

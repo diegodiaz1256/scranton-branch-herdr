@@ -197,10 +197,19 @@ func (g *Gateway) handle(conn net.Conn) {
 	gate.refused = func(tool string) {
 		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "tool": hive.Clean(tool, 80), "allowed": false, "why": "read-only"})
 	}
+	// A change to what the server runs with (its command, env, headers or
+	// the office's CA bundle) ends the connection once nothing is in
+	// flight: the agent's bridge connects again on its next call and
+	// replays the handshake, so a running agent gets a server started with
+	// the new settings without a restart.
+	busy := &inflight{ids: map[string]bool{}}
+	quit := make(chan struct{})
+	defer close(quit)
+	go g.watchSettings(hi.Connector, agent, connFingerprint(g.H, c), busy, func() { conn.Close() }, quit)
 	if c.Kind() == "http" {
-		g.serveRemote(hi.Connector, c, res, gate, r, conn)
+		g.serveRemote(hi.Connector, c, res, gate, r, conn, busy)
 	} else {
-		g.serveStdio(hi.Connector, c, res, ServerEnv(g.H, c, res), hi.Cwd, gate, r, conn)
+		g.serveStdio(hi.Connector, c, res, ServerEnv(g.H, c, res), hi.Cwd, gate, r, conn, busy)
 	}
 	g.log(map[string]any{"agent": agent, "connector": hi.Connector, "event": "close"})
 }
@@ -236,9 +245,11 @@ func uvOverrideEnv(h *hive.Hive, lines []string) []string {
 	return []string{"UV_OVERRIDE=" + p}
 }
 
-// ServerEnv: the gateway's environment plus the connector's (resolved).
+// ServerEnv: the gateway's environment, the office's TLS settings (Node
+// and uv trust the system's store, the office's CA bundle), then the
+// connector's own (resolved): the connector's values win.
 func ServerEnv(h *hive.Hive, c office.Connector, res *Resolved) []string {
-	env := os.Environ()
+	env := append(os.Environ(), office.ConnectorTLSEnv(h)...)
 	for k, v := range res.Env {
 		env = append(env, k+"="+v)
 	}
@@ -247,10 +258,11 @@ func ServerEnv(h *hive.Hive, c office.Connector, res *Resolved) []string {
 
 // pumpMasked sends the server's lines to the agent: through the gate, with
 // the secrets masked.
-func pumpMasked(dst io.Writer, src io.Reader, gate *toolGate, secrets []string, mu *sync.Mutex) {
+func pumpMasked(dst io.Writer, src io.Reader, gate *toolGate, secrets []string, mu *sync.Mutex, busy *inflight) {
 	sc := bufio.NewScanner(src)
 	sc.Buffer(make([]byte, 64<<10), 32<<20)
 	for sc.Scan() {
+		busy.answered(sc.Bytes())
 		line := Mask(string(gate.response(sc.Bytes())), secrets)
 		mu.Lock()
 		_, err := io.WriteString(dst, line+"\n")
@@ -261,7 +273,7 @@ func pumpMasked(dst io.Writer, src io.Reader, gate *toolGate, secrets []string, 
 	}
 }
 
-func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env []string, cwd string, gate *toolGate, in io.Reader, conn io.Writer) {
+func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env []string, cwd string, gate *toolGate, in io.Reader, conn io.Writer, busy *inflight) {
 	cmd := exec.Command(c.Command, SubstCwd(c.Args, cwd)...)
 	cmd.Env = env
 	if st, err := os.Stat(cwd); err == nil && st.IsDir() {
@@ -279,7 +291,7 @@ func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env [
 	}
 	done := make(chan struct{})
 	go func() {
-		pumpMasked(conn, stdout, gate, res.Secrets, &mu)
+		pumpMasked(conn, stdout, gate, res.Secrets, &mu, busy)
 		close(done)
 	}()
 	go func() {
@@ -301,6 +313,7 @@ func (g *Gateway) serveStdio(id string, c office.Connector, res *Resolved, env [
 			if forward == nil {
 				continue
 			}
+			busy.sent(forward)
 			if _, err := stdin.Write(append(forward[:len(forward):len(forward)], '\n')); err != nil {
 				break
 			}
@@ -370,7 +383,7 @@ type remote struct {
 	client    *http.Client
 }
 
-func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, gate *toolGate, in io.Reader, conn io.Writer) {
+func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, gate *toolGate, in io.Reader, conn io.Writer, busy *inflight) {
 	t := g.Timeout
 	if t == 0 {
 		t = 120 * time.Second
@@ -408,7 +421,9 @@ func (g *Gateway) serveRemote(id string, c office.Connector, res *Resolved, gate
 		if msg.Method == "" {
 			continue // an answer to a server request: nothing to relay it to
 		}
+		busy.sent(line)
 		reply := s.forward(id, append([]byte{}, line...), msg.ID, isReq)
+		busy.done(msg.ID)
 		if reply != nil {
 			_, _ = io.WriteString(conn, Mask(string(gate.response(reply)), res.Secrets)+"\n")
 		}
@@ -697,4 +712,81 @@ func Lock(h *hive.Hive) (*os.File, error) {
 		return nil, errors.New("a gateway already runs for this office")
 	}
 	return f, nil
+}
+
+// inflight: the requests a connection's server has not answered yet.
+type inflight struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+func (f *inflight) sent(line []byte) {
+	if f == nil {
+		return
+	}
+	var m rpcHead
+	if json.Unmarshal(line, &m) == nil && m.Method != "" && m.hasID() {
+		f.mu.Lock()
+		f.ids[string(m.ID)] = true
+		f.mu.Unlock()
+	}
+}
+
+func (f *inflight) answered(line []byte) {
+	if f == nil {
+		return
+	}
+	var m rpcHead
+	if json.Unmarshal(line, &m) == nil && m.Method == "" && m.hasID() {
+		f.done(m.ID)
+	}
+}
+
+func (f *inflight) done(id json.RawMessage) {
+	if f == nil || len(id) == 0 {
+		return
+	}
+	f.mu.Lock()
+	delete(f.ids, string(id))
+	f.mu.Unlock()
+}
+
+func (f *inflight) idle() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.ids) == 0
+}
+
+// connFingerprint: what a connector's server is started with (not who it
+// is granted to), and the office's CA bundle.
+func connFingerprint(h *hive.Hive, c office.Connector) string {
+	b, _ := json.Marshal(struct {
+		Command, URL, Type, BaseURL, Auth, Token string
+		Args, UV                                 []string
+		Env, Headers                             map[string]string
+		CA                                       string
+	}{c.Command, c.URL, c.Type, c.BaseURL, c.Auth, c.Token, c.Args, c.UVOverrides, c.Env, c.Headers, office.CAFingerprint(h)})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// SettingsCheck is how often a connection looks for changed settings.
+var SettingsCheck = 2 * time.Second
+
+func (g *Gateway) watchSettings(id, agent, fp string, busy *inflight, stop func(), quit <-chan struct{}) {
+	for {
+		select {
+		case <-quit:
+			return
+		case <-time.After(SettingsCheck):
+		}
+		all, err := office.LoadConnectors(g.H)
+		c, ok := all[id]
+		if err != nil || !ok || connFingerprint(g.H, c) == fp || !busy.idle() {
+			continue // gone: the grant check ends it; busy: next time
+		}
+		g.log(map[string]any{"agent": agent, "connector": id, "event": "reload", "why": "its settings changed: the next call starts it again"})
+		stop()
+		return
+	}
 }
