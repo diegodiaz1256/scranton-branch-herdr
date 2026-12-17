@@ -215,6 +215,8 @@ func probe(base string) (method, path, body string, hdr map[string]string) {
 		return "GET", "/myself", "", nil
 	case host == "api.github.com" || strings.HasSuffix(p, "/api/v3"):
 		return "GET", "/user", "", nil
+	case host == "gitlab.com" || strings.HasSuffix(p, "/api/v4"):
+		return "GET", "/user", "", nil
 	case host == "api.notion.com":
 		return "GET", "/users/me", "", map[string]string{"Notion-Version": "2022-06-28"}
 	case host == "api.stripe.com":

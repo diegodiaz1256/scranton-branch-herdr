@@ -29,7 +29,7 @@ func TestTUITriggers(t *testing.T) {
 		load()
 	}
 	press("schbtn:n")
-	if m.modal == nil || len(m.modal.fields) != 7 {
+	if m.modal == nil || len(m.modal.fields) != 9 {
 		t.Fatal("New did not open the form")
 	}
 	m.modal.fields[1].opt = 1 // jim
@@ -67,5 +67,33 @@ func TestTUITriggers(t *testing.T) {
 	press("schbtn:v")
 	if m.trig.on {
 		t.Fatal("v did not go back to the schedules")
+	}
+}
+
+// sb trigger add gitlab: its flags, and what show says (host, glab, token).
+func TestTriggerAddGitLab(t *testing.T) {
+	t.Setenv("SB_HOME", t.TempDir())
+	_, h, _ := schedTUI(t)
+	tr, err := parseTriggerAdd([]string{"gitlab", "--repo", "acme/web/app", "--label", "agent", "--host", "https://gitlab.example.com", "--key-secret", "GL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err = trigger.Add(h, tr, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := triggerAddedText(h, tr)
+	for _, want := range []string{"(gitlab, on)", "makes    task", "open in gitlab.example.com/acme/web/app labelled \"agent\"", "(glab)", "GITLAB_TOKEN from the vault secret GL", "sb secret set GL"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	tr2, _ := trigger.Add(h, trigger.Trigger{ID: "gl2", Kind: trigger.KindGitLab, Repo: "a/b", Label: "x"}, time.Now())
+	if out := triggerShowText(h, tr2, false); !strings.Contains(out, "glab auth login --hostname gitlab.com") {
+		t.Fatalf("own login:\n%s", out)
+	}
+	wh, _ := trigger.Add(h, trigger.Trigger{ID: "glhook", Kind: trigger.KindWebhook, Auth: trigger.AuthGitLab}, time.Now())
+	if out := triggerShowText(h, wh, true); !strings.Contains(out, "X-Gitlab-Token") || !strings.Contains(out, wh.Secret) {
+		t.Fatalf("webhook:\n%s", out)
 	}
 }

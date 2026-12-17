@@ -138,7 +138,7 @@ func (m *tuiModel) trigDetail(t trigger.Trigger) []string {
 	return out
 }
 
-var trigKinds = []string{trigger.KindWebhook, trigger.KindGitHub, trigger.KindLinear, trigger.KindSlack}
+var trigKinds = []string{trigger.KindWebhook, trigger.KindGitHub, trigger.KindGitLab, trigger.KindLinear, trigger.KindSlack}
 var trigMakes = []string{trigger.MakeMessage, trigger.MakeTask, trigger.MakeTemp}
 
 // trigForm adds a trigger.
@@ -158,14 +158,16 @@ func (m *tuiModel) trigForm() {
 		selectField("Kind", trigKinds, trigger.KindWebhook),
 		selectField("To", targets, m.god()),
 		selectField("Makes", trigMakes, trigger.MakeMessage),
-		textField("Repo", "", "github: owner/name"),
-		textField("Label", "", "github, linear: the issue label that fires it"),
+		textField("Repo", "", "github: owner/name; gitlab: group/name"),
+		textField("Label", "", "github, gitlab, linear: the issue label that fires it"),
 		textField("Team", "", "linear: a team key (optional)"),
+		textField("Host", "", "gitlab: the instance (default gitlab.com)"),
+		textField("Key secret", "", "github, gitlab: a vault secret with a token (default: the CLI's own login)"),
 		areaField("Template", "", "optional: text with {{field.path}} from the payload ({{_json}}: all of it)"),
 	}
 	h, c := m.h, m.c
 	m.modal = newForm("New trigger", fields, func(m *tuiModel, v []string) tea.Cmd {
-		t := trigger.Trigger{Kind: v[0], To: v[1], Make: v[2], Repo: strings.TrimSpace(v[3]), Label: strings.TrimSpace(v[4]), Team: strings.TrimSpace(v[5]), Template: v[6]}
+		t := trigger.Trigger{Kind: v[0], To: v[1], Make: v[2], Repo: strings.TrimSpace(v[3]), Label: strings.TrimSpace(v[4]), Team: strings.TrimSpace(v[5]), Host: strings.TrimSpace(v[6]), KeySecret: strings.TrimSpace(v[7]), Template: v[8]}
 		if t.Kind == trigger.KindSlack && t.Make == trigger.MakeTask {
 			t.Make = trigger.MakeMessage
 		}

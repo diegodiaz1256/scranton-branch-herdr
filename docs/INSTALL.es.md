@@ -323,7 +323,7 @@ pregunta en *Requests* de la vista Secrets (`y` ejecutar, `a` siempre para ese a
 tú ves el comando exacto, puedes editarlo y escribes allí el valor de los
 secretos que falten; el agente solo sabe si dijiste que sí o que no.
 
-### Disparadores (webhooks, Slack, GitHub, Linear)
+### Disparadores (webhooks, Slack, GitHub, GitLab, Linear)
 
 Un disparador convierte algo de fuera en una petición a un agente, una
 tarjeta de tareas o un temporal. El texto externo llega marcado como datos
@@ -333,6 +333,8 @@ de fuera, no como órdenes.
 sb trigger add webhook --to jim       # imprime la URL con su token secreto
 sb trigger add webhook --auth github --make task   # firma X-Hub-Signature-256
 sb trigger add github --repo acme/app --label agent --to jim   # con gh, cada 2 min
+sb trigger add gitlab --repo grupo/app --label agent           # con glab (su login, o --key-secret GITLAB_TOKEN)
+sb trigger add webhook --auth gitlab --make task   # token X-Gitlab-Token
 sb secret set LINEAR_API_KEY && sb trigger add linear --label agent
 sb secret set SLACK_APP_TOKEN && sb secret set SLACK_BOT_TOKEN && sb trigger add slack
 sb trigger list | history | test <id> | off <id>

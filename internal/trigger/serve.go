@@ -218,7 +218,7 @@ func (s *Server) Run(ctx context.Context) error {
 		// Polls.
 		st := LoadState(s.H)
 		for _, t := range f.Triggers {
-			if !t.Enabled || t.Kind != KindGitHub && t.Kind != KindLinear {
+			if !t.Enabled || t.Kind != KindGitHub && t.Kind != KindGitLab && t.Kind != KindLinear {
 				continue
 			}
 			if last, ok := st.Polls[t.ID]; ok && now.Sub(last) < t.EveryDur() {
@@ -226,9 +226,12 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			EditState(s.H, now, func(x *State) { x.Polls[t.ID] = now })
 			var err error
-			if t.Kind == KindGitHub {
+			switch t.Kind {
+			case KindGitHub:
 				_, err = PollGitHub(s.C, s.H, t, now)
-			} else {
+			case KindGitLab:
+				_, err = PollGitLab(s.C, s.H, t, now)
+			default:
 				_, err = PollLinear(s.C, s.H, t, now)
 			}
 			if err != nil && t.LastResult != "poll: "+err.Error() {

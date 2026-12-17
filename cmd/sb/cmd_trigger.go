@@ -25,8 +25,9 @@ import (
 
 const triggerUsage = `usage: sb trigger
   list
-  add webhook [--auth token|hmac|github] [common flags]
+  add webhook [--auth token|hmac|github|gitlab] [common flags]
   add github  --repo OWNER/NAME --label LABEL [--every SECS] [--key-secret GH_TOKEN_NAME] [common flags]
+  add gitlab  --repo GROUP/NAME --label LABEL [--host gitlab.example.com] [--every SECS] [--key-secret GITLAB_TOKEN_NAME] [common flags]
   add linear  --label LABEL [--team KEY] [--key-secret NAME (default LINEAR_API_KEY)] [common flags]
   add slack   [--app-secret NAME (default SLACK_APP_TOKEN)] [--bot-secret NAME (default SLACK_BOT_TOKEN)] [--channels C1,C2] [common flags]
       common: [--id ID] [--to AGENT|god|temp|temp:AGENT] [--make message|task|temp] [--template TEXT] [--note TEXT]
@@ -37,7 +38,7 @@ const triggerUsage = `usage: sb trigger
   listen [ADDR]        the webhook listener's address (default 127.0.0.1:8787)`
 
 func init() {
-	register("trigger", "inbound triggers (webhook, Slack, GitHub, Linear issues): list | add | show | on | off | rm | test | history | listen", cmdTrigger)
+	register("trigger", "inbound triggers (webhook, Slack, GitHub, GitLab, Linear issues): list | add | show | on | off | rm | test | history | listen", cmdTrigger)
 	office.TriggerStarter = func(c *herdr.Client, h *hive.Hive, bin string) { trigger.Ensure(c, h, bin) }
 }
 
@@ -181,15 +182,16 @@ func parseTriggerAdd(args []string) (trigger.Trigger, error) {
 	fs := flag.NewFlagSet("trigger add "+t.Kind, flag.ContinueOnError)
 	fs.StringVar(&t.ID, "id", "", "the trigger's id (default: <kind>-<random>)")
 	fs.StringVar(&t.To, "to", "", "agent, god, temp or temp:<agent> (default: the orchestrator)")
-	fs.StringVar(&t.Make, "make", "", "message, task or temp (default: message; task for github and linear)")
+	fs.StringVar(&t.Make, "make", "", "message, task or temp (default: message; task for github, gitlab and linear)")
 	fs.StringVar(&t.Template, "template", "", "the text, with {{field.path}} from the payload ({{_json}}: all of it)")
 	fs.StringVar(&t.Note, "note", "", "a note for you")
-	fs.StringVar(&t.Auth, "auth", "", "webhook: token, hmac or github")
-	fs.StringVar(&t.Repo, "repo", "", "github: owner/name")
-	fs.StringVar(&t.Label, "label", "", "github, linear: the label that fires it")
+	fs.StringVar(&t.Auth, "auth", "", "webhook: token, hmac, github or gitlab")
+	fs.StringVar(&t.Repo, "repo", "", "github: owner/name; gitlab: group/name (subgroups too)")
+	fs.StringVar(&t.Host, "host", "", "gitlab: the instance (default gitlab.com)")
+	fs.StringVar(&t.Label, "label", "", "github, gitlab, linear: the label that fires it")
 	fs.StringVar(&t.Team, "team", "", "linear: a team key")
-	fs.IntVar(&t.Every, "every", 0, "github, linear: seconds between polls (default 120)")
-	fs.StringVar(&t.KeySecret, "key-secret", "", "github: a vault secret with a GH_TOKEN; linear: the vault secret with the API key")
+	fs.IntVar(&t.Every, "every", 0, "github, gitlab, linear: seconds between polls (default 120)")
+	fs.StringVar(&t.KeySecret, "key-secret", "", "github: a vault secret with a GH_TOKEN; gitlab: one with a GITLAB_TOKEN; linear: the vault secret with the API key")
 	fs.StringVar(&t.AppSecret, "app-secret", "", "slack: the vault secret with the xapp- token")
 	fs.StringVar(&t.BotSecret, "bot-secret", "", "slack: the vault secret with the xoxb- token")
 	channels := fs.String("channels", "", "slack: only these channel ids, comma separated")
@@ -219,6 +221,8 @@ func triggerTest(c *herdr.Client, h *hive.Hive, t trigger.Trigger, payload []byt
 		switch t.Kind {
 		case trigger.KindGitHub:
 			fields = map[string]any{"repo": t.Repo, "number": 0, "title": "Test issue", "url": "https://github.com/" + t.Repo + "/issues/0", "author": map[string]any{"login": "sb"}, "body": "A test fire from sb trigger test: nothing to do but answer that it arrived."}
+		case trigger.KindGitLab:
+			fields = map[string]any{"repo": t.Repo, "iid": 0, "title": "Test issue", "web_url": "https://" + t.Host + "/" + t.Repo + "/-/issues/0", "author": map[string]any{"username": "sb"}, "description": "A test fire from sb trigger test: nothing to do but answer that it arrived."}
 		case trigger.KindLinear:
 			fields = map[string]any{"identifier": "TEST-0", "title": "Test issue", "url": "https://linear.app", "description": "A test fire from sb trigger test: nothing to do but answer that it arrived."}
 		case trigger.KindSlack:
@@ -250,7 +254,7 @@ func triggerListText(h *hive.Hive, now time.Time) string {
 	}
 	fmt.Fprintf(&b, "listener: %s · webhooks on http://%s\n\n", running, f.ListenAddr())
 	if len(f.Triggers) == 0 {
-		b.WriteString("no triggers: sb trigger add webhook|github|linear|slack (sb trigger for the flags)\n")
+		b.WriteString("no triggers: sb trigger add webhook|github|gitlab|linear|slack (sb trigger for the flags)\n")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%-18s %-8s %-4s %-14s %-8s %6s  %s\n", "ID", "KIND", "ON", "TO", "MAKES", "FIRES", "LAST")
@@ -288,8 +292,11 @@ func triggerShowText(h *hive.Hive, t trigger.Trigger, secrets bool) string {
 				sec = t.Secret
 			}
 			hdr := "X-SB-Signature: sha256=<hex HMAC-SHA256 of the body>"
-			if t.Auth == trigger.AuthGitHub {
+			switch t.Auth {
+			case trigger.AuthGitHub:
 				hdr = "GitHub's webhook secret (X-Hub-Signature-256)"
+			case trigger.AuthGitLab:
+				hdr = "GitLab's webhook secret token (X-Gitlab-Token)"
 			}
 			lines = append(lines, "secret   "+sec, "header   "+hdr)
 		}
@@ -297,6 +304,13 @@ func triggerShowText(h *hive.Hive, t trigger.Trigger, secrets bool) string {
 		lines = append(lines, "issues   open in "+t.Repo+" labelled \""+t.Label+"\", every "+t.EveryDur().String()+" (gh)")
 		if t.KeySecret != "" {
 			lines = append(lines, "token    GH_TOKEN from the vault secret "+t.KeySecret)
+		}
+	case trigger.KindGitLab:
+		lines = append(lines, "issues   open in "+t.Host+"/"+t.Repo+" labelled \""+t.Label+"\", every "+t.EveryDur().String()+" (glab)")
+		if t.KeySecret != "" {
+			lines = append(lines, "token    GITLAB_TOKEN from the vault secret "+t.KeySecret)
+		} else {
+			lines = append(lines, "token    glab's own login for "+t.Host+" (glab auth login --hostname "+t.Host+")")
 		}
 	case trigger.KindLinear:
 		team := "any team"
@@ -328,6 +342,10 @@ func triggerAddedText(h *hive.Hive, t trigger.Trigger) string {
 		s += "\n\nThe listener binds to 127.0.0.1: to reach it from outside, use a tunnel (cloudflared, ngrok, tailscale funnel) to that port. Keep the URL and secret private."
 	case trigger.KindSlack:
 		s += "\n\nPut the tokens in the vault if they are not there: sb secret set " + t.AppSecret + " and sb secret set " + t.BotSecret + "."
+	case trigger.KindGitLab:
+		if t.KeySecret != "" {
+			s += "\n\nPut the token in the vault if it is not there: sb secret set " + t.KeySecret + " (a GitLab token with the api scope)."
+		}
 	case trigger.KindLinear:
 		s += "\n\nPut the key in the vault if it is not there: sb secret set " + t.KeySecret + "."
 	}

@@ -5,6 +5,8 @@
 //	webhook  a local HTTP endpoint (127.0.0.1 by default): a secret token in
 //	         the URL, an HMAC header, or GitHub's X-Hub-Signature-256;
 //	github   open issues with a label, polled with `gh`;
+//	gitlab   open issues with a label, polled with `glab` (gitlab.com or a
+//	         self-managed host);
 //	linear   open issues with a label, polled with Linear's API (its key in
 //	         the vault);
 //	slack    Socket Mode (app and bot tokens in the vault): a mention of the
@@ -47,6 +49,7 @@ import (
 const (
 	KindWebhook = "webhook"
 	KindGitHub  = "github"
+	KindGitLab  = "gitlab"
 	KindLinear  = "linear"
 	KindSlack   = "slack"
 )
@@ -63,17 +66,19 @@ const (
 	AuthToken  = "token"  // the secret token is the last part of the URL
 	AuthHMAC   = "hmac"   // X-SB-Signature: sha256=<hex HMAC of the body>
 	AuthGitHub = "github" // X-Hub-Signature-256 (GitHub's webhook secret)
+	AuthGitLab = "gitlab" // X-Gitlab-Token (GitLab's webhook secret token)
 )
 
 // Default vault names.
 const (
-	DefaultSlackApp  = "SLACK_APP_TOKEN"
-	DefaultSlackBot  = "SLACK_BOT_TOKEN"
-	DefaultLinearKey = "LINEAR_API_KEY"
-	DefaultListen    = "127.0.0.1:8787"
-	DefaultEvery     = 120 // seconds between polls
-	MinEvery         = 30
-	MaxTriggers      = 50
+	DefaultSlackApp   = "SLACK_APP_TOKEN"
+	DefaultSlackBot   = "SLACK_BOT_TOKEN"
+	DefaultLinearKey  = "LINEAR_API_KEY"
+	DefaultGitLabHost = "gitlab.com"
+	DefaultListen     = "127.0.0.1:8787"
+	DefaultEvery      = 120 // seconds between polls
+	MinEvery          = 30
+	MaxTriggers       = 50
 )
 
 // Trigger is one entry.
@@ -91,12 +96,13 @@ type Trigger struct {
 	Token  string `json:"token,omitempty"`  // the URL's secret (AuthToken)
 	Secret string `json:"secret,omitempty"` // the HMAC key (AuthHMAC, AuthGitHub)
 
-	// github, linear
-	Repo      string `json:"repo,omitempty"`  // owner/name
+	// github, gitlab, linear
+	Repo      string `json:"repo,omitempty"`  // owner/name (gitlab: group/subgroup/name)
+	Host      string `json:"host,omitempty"`  // gitlab: the instance (default gitlab.com)
 	Label     string `json:"label,omitempty"` // the issue label that fires it
 	Team      string `json:"team,omitempty"`  // linear: a team key (optional)
 	Every     int    `json:"every_secs,omitempty"`
-	KeySecret string `json:"key_secret,omitempty"` // vault name: Linear API key, or a GH_TOKEN for gh
+	KeySecret string `json:"key_secret,omitempty"` // vault name: Linear API key, a GH_TOKEN for gh or a GITLAB_TOKEN for glab
 
 	// slack
 	AppSecret string   `json:"app_secret,omitempty"` // vault name of the xapp- token
@@ -219,6 +225,29 @@ func Get(h *hive.Hive, id string) (Trigger, error) {
 
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
+var (
+	gitlabRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){1,19}$`)
+	gitlabHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?$`)
+)
+
+// GitLabHost is the instance's host from "", a host or a URL
+// ("https://gitlab.example.com/" -> "gitlab.example.com").
+func GitLabHost(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return DefaultGitLabHost, nil
+	}
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		s = rest
+	}
+	s, _, _ = strings.Cut(s, "/")
+	s = strings.ToLower(s)
+	if !gitlabHostRe.MatchString(s) {
+		return "", errors.New("host: the GitLab instance, such as gitlab.com or gitlab.example.com")
+	}
+	return s, nil
+}
+
 // RandomToken is 32 random bytes in hex.
 func RandomToken() string {
 	b := make([]byte, 32)
@@ -235,9 +264,9 @@ func shortID(kind string) string {
 // check fills the defaults and refuses what cannot work.
 func check(h *hive.Hive, t *Trigger) error {
 	switch t.Kind {
-	case KindWebhook, KindGitHub, KindLinear, KindSlack:
+	case KindWebhook, KindGitHub, KindGitLab, KindLinear, KindSlack:
 	default:
-		return fmt.Errorf("kind: webhook, github, linear or slack (not %q)", hive.Clean(t.Kind, 20))
+		return fmt.Errorf("kind: webhook, github, gitlab, linear or slack (not %q)", hive.Clean(t.Kind, 20))
 	}
 	if t.ID == "" {
 		t.ID = shortID(t.Kind)
@@ -250,7 +279,7 @@ func check(h *hive.Hive, t *Trigger) error {
 	}
 	if t.Make == "" {
 		t.Make = MakeMessage
-		if t.Kind == KindGitHub || t.Kind == KindLinear {
+		if t.Kind == KindGitHub || t.Kind == KindGitLab || t.Kind == KindLinear {
 			t.Make = MakeTask
 		}
 	}
@@ -281,9 +310,9 @@ func check(h *hive.Hive, t *Trigger) error {
 		switch t.Auth {
 		case "":
 			t.Auth = AuthToken
-		case AuthToken, AuthHMAC, AuthGitHub:
+		case AuthToken, AuthHMAC, AuthGitHub, AuthGitLab:
 		default:
-			return errors.New("auth: token, hmac or github")
+			return errors.New("auth: token, hmac, github or gitlab")
 		}
 		if t.Auth == AuthToken && t.Token == "" {
 			t.Token = RandomToken()
@@ -295,6 +324,19 @@ func check(h *hive.Hive, t *Trigger) error {
 		if !regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).MatchString(t.Repo) {
 			return errors.New("repo: owner/name")
 		}
+		if strings.TrimSpace(t.Label) == "" {
+			return errors.New("label: the issue label that fires it")
+		}
+	case KindGitLab:
+		t.Repo = strings.Trim(strings.TrimSpace(t.Repo), "/")
+		if !gitlabRepoRe.MatchString(t.Repo) || strings.Contains(t.Repo, "..") {
+			return errors.New("repo: group/name (subgroups too: group/sub/name)")
+		}
+		host, err := GitLabHost(t.Host)
+		if err != nil {
+			return err
+		}
+		t.Host = host
 		if strings.TrimSpace(t.Label) == "" {
 			return errors.New("label: the issue label that fires it")
 		}
@@ -582,6 +624,8 @@ func DefaultTemplate(kind string) string {
 	switch kind {
 	case KindGitHub:
 		return "GitHub issue {{repo}}#{{number}}: {{title}}\n{{url}}\nBy {{author.login}}\n\n{{body}}"
+	case KindGitLab:
+		return "GitLab issue {{repo}}#{{iid}}: {{title}}\n{{web_url}}\nBy {{author.username}}\n\n{{description}}"
 	case KindLinear:
 		return "Linear issue {{identifier}}: {{title}}\n{{url}}\n\n{{description}}"
 	case KindSlack:

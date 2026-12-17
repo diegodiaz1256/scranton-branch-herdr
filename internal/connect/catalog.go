@@ -47,6 +47,8 @@ type PresetDef struct {
 
 const docsGitHubPAT = "https://github.com/settings/personal-access-tokens/new"
 
+const docsGitLabPAT = "https://gitlab.com/-/user_settings/personal_access_tokens"
+
 // Catalog: MCP servers first (keyless, then keyed), then REST APIs, then
 // the custom entries.
 var Catalog = []PresetDef{
@@ -74,6 +76,15 @@ var Catalog = []PresetDef{
 		URL: "https://api.githubcopilot.com/mcp/", Docs: docsGitHubPAT,
 		Fields: []Field{{Key: "Authorization", Label: "Personal access token", Secret: true, Header: true, Format: "Bearer %s", Placeholder: "github_pat_…",
 			Help: "A fine-grained token (Contents, Issues, Pull requests)."}}},
+	{ID: "gitlab", Name: "GitLab", Desc: "Issues, merge requests, pipelines and repositories on gitlab.com or your own instance.", Transport: "stdio",
+		Command: "npx", Args: []string{"-y", "@zereight/mcp-gitlab"}, Docs: docsGitLabPAT,
+		Fields: []Field{
+			{Key: "GITLAB_PERSONAL_ACCESS_TOKEN", Label: "Personal access token", Secret: true, Placeholder: "glpat-…",
+				Help: "User settings → Access tokens: scope api (read_api for read only)."},
+			{Key: "GITLAB_API_URL", Label: "API URL", Default: "https://gitlab.com/api/v4", Help: "Your instance's /api/v4 when self-hosted."},
+			{Key: "GITLAB_PERMISSION_MODE", Label: "Permission mode (optional)", Optional: true, Placeholder: "modify",
+				Help: "readonly: reads only; modify: creates and edits, never deletes; full (default): everything."}},
+		Examples: []string{"List the open issues in <group>/<project> labelled bug.", "Open a merge request from this branch to main."}},
 	{ID: "linear", Name: "Linear", Desc: "Linear's hosted MCP server: issues, projects, comments.", Transport: "http",
 		URL: "https://mcp.linear.app/mcp", Docs: "https://linear.app/settings/account/security",
 		Fields: []Field{{Key: "Authorization", Label: "API key", Secret: true, Header: true, Format: "Bearer %s", Placeholder: "lin_api_…",
@@ -113,6 +124,11 @@ var Catalog = []PresetDef{
 	{ID: "github-api", Name: "GitHub REST API", Desc: "api.github.com through the broker (integration_request).", Transport: "rest",
 		BaseURL: "https://api.github.com", Auth: "github", Docs: "https://docs.github.com/rest",
 		Fields: []Field{{Key: "token", Label: "Personal access token", Secret: true, Placeholder: "github_pat_…", Help: "Fine-grained or classic PAT with the scopes the agents need."}}},
+	{ID: "gitlab-api", Name: "GitLab REST API", Desc: "GitLab REST v4 (gitlab.com or self-hosted) through the broker (integration_request).", Transport: "rest",
+		Auth: "bearer", Docs: "https://docs.gitlab.com/api/rest/",
+		Fields: []Field{
+			{Key: "base_url", Label: "Base URL", Default: "https://gitlab.com/api/v4", Help: "Your instance's https://<host>/api/v4 when self-hosted."},
+			{Key: "token", Label: "Personal access token", Secret: true, Placeholder: "glpat-…", Help: "User settings → Access tokens: scope api (read_api for read only)."}}},
 	{ID: "linear-api", Name: "Linear GraphQL API", Desc: "api.linear.app/graphql: every call POSTs a query.", Transport: "rest",
 		BaseURL: "https://api.linear.app/graphql", Auth: "header", AuthHeader: "Authorization", Docs: "https://developers.linear.app/docs/graphql/working-with-the-graphql-api",
 		Fields: []Field{{Key: "token", Label: "API key", Secret: true, Placeholder: "lin_api_…", Help: "Sent verbatim in Authorization (no Bearer)."}}},

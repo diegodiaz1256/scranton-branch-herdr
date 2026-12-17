@@ -144,11 +144,20 @@ func (s *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse("bad X-Hub-Signature-256")
 			return
 		}
+	case AuthGitLab:
+		// GitLab sends the secret token itself, not a signature.
+		if got := r.Header.Get("X-Gitlab-Token"); got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(t.Secret)) != 1 {
+			refuse("wrong X-Gitlab-Token")
+			return
+		}
 	default:
 		refuse("no authentication set")
 		return
 	}
 	event := r.Header.Get("X-GitHub-Event")
+	if t.Auth == AuthGitLab {
+		event = r.Header.Get("X-Gitlab-Event") // "Issue Hook", "Merge Request Hook", …
+	}
 	if event == "ping" {
 		reply(w, 200, map[string]any{"ok": true, "result": "pong"})
 		return
@@ -168,9 +177,11 @@ func (s *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		title += ": " + event
 		if a, ok := Lookup(fields, "action"); ok {
 			title += " " + toText(a)
+		} else if a, ok := Lookup(fields, "object_attributes.action"); ok {
+			title += " " + toText(a)
 		}
 	}
-	for _, k := range []string{"issue.title", "pull_request.title", "title", "subject"} {
+	for _, k := range []string{"issue.title", "pull_request.title", "object_attributes.title", "title", "subject"} {
 		if v, ok := Lookup(fields, k); ok && toText(v) != "" {
 			title += " · " + toText(v)
 			break

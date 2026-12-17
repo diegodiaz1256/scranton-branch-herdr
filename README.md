@@ -121,7 +121,7 @@ sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search "how do we sign tokens"   # semantic with mempalace, else keywords
 sb memory status                         # which mode, and why
-sb connectors catalog                    # presets: GitHub, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
+sb connectors catalog                    # presets: GitHub, GitLab, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
 sb connectors add github --preset github --agent jim   # asks for the token (or --set KEY=op://…)
 sb office list | open <name> | close     # offices of this herdr session
 sb office tabs [own|ask|close|keep]  # open offices apart (default) or in your workspace
@@ -546,7 +546,9 @@ from the sender `trigger`; answers go to god, like a schedule's.
 sb trigger add webhook --to jim --template "Deploy {{service}} at {{sha}}"   # prints its URL (with a secret token)
 sb trigger add webhook --auth hmac            # X-SB-Signature: sha256=<hex HMAC-SHA256 of the body>
 sb trigger add webhook --auth github --make task   # GitHub's webhook secret (X-Hub-Signature-256)
+sb trigger add webhook --auth gitlab --make task   # GitLab's secret token (X-Gitlab-Token)
 sb trigger add github --repo acme/app --label agent --to jim      # polled with gh every 2 min
+sb trigger add gitlab --repo acme/web/app --label agent --host gitlab.example.com   # polled with glab
 sb trigger add linear --label agent --team ENG                    # key in the vault: sb secret set LINEAR_API_KEY
 sb trigger add slack --to god                 # Socket Mode; tokens in the vault (below)
 sb trigger [list] | show <id> | on <id> | off <id> | rm <id> | test <id> [JSON] | history [<id>] | listen [ADDR]
@@ -559,10 +561,15 @@ sb trigger [list] | show <id> | on <id> | off <id> | rm <id> | test <id> [JSON] 
   listener binds to 127.0.0.1. To reach it from outside, run a tunnel to
   that port (cloudflared, ngrok, `tailscale funnel`); sb opens none.
   `sb trigger listen 0.0.0.0:8787` binds elsewhere (it warns).
-- **GitHub / Linear**: every open issue with the label fires once. When the
-  card it made changes status (or the agent answers the request it made), a
-  comment goes back to the issue ("task h-4 is now doing (jim)"). GitHub uses
-  your `gh` login, or a `GH_TOKEN` from the vault (`--key-secret NAME`).
+- **GitHub / GitLab / Linear**: every open issue with the label fires once.
+  When the card it made changes status (or the agent answers the request it
+  made), a comment goes back to the issue ("task h-4 is now doing (jim)").
+  GitHub uses your `gh` login, or a `GH_TOKEN` from the vault
+  (`--key-secret NAME`). GitLab uses `glab` (any version: it goes through
+  `glab api`) on `--host` (default `gitlab.com`; subgroups are fine in
+  `--repo`), with glab's own login for that host
+  (`glab auth login --hostname H`) or a `GITLAB_TOKEN` from the vault
+  (`--key-secret NAME`, a token with the `api` scope).
 - **Slack**: create a Slack app with Socket Mode on, an app-level token
   (`connections:write`) and a bot token (`app_mentions:read`, `im:history`,
   `chat:write`), subscribe to `app_mention` and `message.im`, then
@@ -1001,6 +1008,8 @@ Agents use a connector's tools; they never see its keys.
 sb connectors catalog                          # presets and what each needs (* = secret)
 sb connectors add gh --preset github --agent jim          # missing values are asked for (no echo)
 sb connectors add lin --preset linear --set Authorization=op://Dev/Linear/key
+sb connectors add gl --preset gitlab --agent jim --set GITLAB_API_URL=https://gitlab.example.com/api/v4
+sb connectors add gla --preset gitlab-api --agent jim     # GitLab's REST API through the broker
 sb connectors add db --preset postgres --set DATABASE_URI=env:STAGING_DB_URL
 sb connectors add api --rest https://api.example.com/v1 --token op://Dev/api/key --method POST --host uploads.example.com
 sb connectors add my --secret API_KEY=... --env REGION=eu -- npx -y some-mcp-server
@@ -1422,7 +1431,7 @@ flags can go before or after the file, and `-h`/`--help` shows the usage.
 | **Connectors, secrets, runners** | above clearance: not in the agent's MCP config, refused by the gateway at runtime, unusable by runners; `deny_connectors` removes them all; unlabelled things take `default_label`. |
 | **Web tools** | `deny_web`: the office web tools and Claude's `WebFetch`/`WebSearch` are off. |
 | **Intake** | rules in `intake:` hold incoming mail (human, trigger, agent) and connector tool results for your review before they reach the recipient (see *Intake review*). |
-| **Triggers** | `deny_triggers`: an agent's replies are not posted to Slack/GitHub/Linear; other levels above the lowest have their values redacted first. |
+| **Triggers** | `deny_triggers`: an agent's replies are not posted to Slack/GitHub/GitLab/Linear; other levels above the lowest have their values redacted first. |
 | **Mail** | a message from a higher to a lower-cleared agent (not to the human) is blocked, redacted (irreversibly, with the level's rules), pseudonymized (see *Mail placeholders*), or held in the sign-off queue with the redacted text; the sender is told. `log.jsonl` (readable by all) gets no subject of such mail. The inboxes and outboxes of agents cleared above an agent, and the human's (below the top zone), are hidden from it like a labelled folder. |
 | **Deliverables** | `research/<topic>` is labelled with the writer's clearance when a write is seen (Claude hooks), or by a label of yours; hidden from lower agents; `memory_search` and `memory_wakeup` drop what an agent is not cleared for. |
 | **Prompt** | a generated block in the role prompt: clearance, what is hidden, your zone text, gateway/placeholder rules, egress rules, who is below it, "ask the human when unsure". It names no dictionary term. |

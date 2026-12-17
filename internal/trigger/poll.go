@@ -1,10 +1,12 @@
 package trigger
 
-// GitHub and Linear polling, and what goes back.
+// GitHub, GitLab and Linear polling, and what goes back.
 //
 // GitHub: `gh issue list --repo R --label L --state open` every Every
 // seconds (gh's own login, or GH_TOKEN from the vault when key_secret is
-// set). Linear: its GraphQL API with the key from the vault. Each open
+// set). GitLab: `glab api projects/<path>/issues?labels=L&state=opened`
+// (glab's login for the trigger's host, or GITLAB_TOKEN from the vault).
+// Linear: its GraphQL API with the key from the vault. Each open
 // issue with the label fires once (trigger-state.json remembers it). When
 // the card it made changes status, or the agent answers the request it
 // made, a comment goes back to the issue (and, for Slack, a post to the
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +58,12 @@ func runGH(h *hive.Hive, t Trigger, args ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return runCLI(cmd, "gh "+args[0]+" "+args[1])
+}
+
+// runCLI runs cmd (at most a minute); a failure says what and the first
+// line of its stderr.
+func runCLI(cmd *exec.Cmd, what string) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -71,7 +80,7 @@ func runGH(h *hive.Hive, t Trigger, args ...string) ([]byte, error) {
 		if i := strings.IndexByte(msg, '\n'); i > 0 {
 			msg = msg[:i]
 		}
-		return nil, fmt.Errorf("gh %s: %s", args[0]+" "+args[1], hive.Clean(orStr(msg, err.Error()), 200))
+		return nil, fmt.Errorf("%s: %s", what, hive.Clean(orStr(msg, err.Error()), 200))
 	}
 	return out, nil
 }
@@ -105,6 +114,85 @@ func PollGitHub(c *herdr.Client, h *hive.Hive, t Trigger, now time.Time) (int, e
 		}
 		is["repo"] = t.Repo
 		ev := Event{Title: t.Repo + "#" + num + ": " + toText(is["title"]), Fields: is, Source: "github " + t.Repo + "#" + num, Ref: ref}
+		if _, err := FireAndRecord(c, h, t, ev, now); err == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// GLab is the glab binary (tests put a fake one on PATH).
+var GLab = "glab"
+
+// glabCmd runs glab against the trigger's instance: glab's own login for
+// that host, or GITLAB_TOKEN from the vault when key_secret is set. It
+// runs in the temp folder so that no git repository around it picks the
+// host or the project.
+func glabCmd(h *hive.Hive, t Trigger, args ...string) (*exec.Cmd, error) {
+	bin, err := exec.LookPath(GLab)
+	if err != nil {
+		return nil, errors.New("glab is not installed (https://gitlab.com/gitlab-org/cli), or not on PATH")
+	}
+	host, err := GitLabHost(t.Host)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = os.TempDir()
+	cmd.Env = append(os.Environ(), "GITLAB_HOST="+host)
+	if t.KeySecret != "" {
+		tok, err := SecretValue(h, t.KeySecret)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "GITLAB_TOKEN="+tok)
+	}
+	// No NO_PROMPT: new glabs warn on it, and the warning would hide the
+	// error. Without a terminal (stdin is /dev/null) glab never prompts.
+	cmd.Env = append(cmd.Env, "GLAB_NO_PROMPT=1", "NO_COLOR=1")
+	return cmd, nil
+}
+
+// glabAPI calls GitLab's REST API (v4) through `glab api`: it works the
+// same in every glab version, old ones without --output json included.
+func glabAPI(h *hive.Hive, t Trigger, args ...string) ([]byte, error) {
+	host, err := GitLabHost(t.Host)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := glabCmd(h, t, append([]string{"api", "--hostname", host}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	return runCLI(cmd, "glab api")
+}
+
+// gitlabProject is the API's id for a project path (group/sub/name).
+func gitlabProject(repo string) string { return url.PathEscape(repo) }
+
+// PollGitLab fires for the open issues with the label not fired yet.
+func PollGitLab(c *herdr.Client, h *hive.Hive, t Trigger, now time.Time) (int, error) {
+	q := url.Values{"state": {"opened"}, "labels": {t.Label}, "per_page": {"50"}, "order_by": {"created_at"}, "sort": {"asc"}}
+	out, err := glabAPI(h, t, "projects/"+gitlabProject(t.Repo)+"/issues?"+q.Encode())
+	if err != nil {
+		return 0, err
+	}
+	var issues []map[string]any
+	if err := json.Unmarshal(out, &issues); err != nil {
+		return 0, errors.New("glab api issues: not JSON")
+	}
+	n := 0
+	for _, is := range issues {
+		iid := toText(is["iid"])
+		if iid == "" {
+			continue
+		}
+		ref := "gitlab:" + t.Repo + "#" + iid
+		if _, seen := LoadState(h).Seen[t.ID+"|"+ref]; seen {
+			continue
+		}
+		is["repo"] = t.Repo
+		ev := Event{Title: t.Repo + "#" + iid + ": " + toText(is["title"]), Fields: is, Source: "gitlab " + t.Repo + "#" + iid, Ref: ref}
 		if _, err := FireAndRecord(c, h, t, ev, now); err == nil {
 			n++
 		}
@@ -203,6 +291,18 @@ var CommentGitHub = func(h *hive.Hive, t Trigger, ref, text string) error {
 		return errors.New("not a GitHub issue")
 	}
 	_, err := runGH(h, t, "issue", "comment", num, "--repo", repo, "--body", text)
+	return err
+}
+
+// CommentGitLab comments (a note) on the issue of ref ("gitlab:g/r#12").
+var CommentGitLab = func(h *hive.Hive, t Trigger, ref, text string) error {
+	rest, ok := strings.CutPrefix(ref, "gitlab:")
+	i := strings.LastIndexByte(rest, '#')
+	if !ok || i <= 0 {
+		return errors.New("not a GitLab issue")
+	}
+	repo, iid := rest[:i], rest[i+1:]
+	_, err := glabAPI(h, t, "--method", "POST", "projects/"+gitlabProject(repo)+"/issues/"+url.PathEscape(iid)+"/notes", "--raw-field", "body="+text)
 	return err
 }
 
@@ -309,7 +409,7 @@ func Sweep(h *hive.Hive, now time.Time, slack func(Trigger) (SlackAPI, error)) {
 			continue
 		}
 		if u.posted != "" {
-			// An agent's words going to Slack, GitHub or Linear leave the office:
+			// An agent's words going to Slack, GitHub, GitLab or Linear leave the office:
 			// sensitivity zones may forbid it, or take the sensitive values out.
 			if policy.TriggersDenied(h, fd.Agent) {
 				Record(h, Entry{At: now, ID: t.ID, Kind: t.Kind, Source: fd.Ref, Result: "reply of " + fd.Agent + " withheld: its sensitivity level may not post outside"})
@@ -330,6 +430,8 @@ func Sweep(h *hive.Hive, now time.Time, slack func(Trigger) (SlackAPI, error)) {
 			err = api.Post(fd.Channel, fd.Thread, u.text)
 		case KindGitHub:
 			err = CommentGitHub(h, *t, fd.Ref, u.text)
+		case KindGitLab:
+			err = CommentGitLab(h, *t, fd.Ref, u.text)
 		case KindLinear:
 			err = CommentLinear(h, *t, fd.Ref, u.text)
 		}

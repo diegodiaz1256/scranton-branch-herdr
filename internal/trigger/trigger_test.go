@@ -587,3 +587,152 @@ func TestServerServesThenStops(t *testing.T) {
 		t.Fatal("lock kept")
 	}
 }
+
+// fakeGLab writes a glab that answers `api … projects/…/issues?…` from a
+// file and records every call, with its GITLAB_HOST and GITLAB_TOKEN.
+func fakeGLab(t *testing.T, issues string) (log string) {
+	t.Helper()
+	bin := t.TempDir()
+	log = filepath.Join(bin, "calls")
+	list := filepath.Join(bin, "issues.json")
+	_ = os.WriteFile(list, []byte(issues), 0o644)
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\n" +
+		"echo \"GITLAB_HOST=$GITLAB_HOST GITLAB_TOKEN=$GITLAB_TOKEN NO_PROMPT=$GLAB_NO_PROMPT PWD=$PWD\" >> " + log + "\n" +
+		"[ \"$1\" = api ] || { echo unknown >&2; exit 1; }\n" +
+		"case \"$*\" in *missing*) echo 'glab: 404 Not Found' >&2; exit 1;; *--method\\ POST*) echo '{\"id\":1}'; exit 0;; *issues\\?*) cat " + list + "; exit 0;; esac\n" +
+		"echo 'glab: 404 Not Found' >&2; exit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "glab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+// GitLab: each open labelled issue becomes a card once (through glab api,
+// on the trigger's host, the project path escaped); when the card moves, a
+// note goes back; a vault token is GITLAB_TOKEN.
+func TestGitLabPollAndStatusComment(t *testing.T) {
+	h := testOffice(t)
+	log := fakeGLab(t, `[{"iid":12,"title":"Login broken","description":"steps…","web_url":"https://gl.example.com/acme/web/app/-/issues/12","author":{"username":"pam"}},{"iid":13,"title":"Typo","description":"","web_url":"u","author":{"username":"jim"}}]`)
+	if err := office.SetSecret(h, "GL_TEST_TOKEN", "glpat-fake", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tr, err := Add(h, Trigger{ID: "gl", Kind: KindGitLab, Repo: "acme/web/app", Host: "https://GL.example.com/", Label: "agent ready", To: "jim", KeySecret: "GL_TEST_TOKEN"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Host != "gl.example.com" || tr.Make != MakeTask {
+		t.Fatalf("defaults: %+v", tr)
+	}
+	if n, err := PollGitLab(nil, h, tr, now); err != nil || n != 2 {
+		t.Fatalf("poll: %d %v", n, err)
+	}
+	if n, _ := PollGitLab(nil, h, tr, now.Add(time.Minute)); n != 0 {
+		t.Fatalf("fired twice: %d", n)
+	}
+	tasks, _ := h.Tasks()
+	if len(tasks) != 2 || tasks[0].Assignee != "jim" || !strings.Contains(tasks[0].Title, "acme/web/app#12: Login broken") {
+		t.Fatalf("cards: %+v", tasks)
+	}
+	calls := readFile(log)
+	if !strings.Contains(calls, "api --hostname gl.example.com projects/acme%2Fweb%2Fapp/issues?") || !strings.Contains(calls, "labels=agent+ready") || !strings.Contains(calls, "state=opened") ||
+		!strings.Contains(calls, "GITLAB_HOST=gl.example.com GITLAB_TOKEN=glpat-fake NO_PROMPT=1") || strings.Contains(calls, "PWD="+mustWd(t)+" ") {
+		t.Fatalf("calls: %s", calls)
+	}
+	Sweep(h, now, nil)
+	if strings.Contains(readFile(log), "POST") {
+		t.Fatal("comment before a change")
+	}
+	if _, _, err := h.PatchTask(tasks[0].ID, map[string]any{"status": "doing"}); err != nil {
+		t.Fatal(err)
+	}
+	Sweep(h, now, nil)
+	Sweep(h, now, nil) // once
+	c := readFile(log)
+	if strings.Count(c, "api --hostname gl.example.com --method POST projects/acme%2Fweb%2Fapp/issues/12/notes --raw-field body=Scranton Branch: task "+tasks[0].ID+" is now doing (jim).") != 1 {
+		t.Fatalf("comment: %s", c)
+	}
+	// Without a vault secret, glab's own login: no GITLAB_TOKEN set by sb.
+	t.Setenv("GITLAB_TOKEN", "")
+	tr2, err := Add(h, Trigger{ID: "gl2", Kind: KindGitLab, Repo: "acme/app", Label: "x"}, now)
+	if err != nil || tr2.Host != DefaultGitLabHost {
+		t.Fatalf("default host: %+v %v", tr2, err)
+	}
+	_ = os.Truncate(log, 0)
+	if _, err := PollGitLab(nil, h, tr2, now); err != nil {
+		t.Fatal(err)
+	}
+	if c := readFile(log); !strings.Contains(c, "GITLAB_HOST=gitlab.com GITLAB_TOKEN= ") {
+		t.Fatalf("own login: %s", c)
+	}
+	// glab failing is an error with its stderr, not a crash.
+	if err := CommentGitLab(h, tr2, "gitlab:acme/missing#1", "hi"); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("glab error: %v", err)
+	}
+	GLab = "glab-missing-for-test"
+	t.Cleanup(func() { GLab = "glab" })
+	if _, err := PollGitLab(nil, h, tr, now); err == nil || !strings.Contains(err.Error(), "glab is not installed") {
+		t.Fatalf("no glab: %v", err)
+	}
+}
+
+func mustWd(t *testing.T) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wd
+}
+
+// GitLab triggers: repo paths with subgroups, hosts from URLs, bad ones refused.
+func TestGitLabCheck(t *testing.T) {
+	h := testOffice(t)
+	now := time.Now()
+	for _, bad := range []Trigger{
+		{Kind: KindGitLab, Repo: "app", Label: "x"},
+		{Kind: KindGitLab, Repo: "a/../b", Label: "x"},
+		{Kind: KindGitLab, Repo: "a/b c", Label: "x"},
+		{Kind: KindGitLab, Repo: "a/b"},
+		{Kind: KindGitLab, Repo: "a/b", Label: "x", Host: "evil host"},
+		{Kind: KindGitLab, Repo: "a/b", Label: "x", Host: "-x.com"},
+		{Kind: KindWebhook, Auth: "gitlabx"},
+	} {
+		if _, err := Add(h, bad, now); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	for in, want := range map[string]string{"": "gitlab.com", "gitlab.example.com": "gitlab.example.com", "https://Git.Corp.io:8443/x/y": "git.corp.io:8443"} {
+		if got, err := GitLabHost(in); err != nil || got != want {
+			t.Fatalf("%q: %q %v", in, got, err)
+		}
+	}
+	if got := Render(DefaultTemplate(KindGitLab), map[string]any{"repo": "g/r", "iid": 3, "title": "T", "web_url": "U", "author": map[string]any{"username": "pam"}, "description": "D"}); got != "GitLab issue g/r#3: T\nU\nBy pam\n\nD" {
+		t.Fatalf("template: %q", got)
+	}
+}
+
+// A GitLab webhook: X-Gitlab-Token must match the secret; the event and
+// object_attributes make the title.
+func TestWebhookGitLab(t *testing.T) {
+	h := testOffice(t)
+	now := time.Now()
+	gl, err := Add(h, Trigger{ID: "glhook", Kind: KindWebhook, Auth: AuthGitLab, Make: MakeTask}, now)
+	if err != nil || gl.Secret == "" {
+		t.Fatalf("add: %+v %v", gl, err)
+	}
+	hd := &Handler{H: h, Now: func() time.Time { return now }}
+	body := `{"object_kind":"issue","object_attributes":{"title":"Crash on save","action":"open","iid":7}}`
+	for _, hdr := range []map[string]string{nil, {"X-Gitlab-Token": "wrong"}, {"X-Hub-Signature-256": "sha256=" + Sign(gl.Secret, []byte(body))}} {
+		if w := post(t, hd, "/hooks/glhook", body, hdr); w.Code != 401 {
+			t.Fatalf("%v: %d", hdr, w.Code)
+		}
+	}
+	if w := post(t, hd, "/hooks/glhook", body, map[string]string{"X-Gitlab-Token": gl.Secret, "X-Gitlab-Event": "Issue Hook"}); w.Code != 202 {
+		t.Fatalf("good: %d %s", w.Code, w.Body)
+	}
+	tasks, _ := h.Tasks()
+	if len(tasks) != 1 || !strings.Contains(tasks[0].Title, "Issue Hook open · Crash on save") {
+		t.Fatalf("card: %+v", tasks)
+	}
+}
