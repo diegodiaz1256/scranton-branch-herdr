@@ -17,6 +17,7 @@ import (
 func init() {
 	hive.MailGate = gate
 	hive.MailLogSubject = logSubject
+	hive.MailForHuman = forHuman
 }
 
 // SecretValues, set by office, lists the vault's secret values so the mail
@@ -85,8 +86,22 @@ func notify(h *hive.Hive, to, conv, subject, body string) {
 	}, to)
 }
 
-// gate is hive.MailGate.
+// gate is hive.MailGate: judge the delivery, then put back the mail
+// placeholders (mailmap.go) the recipient is cleared for.
 func gate(h *hive.Hive, m hive.Message, to string) (hive.Message, bool) {
+	out, ok := judge(h, m, to)
+	if !ok || hive.Reserved(to) || to == "human" {
+		return out, ok
+	}
+	if p, err := Load(h); err == nil && p != nil {
+		if _, e := h.Role(to); e == nil {
+			out = restoreFor(h, p, out, to)
+		}
+	}
+	return out, ok
+}
+
+func judge(h *hive.Hive, m hive.Message, to string) (hive.Message, bool) {
 	p, err := Load(h)
 	if err != nil {
 		// A policy that cannot be read: nothing goes down a level unseen
@@ -147,6 +162,22 @@ func gate(h *hive.Hive, m hive.Message, to string) (hive.Message, bool) {
 		notify(h, m.From, m.Conversation, "[policy] message to "+to+" not delivered",
 			fmt.Sprintf("Your message %s to %s holds %s, which the policy never lets go down to %s. Write it again without it.", m.ID, to, strings.Join(r1.Blocked, ", "), toLv))
 		return m, false
+	}
+	if action == MailPseudonymize {
+		ps, r, err := Pseudonymize(h, p, fromLv, m.Subject, m.Body)
+		if err != nil {
+			h.Log(map[string]any{"kind": "mail-pseudonymize-failed", "id": m.ID, "error": err.Error()})
+			Audit(h, base)
+			return m, false
+		}
+		base["pseudonymized"] = r.Counts
+		Audit(h, base)
+		out := m
+		out.Subject, out.Body = ps[0], ps[1]
+		if r.Total() > 0 {
+			out.Body += fmt.Sprintf("\n\n[policy: %d sensitive value(s) in this message are placeholders such as «MAIL-EMAIL_1»: it came from a %s zone. Use them as they are; the office puts the real value back for whoever is cleared for it]", r.Total(), fromLv)
+		}
+		return out, true
 	}
 	if action == MailRedact {
 		Audit(h, base)
@@ -328,6 +359,9 @@ func Release(h *hive.Hive, id string, d Decision, who string) error {
 		}
 		if d.Edit != "" {
 			out.Body = d.Edit
+		}
+		if p, _ := Load(h); p != nil {
+			out = restoreFor(h, p, out, to)
 		}
 		if !h.Deliver(out, to) {
 			return errors.New("could not deliver to " + to)

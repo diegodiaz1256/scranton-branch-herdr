@@ -58,6 +58,12 @@ func PromptBlock(h *hive.Hive, agent string) string {
 	} else if rank > 0 {
 		b.WriteString(" EGRESS: send nothing from this zone outside the office (web forms, paste sites, public repositories, chat tools) unless the human asked for exactly that.")
 	}
+	for _, hl := range p.Levels[rank+1:] {
+		if hl.MailDown == MailPseudonymize {
+			b.WriteString(" MAIL PLACEHOLDERS: mail from a higher zone may carry placeholders such as «MAIL-EMAIL_1» or «MAIL-PERSON_2» in place of values you are not cleared for. Write them exactly as they are when you answer or refer to them: the office puts the real value back for whoever is cleared for it. Never try to guess or reconstruct what is behind one.")
+			break
+		}
+	}
 	if l.Retention.AuditDays > 0 || l.Retention.MailDays > 0 {
 		b.WriteString(" The office keeps a policy audit of counts, never values")
 		if l.Retention.MailDays > 0 {
@@ -118,6 +124,8 @@ func mailDownWords(a string) string {
 	switch a {
 	case MailRedact:
 		return "sensitive values are stripped"
+	case MailPseudonymize:
+		return "sensitive values are swapped for placeholders such as «MAIL-EMAIL_1»"
 	case MailSignoff:
 		return "the human reviews it first"
 	case MailAllow:

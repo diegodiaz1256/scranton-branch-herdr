@@ -1357,7 +1357,7 @@ default_label: internal        # what is not labelled
 levels:                        # lowest first
   - name: public
   - name: internal
-    mail_down: redact          # a message to an agent cleared lower: block | redact | signoff | allow
+    mail_down: redact          # a message to an agent cleared lower: block | redact | pseudonymize | signoff | allow
     prompt: |                  # your words in the agent's prompt for this zone
       Internal only. Never post it outside the company.
   - name: confidential
@@ -1414,7 +1414,7 @@ flags can go before or after the file, and `-h`/`--help` shows the usage.
 | **Web tools** | `deny_web`: the office web tools and Claude's `WebFetch`/`WebSearch` are off. |
 | **Intake** | rules in `intake:` hold incoming mail (human, trigger, agent) and connector tool results for your review before they reach the recipient (see *Intake review*). |
 | **Triggers** | `deny_triggers`: an agent's replies are not posted to Slack/GitHub/Linear; other levels above the lowest have their values redacted first. |
-| **Mail** | a message from a higher to a lower-cleared agent (not to the human) is blocked, redacted (irreversibly, with the level's rules), or held in the sign-off queue with the redacted text; the sender is told. `log.jsonl` (readable by all) gets no subject of such mail. |
+| **Mail** | a message from a higher to a lower-cleared agent (not to the human) is blocked, redacted (irreversibly, with the level's rules), pseudonymized (see *Mail placeholders*), or held in the sign-off queue with the redacted text; the sender is told. `log.jsonl` (readable by all) gets no subject of such mail. The inboxes and outboxes of agents cleared above an agent, and the human's (below the top zone), are hidden from it like a labelled folder. |
 | **Deliverables** | `research/<topic>` is labelled with the writer's clearance when a write is seen (Claude hooks), or by a label of yours; hidden from lower agents; `memory_search` and `memory_wakeup` drop what an agent is not cleared for. |
 | **Prompt** | a generated block in the role prompt: clearance, what is hidden, your zone text, gateway/placeholder rules, egress rules, who is below it, "ask the human when unsure". It names no dictionary term. |
 
@@ -1537,6 +1537,31 @@ the gateway-mediated connectors are covered: the keyless read-only stdio
 servers an agent runs in its own sandbox cannot read the policy and are not
 held.
 
+### Mail placeholders (`mail_down: pseudonymize`)
+
+Redacting mail that goes down a level loses the thread: the lower agent
+answers about `[REDACTED:email]` and nobody knows which one. With
+`mail_down: pseudonymize` the values the level's gateway rules pseudonymize
+become office-wide placeholders, `«MAIL-EMAIL_1»`, `«MAIL-PERSON_2»`; what
+the rules mask, generalize or block stays so. The map (real values) is
+`policy/mailmap.json` in the office's secrets folder, like the gateway's.
+
+- **Down**: the lower agent gets only placeholders, in the subject and the
+  body (so in its inbox and whatever it writes from them). The same value
+  always gets the same placeholder, in every conversation. Each placeholder
+  is labelled with the highest zone it came down from.
+- **Up**: when mail reaches an agent cleared for a placeholder's zone (the
+  answer, a forward, mail from anyone), the office puts the real value back;
+  for anyone else it stays a placeholder. The human's copy always gets the
+  values. A message released from the sign-off queue is treated the same.
+- **Gateway**: the `MAIL-` namespace is not the gateway's (`«EMAIL_1»`): the
+  lower agent's gateway detects nothing in a mail placeholder and never
+  restores one, so its model sees exactly what the agent got.
+- **Audit**: `mail-down` records the counts per kind (`pseudonymized`), and
+  `mail-restore` how many were put back for whom; never values.
+- Agents cleared below a zone that pseudonymizes are told in their prompt to
+  use the placeholders as they are.
+
 ### Dry run: `sb policy explain`
 
 ```sh
@@ -1548,8 +1573,8 @@ sb policy explain --to ann "…"          # the level of agent ann, and the inta
 Shows every entity found (type, value, position), and for each level (or the
 chosen one): the text as the model would see it under the gateway's rules,
 whether it would be blocked, which agents may receive it by mail as written
-and what `mail_down` would do for the lower-cleared ones (block, redact or
-sign-off), and which intake rules would hold it (a `label>=` rule depends on
+and what `mail_down` would do for the lower-cleared ones (block, redact,
+pseudonymize or sign-off), and which intake rules would hold it (a `label>=` rule depends on
 the source, not the text). Values are printed to your terminal only, never
 logged. Like the rest of `sb policy`, it refuses to run with `SB_AGENT` set.
 

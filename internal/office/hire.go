@@ -556,6 +556,9 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		hiddenFiles = append(hiddenFiles, filepath.Join(other, "mcp.json"))
 	}
 	// Folders, files and deliverables labelled above its clearance.
+	// Mail of a higher zone: the inboxes and outboxes of agents cleared above
+	// it, and the human's (mail placeholders are put back there).
+	hiddenDirs = append(hiddenDirs, policy.HiddenMailDirs(h, o.Name)...)
 	for _, d := range policy.DeniedFor(h, o.Name) {
 		if st, err := os.Stat(d); err == nil && !st.IsDir() {
 			hiddenFiles = append(hiddenFiles, d)

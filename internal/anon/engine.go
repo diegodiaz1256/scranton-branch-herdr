@@ -219,12 +219,31 @@ type Session struct {
 	rev   map[string]string // token -> value
 	next  map[string]int
 	dirty bool
+	// ns: tokens are «NS-ENTITY_N» (NewSessionNS), a shape the plain
+	// sessions' tokenRe never matches: an agent's gateway leaves them alone.
+	ns    string
+	nsRe  *regexp.Regexp
+	label map[string]string // token -> label (AnonymizeLabeled)
 }
 
 // NewSession loads (or starts) the mapping kept at path ("" : memory only).
 // The file holds real values: 0600, in a folder agents cannot read.
-func NewSession(e *Engine, path string) (*Session, error) {
-	s := &Session{eng: e, path: path, fwd: map[string]string{}, rev: map[string]string{}, next: map[string]int{}}
+func NewSession(e *Engine, path string) (*Session, error) { return NewSessionNS(e, path, "") }
+
+var nsRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,11}$`)
+
+// NewSessionNS is NewSession whose tokens are «NS-ENTITY_N»: its own
+// namespace, never restored by a plain session (an agent's gateway) and
+// never confused with one of its tokens.
+func NewSessionNS(e *Engine, path, ns string) (*Session, error) {
+	s := &Session{eng: e, path: path, fwd: map[string]string{}, rev: map[string]string{}, next: map[string]int{}, label: map[string]string{}}
+	if ns != "" {
+		if !nsRe.MatchString(ns) {
+			return nil, fmt.Errorf("token namespace %q: A-Z and digits", ns)
+		}
+		s.ns = ns
+		s.nsRe = regexp.MustCompile(tokOpen + ns + `-[A-Z][A-Z0-9_]*_[0-9]+` + tokClose)
+	}
 	if path == "" {
 		return s, nil
 	}
@@ -237,7 +256,8 @@ func NewSession(e *Engine, path string) (*Session, error) {
 	}
 	var f struct {
 		Next    map[string]int    `json:"next"`
-		Entries map[string]string `json:"entries"` // token -> "entity\x00value"
+		Entries map[string]string `json:"entries"`          // token -> "entity\x00value"
+		Labels  map[string]string `json:"labels,omitempty"` // token -> label
 	}
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("mapping %s: %w", path, err)
@@ -250,6 +270,11 @@ func NewSession(e *Engine, path string) (*Session, error) {
 	}
 	if f.Next != nil {
 		s.next = f.Next
+	}
+	for tok, l := range f.Labels {
+		if _, ok := s.rev[tok]; ok {
+			s.label[tok] = l
+		}
 	}
 	return s, nil
 }
@@ -268,7 +293,8 @@ func (s *Session) saveLocked() error {
 	f := struct {
 		Next    map[string]int    `json:"next"`
 		Entries map[string]string `json:"entries"`
-	}{s.next, map[string]string{}}
+		Labels  map[string]string `json:"labels,omitempty"`
+	}{s.next, map[string]string{}, s.label}
 	for k, tok := range s.fwd {
 		f.Entries[tok] = k
 	}
@@ -303,7 +329,11 @@ func (s *Session) tokenFor(entity, value string) string {
 		return t
 	}
 	s.next[entity]++
-	t := tokOpen + strings.ToUpper(entity) + "_" + strconv.Itoa(s.next[entity]) + tokClose
+	ns := ""
+	if s.ns != "" {
+		ns = s.ns + "-"
+	}
+	t := tokOpen + ns + strings.ToUpper(entity) + "_" + strconv.Itoa(s.next[entity]) + tokClose
 	s.fwd[key] = t
 	s.rev[t] = value
 	s.dirty = true
@@ -311,7 +341,15 @@ func (s *Session) tokenFor(entity, value string) string {
 }
 
 // Anonymize replaces the sensitive spans of text.
-func (s *Session) Anonymize(text string) (string, Result) {
+func (s *Session) Anonymize(text string) (string, Result) { return s.anonymize(text, "", nil) }
+
+// AnonymizeLabeled is Anonymize that also labels each token it writes (the
+// zone a value came from): a token already labelled gets keep(old, label).
+func (s *Session) AnonymizeLabeled(text, label string, keep func(old, cur string) string) (string, Result) {
+	return s.anonymize(text, label, keep)
+}
+
+func (s *Session) anonymize(text, label string, keep func(old, cur string) string) (string, Result) {
 	var res Result
 	if text == "" {
 		return text, res
@@ -350,7 +388,17 @@ func (s *Session) Anonymize(text string) (string, Result) {
 			if m.canon != "" {
 				canon = m.canon
 			}
-			b.WriteString(s.tokenFor(m.entity, canon))
+			t := s.tokenFor(m.entity, canon)
+			if label != "" {
+				nl := label
+				if old, ok := s.label[t]; ok && keep != nil {
+					nl = keep(old, label)
+				}
+				if s.label[t] != nl {
+					s.label[t], s.dirty = nl, true
+				}
+			}
+			b.WriteString(t)
 		}
 	}
 	b.WriteString(text[last:])
@@ -361,17 +409,32 @@ func (s *Session) Anonymize(text string) (string, Result) {
 // Restore puts the real values back in place of the tokens it knows. Tokens
 // it does not know (the model made one up) stay as they are.
 func (s *Session) Restore(text string) string {
+	out, _ := s.RestoreWhere(text, nil)
+	return out
+}
+
+// RestoreWhere is Restore for the tokens whose label ok accepts (nil: all),
+// and how many it put back. A token it does not restore stays as it is.
+func (s *Session) RestoreWhere(text string, ok func(label string) bool) (string, int) {
 	if !strings.Contains(text, tokOpen) {
-		return text
+		return text, 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return tokenRe.ReplaceAllStringFunc(text, func(t string) string {
-		if v, ok := s.rev[t]; ok {
-			return v
+	re := tokenRe
+	if s.nsRe != nil {
+		re = s.nsRe
+	}
+	n := 0
+	out := re.ReplaceAllStringFunc(text, func(t string) string {
+		v, known := s.rev[t]
+		if !known || (ok != nil && !ok(s.label[t])) {
+			return t
 		}
-		return t
+		n++
+		return v
 	})
+	return out, n
 }
 
 // maxTokenLen bounds how much of a possible token is held back in a stream.

@@ -112,6 +112,8 @@ func Explain(h *hive.Hive, p *Policy, text string, levels []string, to string) (
 				le.MailLower = "blocked: it holds " + joinNames(r.Blocked) + ", which never goes down"
 			case le.MailDown == MailRedact:
 				le.MailLower = fmt.Sprintf("delivered redacted (%d value(s) removed)", r.Total())
+			case le.MailDown == MailPseudonymize:
+				le.MailLower = fmt.Sprintf("delivered with %d value(s) as placeholders, put back in replies to cleared agents", r.Total())
 			default:
 				le.MailLower = fmt.Sprintf("held for your sign-off, redacted (%d value(s) removed)", r.Total())
 			}

@@ -22,6 +22,10 @@ var MailGate func(h *Hive, m Message, to string) (Message, bool)
 // every agent can read) instead of the real one.
 var MailLogSubject func(h *Hive, m Message) string
 
+// MailForHuman, when set, gives the copy written to the human's inbox (the
+// policy puts back the mail placeholders: the human is cleared for all).
+var MailForHuman func(h *Hive, m Message) Message
+
 // Message is the hive's FIPA-lite message (HIVE.md §4), field for field
 // compatible with Scranton Branch's HiveMessage.
 type Message struct {
@@ -260,7 +264,11 @@ func (h *Hive) routeMessage(m Message, live map[string]bool) []string {
 	// is written to them, or flagged needs_human, goes to hive/human/inbox.
 	if m.From != "human" && (m.To == "human" || m.NeedsHuman) && SafeMsgID.MatchString(m.ID) {
 		inbox := filepath.Join(h.HumanDir(), "inbox")
-		if h.writeJSON(filepath.Join(inbox, m.ID+".json"), m) == nil {
+		hm := m
+		if MailForHuman != nil {
+			hm = MailForHuman(h, m)
+		}
+		if h.writeJSON(filepath.Join(inbox, m.ID+".json"), hm) == nil {
 			delivered = append(delivered, "human")
 		}
 	}

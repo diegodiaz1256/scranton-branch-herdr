@@ -30,6 +30,10 @@ const (
 	MailRedact  = "redact"  // delivered with the sensitive values taken out
 	MailSignoff = "signoff" // held for the human, who sees the redacted text
 	MailAllow   = "allow"   // delivered as written
+	// MailPseudonymize: delivered with the sensitive values swapped for
+	// office-wide placeholders («MAIL-EMAIL_1», mailmap.go) that are put back
+	// when mail reaches an agent cleared for them again.
+	MailPseudonymize = "pseudonymize"
 )
 
 // Policy is the file the human keeps (policy.json or policy.yaml to import).
@@ -61,7 +65,7 @@ type Level struct {
 	Gateway              Gateway `json:"gateway,omitempty"`
 	Egress               Egress  `json:"egress,omitempty"`
 	// MailDown: a message from this level to a recipient cleared lower
-	// (block | redact | signoff | allow). Default block.
+	// (block | redact | pseudonymize | signoff | allow). Default block.
 	MailDown  string    `json:"mail_down,omitempty"`
 	Retention Retention `json:"retention,omitempty"`
 	// Prompt: the policy text the agent is given, in the human's words.
@@ -204,9 +208,9 @@ func (p *Policy) Validate() error {
 		}
 		seen[l.Name] = true
 		switch l.MailDown {
-		case "", MailBlock, MailRedact, MailSignoff, MailAllow:
+		case "", MailBlock, MailRedact, MailPseudonymize, MailSignoff, MailAllow:
 		default:
-			bad("level %s: mail_down %q: block, redact, signoff or allow", l.Name, l.MailDown)
+			bad("level %s: mail_down %q: block, redact, pseudonymize, signoff or allow", l.Name, l.MailDown)
 		}
 		for ent, a := range l.Gateway.Actions {
 			if !anon.ValidAction(a) {
