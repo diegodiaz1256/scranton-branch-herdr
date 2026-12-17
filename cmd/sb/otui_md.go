@@ -23,14 +23,19 @@ var (
 	reMdFence = regexp.MustCompile("^\\s*(```+|~~~+)\\s*([\\w+#.-]*)")
 )
 
-// span is a run of text in one style.
+// span is a run of text in one style; link, when set, is where it goes
+// (an OSC 8 hyperlink).
 type span struct {
-	s  string
-	st lipgloss.Style
+	s    string
+	st   lipgloss.Style
+	link string
 }
 
 // mdSpans splits a line into styled spans. base is the line's own style.
-func mdSpans(s string, base lipgloss.Style) []span {
+func mdSpans(s string, base lipgloss.Style) []span { return mdSpansL(s, base, nil) }
+
+// mdSpansL is mdSpans with the links lk resolves (nil: none).
+func mdSpansL(s string, base lipgloss.Style, lk *mdLinker) []span {
 	var out []span
 	var cur strings.Builder
 	bold, em, strike := false, false, false
@@ -49,7 +54,7 @@ func mdSpans(s string, base lipgloss.Style) []span {
 	}
 	flush := func() {
 		if cur.Len() > 0 {
-			out = append(out, span{cur.String(), style()})
+			out = append(out, span{cur.String(), style(), ""})
 			cur.Reset()
 		}
 	}
@@ -76,8 +81,13 @@ func mdSpans(s string, base lipgloss.Style) []span {
 			tick := strings.Repeat("`", n)
 			if j := strings.Index(rest[n:], tick); j > 0 {
 				flush()
-				code := rest[n : n+j]
-				out = append(out, span{strings.TrimSpace(code), lipgloss.NewStyle().Background(colField).Foreground(colGold)})
+				code := strings.TrimSpace(rest[n : n+j])
+				st := lipgloss.NewStyle().Background(colField).Foreground(colGold)
+				link := lk.target(code, true) // `deferred.md`, when it is there
+				if link != "" {
+					st = st.Underline(true)
+				}
+				out = append(out, span{code, st, link})
 				i += len([]rune(rest[:n+j+n])) - 1
 				continue
 			}
@@ -120,9 +130,12 @@ func mdSpans(s string, base lipgloss.Style) []span {
 						if k == 1 {
 							text = "image: " + text
 						}
-						out = append(out, span{text, lipgloss.NewStyle().Foreground(colThinking).Underline(true)})
-						if url != text && !strings.HasPrefix(url, "#") {
-							out = append(out, span{" (" + url + ")", stFaint})
+						link := lk.target(url, false)
+						out = append(out, span{text, lipgloss.NewStyle().Foreground(colThinking).Underline(true), link})
+						// A file of the office that is a link needs no address
+						// after it; a web address still shows where it goes.
+						if url != text && !strings.HasPrefix(url, "#") && (link == "" || isWebURL(url)) {
+							out = append(out, span{" (" + url + ")", stFaint, link})
 						}
 						i += len([]rune(rest[:e+c+1])) - 1
 						continue
@@ -154,10 +167,11 @@ func wrapSpans(sp []span, w int, first, rest string) []string {
 	}
 	space := false // a space waits for the next word
 	var spaceSt lipgloss.Style
+	spaceLink := ""
 	for _, s := range sp {
 		for i, wd := range strings.Split(s.s, " ") {
 			if i > 0 {
-				space, spaceSt = true, s.st
+				space, spaceSt, spaceLink = true, s.st, s.link
 			}
 			if wd == "" {
 				continue
@@ -184,16 +198,20 @@ func wrapSpans(sp []span, w int, first, rest string) []string {
 					}
 					continue
 				}
-				cur += s.st.Render(head)
+				cur += osc8(s.link, s.st.Render(head))
 				emit()
 				wd = strings.TrimPrefix(wd, head)
 				ww = strWidth(wd)
 			}
 			if gap == 1 {
-				cur += spaceSt.Render(" ")
+				sp := spaceSt.Render(" ")
+				if spaceLink != "" && spaceLink == s.link {
+					sp = osc8(s.link, sp) // a link of several words is one
+				}
+				cur += sp
 				n++
 			}
-			cur += s.st.Render(wd)
+			cur += osc8(s.link, s.st.Render(wd))
 			n += ww
 			space = false
 		}
@@ -205,13 +223,17 @@ func wrapSpans(sp []span, w int, first, rest string) []string {
 }
 
 // mdLines renders markdown as styled lines of at most w cells.
-func mdLines(src string, w int) []string { return mdRender(src, w, false) }
+func mdLines(src string, w int) []string { return mdRender(src, w, false, nil) }
+
+// mdDoc is mdLines for a file of the office: its links, and file names in
+// backticks that name a file, become hyperlinks (see mdLinker).
+func mdDoc(src string, w int, lk *mdLinker) []string { return mdRender(src, w, false, lk) }
 
 // mdMail is mdLines for something a person or an agent typed: each line
 // break stays one.
-func mdMail(src string, w int) []string { return mdRender(src, w, true) }
+func mdMail(src string, w int) []string { return mdRender(src, w, true, nil) }
 
-func mdRender(src string, w int, hard bool) []string {
+func mdRender(src string, w int, hard bool, lk *mdLinker) []string {
 	w = max(w, 8)
 	var out []string
 	blank := func() {
@@ -242,7 +264,7 @@ func mdRender(src string, w int, hard bool) []string {
 	var para []string
 	endPara := func() {
 		if len(para) > 0 {
-			out = append(out, wrapSpans(mdSpans(strings.Join(para, " "), lipgloss.NewStyle()), w, "", "")...)
+			out = append(out, wrapSpans(mdSpansL(strings.Join(para, " "), lipgloss.NewStyle(), lk), w, "", "")...)
 			para = nil
 		}
 	}
@@ -279,13 +301,13 @@ func mdRender(src string, w int, hard bool) []string {
 			blank()
 			switch len(h[1]) {
 			case 1:
-				ls := wrapSpans(mdSpans(h[2], stGold), w, "", "")
+				ls := wrapSpans(mdSpansL(h[2], stGold, lk), w, "", "")
 				out = append(out, ls...)
 				out = append(out, fg(colMaroonHi).Render(strings.Repeat("━", min(max(vw(ls[0]), 8), w))))
 			case 2:
-				out = append(out, wrapSpans(mdSpans(h[2], stGold), w, fg(colMaroonHi).Render("▌ "), "  ")...)
+				out = append(out, wrapSpans(mdSpansL(h[2], stGold, lk), w, fg(colMaroonHi).Render("▌ "), "  ")...)
 			default:
-				out = append(out, wrapSpans(mdSpans(h[2], stCream.Bold(true)), w, "", "")...)
+				out = append(out, wrapSpans(mdSpansL(h[2], stCream.Bold(true), lk), w, "", "")...)
 			}
 		case reMdRule.MatchString(t) && len(para) == 0:
 			out = append(out, stFaint.Render(strings.Repeat("─", w)))
@@ -293,7 +315,7 @@ func mdRender(src string, w int, hard bool) []string {
 			endPara()
 			q := strings.TrimSpace(strings.TrimLeft(t, "> "))
 			bar := fg(colLilac).Render("┃ ")
-			out = append(out, wrapSpans(mdSpans(q, stDim), w, bar, bar)...)
+			out = append(out, wrapSpans(mdSpansL(q, stDim, lk), w, bar, bar)...)
 		case strings.Contains(t, "|") && i+1 < len(in) && reMdSep.MatchString(in[i+1]):
 			endPara()
 			rows := [][]string{mdCells(t)}
@@ -301,7 +323,7 @@ func mdRender(src string, w int, hard bool) []string {
 				rows = append(rows, mdCells(clean(in[i])))
 			}
 			i--
-			out = append(out, mdTable(rows, w)...)
+			out = append(out, mdTable(rows, w, lk)...)
 		case reMdItem.MatchString(l):
 			endPara()
 			g := reMdItem.FindStringSubmatch(l)
@@ -325,7 +347,7 @@ func mdRender(src string, w int, hard bool) []string {
 				i++
 				text += " " + strings.TrimSpace(clean(in[i]))
 			}
-			out = append(out, wrapSpans(mdSpans(text, st), w, pre, strings.Repeat(" ", vw(pre)))...)
+			out = append(out, wrapSpans(mdSpansL(text, st, lk), w, pre, strings.Repeat(" ", vw(pre)))...)
 		default:
 			para = append(para, t)
 			if hard {
@@ -365,13 +387,13 @@ func mdCells(s string) []string {
 
 // mdTable lays a table out in columns; the widest ones give way when it
 // does not fit, and their cells wrap.
-func mdTable(rows [][]string, w int) []string {
+func mdTable(rows [][]string, w int, lk *mdLinker) []string {
 	n := 0
 	for _, r := range rows {
 		n = max(n, len(r))
 	}
 	plain := func(s string) string {
-		return ansiStrip(strings.Join(wrapSpans(mdSpans(s, lipgloss.NewStyle()), 1<<15, "", ""), ""))
+		return ansiStrip(strings.Join(wrapSpans(mdSpansL(s, lipgloss.NewStyle(), lk), 1<<15, "", ""), ""))
 	}
 	ws := make([]int, n)
 	for _, r := range rows {
@@ -410,7 +432,7 @@ func mdTable(rows [][]string, w int) []string {
 			if i < len(r) {
 				c = r[i]
 			}
-			cells[i] = wrapSpans(mdSpans(c, st), ws[i], "", "")
+			cells[i] = wrapSpans(mdSpansL(c, st, lk), ws[i], "", "")
 			hgt = max(hgt, len(cells[i]))
 		}
 		for l := 0; l < hgt; l++ {

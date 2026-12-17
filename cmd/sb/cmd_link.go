@@ -29,7 +29,7 @@ import (
 
 func registerLinkCmds() {
 	register("open", "open a deliverable link or path in the office view: sb open <sb://...|http://sb.localhost/...|file://...|PATH>", cmdOpen)
-	register("links", "sb:// deliverable links in Windows (WSL): sb links install|uninstall|status", cmdLinks)
+	register("links", "deliverable links: sb links fix [--dry-run] FILE.md (file names in backticks become links); in Windows (WSL): sb links install|uninstall|status", cmdLinks)
 }
 
 // winLinkKey is where Windows looks for the sb: URL scheme (per user: no
@@ -48,6 +48,9 @@ func winLinkCommand(distro, sb string) string {
 // keeps for itself (Windows Terminal, the browser) still opens the
 // office's Deliverables view.
 func cmdLinks(args []string) error {
+	if len(args) > 0 && args[0] == "fix" {
+		return linksFix(args[1:])
+	}
 	distro := os.Getenv("WSL_DISTRO_NAME")
 	if _, err := exec.LookPath("reg.exe"); err != nil || distro == "" {
 		return errors.New("sb links is for WSL: elsewhere herdr's link handler opens sb:// links (Ctrl+click)")
@@ -91,7 +94,7 @@ func cmdLinks(args []string) error {
 		fmt.Printf("sb:// links: registered\n%s\n", strings.TrimSpace(string(out)))
 		return nil
 	}
-	return errors.New("usage: sb links install|uninstall|status")
+	return errors.New("usage: sb links fix [--dry-run] FILE.md | install|uninstall|status")
 }
 
 func cmdOpen(args []string) error {

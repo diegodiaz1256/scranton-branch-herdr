@@ -1023,6 +1023,9 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 			return m.replaceCard(*c), true
 		}
 	case navDelivs:
+		if k == "backspace" && m.prevOpen && !m.histOpen() && m.linkBack() {
+			return nil, true
+		}
 		if cmd, ok := m.delivReviewKey(k); ok {
 			return cmd, true
 		}

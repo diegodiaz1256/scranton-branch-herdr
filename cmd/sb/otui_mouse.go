@@ -241,6 +241,10 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		return m.filterClick(kind, i, double)
 	case "preview":
 		m.prevOpen = true
+	case "plink":
+		if i >= 0 && i < len(m.dv.links) {
+			return m.followLink(m.dv.links[i])
+		}
 
 	case "dbtn":
 		cmd, _ := m.viewKey(rest)

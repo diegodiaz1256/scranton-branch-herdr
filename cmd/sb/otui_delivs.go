@@ -64,6 +64,9 @@ type delivState struct {
 	content map[string]contentEntry
 	bytes   int
 	jump    string // path + query the preview last jumped for
+
+	links []string // the preview's hyperlinks as drawn (zones plink:N)
+	back  []string // files a link was followed from (Backspace)
 }
 
 // ---- Author ----

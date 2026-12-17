@@ -1040,7 +1040,7 @@ func (m *tuiModel) filePreview(d deliverable, w, h int) []string {
 		case strings.ContainsRune(string(b[:min(len(b), 4096)]), 0):
 			lines = []string{stDim.Render("Not a text file: o opens it with the system's app.")}
 		case ext == ".md" || ext == ".markdown":
-			lines = mdLines(string(b), w)
+			lines = mdDoc(string(b), w, m.delivLinker(d))
 		default:
 			for _, l := range strings.Split(strings.ReplaceAll(string(b), "\t", "    "), "\n") {
 				if len(lines) > most {
@@ -1171,6 +1171,7 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 		m.prevTop = clampInt(m.prevTop, m.dv.cur-room+1, m.dv.cur)
 	}
 	top := clampInt(m.prevTop, 0, m.prevMax)
+	shown := lines[top:min(top+room, len(lines))]
 	for i := top; i < min(top+room, len(lines)); i++ {
 		if gut > 0 {
 			body = append(body, m.delivGutter(d, i)+lines[i])
@@ -1190,11 +1191,16 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 				how = "↑↓ line · space mark · c comment · R send · ← back"
 			}
 		}
+		if len(m.dv.back) > 0 && m.prevOpen {
+			how = "⌫ back to the last file · " + how
+		}
 		rule = fmt.Sprintf("── %d–%d of %d · %s ", top+1, min(top+room, len(lines)), len(lines), how)
 	}
 	body = append(body, stFaint.Render(clip(rule+strings.Repeat("─", max(cw-vw(rule), 0)), cw)))
 	m.z.add(x0, y0, w, h, "scroll:preview")
 	m.z.add(x0, y0, w, h, "preview")
+	m.dv.links = m.dv.links[:0]
+	m.linkZones(x0+2+gut, y0+1+2, shown) // after "preview": a click on a link wins
 	m.addZones(x0+2, y0+1+len(body), zs)
 	body = append(body, btns...)
 	return panel(hive.Clean(d.Rel, 200), w, h, body, m.prevOpen, 1)

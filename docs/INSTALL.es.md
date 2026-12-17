@@ -269,6 +269,17 @@ siempre (las webs en el navegador).
 - Sin ratón: selecciona la ruta y elige *Office: open a deliverable link*
   en la paleta de comandos, o ejecuta `sb open <enlace|ruta>`.
 
+Dentro de la vista previa de Entregables, los enlaces de un `.md` también se
+pulsan: los relativos (`./review.md`, `../sprint/plan.md`) se leen desde la
+carpeta del archivo, `research/...` desde la oficina, y los
+`http://sb.localhost/...` tal cual. Un nombre de archivo entre comillas
+invertidas (`` `deferred.md` ``) que existe a su lado o en `research/` es
+enlace también. Un clic abre ese archivo en la misma vista; Retroceso
+(Backspace) vuelve al anterior. Los agentes ya citan otros archivos como
+enlaces Markdown; para un archivo antiguo, `sb links fix [--dry-run]
+archivo.md` convierte esos nombres entre comillas invertidas en enlaces
+relativos.
+
 ### Secretos y runners
 
 Los agentes pueden USAR un secreto sin VERLO nunca. En el panel: la vista

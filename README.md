@@ -731,6 +731,19 @@ link in the browser before herdr sees the click. A file outside the
 Deliverables list (an agent's `.md`, deeper than three folders) opens in the
 viewer pane instead.
 
+**Links between deliverables.** In the Deliverables preview, the links of a
+Markdown file are hyperlinks (OSC 8): relative ones (`./review.md`,
+`../sprint/plan.md`) are read from the file's own folder, `research/...`
+from the office's hive, and `http://sb.localhost/...` as they are. A file
+name in backticks (`` `deferred.md` ``) that names a file next to it or in
+`research/` is a link too. A click on one opens that file in the same
+preview; Backspace goes back to the file you came from (the last 50). A
+Ctrl+click goes to herdr as any link; web links keep their address after
+the text and open in the browser. Agents are told to cite other files as
+Markdown links inside what they write, and `sb links fix [--dry-run]
+FILE.md` turns the names in backticks of an older file into relative links
+(fenced code and names that are not files stay as they are).
+
 Colors are the app's tokens (maroon, gold, the status colors) with 256-
 and 16-color fallbacks; `NO_COLOR=1` turns color off and the view reads
 by its markers. `sb manage --plain` (or `SB_PLAIN=1`) keeps the previous
