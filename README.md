@@ -1221,7 +1221,16 @@ sb access git deny jim github.com:org/proj
 
 - `read` is fetch, clone, archive and LFS download; `write` adds push and LFS
   upload. `*` stays inside one path level (`team/*` is `team/proj`, not
-  `team/a/b`), `**` crosses levels. Another port: `--port N`.
+  `team/a/b`), `**` crosses levels. Another port: `--port N`; without it,
+  `allow` takes the port of the agent's project remote for that host and
+  repository (`ssh://git@host:7999/...` gives `port=7999`), else 22, and
+  says so when a rule for the same repository is on another port. A
+  refusal says when the only rule for the repository is on another port.
+- `deny` removes the one rule named: with rules for the repository on
+  several ports it asks for `--port N` (a line pasted from `rules`, with
+  `port=N`, works too). It never switches git over SSH off, even when no
+  rule is left: each request is then asked (`sb access git off jim`
+  switches it off).
 - Switching it on gives an agent with no rules read rules for its
   project's remotes as they are then, kept with the office's rules (`sb
   access git rules jim` shows them). They are never read again from the
@@ -1230,7 +1239,13 @@ sb access git deny jim github.com:org/proj
 - A repository with no rule is refused with the exact `sb access git allow`
   line in the agent's stderr, and you get a toast and a request in the
   Secrets view (`y` once, `a` always = a rule for exactly that repository,
-  `n` no); the agent runs the git command again after you answer.
+  `n` no); the agent runs the git command again after you answer. For a
+  push, *always* is not a rule for any branch: git sends its refs only once
+  connected, so the push it lets through leaves a write rule limited to the
+  branches it updates (`sb/<agent>/…` as `sb/<agent>/*`, a tag by its full
+  ref), added to that repository's write rule if there is one. `main` and
+  `master` never go in it (they stay protected; `--allow-default-branch` is
+  yours to give), and a push to another branch later asks again.
 - Pushes: the supervisor reads the ref update commands git sends before the
   pack and the ref advertisement the server sent. `--refs 'sb/<agent>/*'`
   limits the refs (branch globs, or full `refs/...` globs; `<agent>` is the

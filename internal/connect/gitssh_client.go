@@ -30,7 +30,7 @@ func RunGitSSH(args []string, sock string, stdin io.Reader, stdout, stderr io.Wr
 		return 0 // git's ssh-variant probe (-G): nothing to print, ssh-like
 	}
 	if sock == "" {
-		fmt.Fprintln(stderr, "sb git-ssh: git over SSH is off for this agent (no "+GitSocketEnv+"). The human can switch it on: sb access git on <agent>")
+		fmt.Fprintln(stderr, "sb git-ssh: no office git gateway in this shell ("+GitSocketEnv+" is not set): git over SSH is off for this agent, or was switched on after it started. The human: sb access git on <agent>, then sb restart <agent>")
 		return 255
 	}
 	c, err := net.DialTimeout("unix", sock, 5*time.Second)

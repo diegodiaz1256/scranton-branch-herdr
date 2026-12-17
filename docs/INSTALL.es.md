@@ -418,13 +418,20 @@ Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
 - Reglas por agente (`host:repo` y `read` o `write`):
   `sb access git allow jim github.com:org/proj write --refs 'sb/jim/*'`,
   `sb access git rules jim`, `sb access git deny jim github.com:org/proj`.
+  Sin `--port`, `allow` usa el puerto del remoto del proyecto para ese host y
+  repositorio (`ssh://git@host:7999/...` da `port=7999`) y avisa si ya hay
+  una regla para el mismo repo en otro puerto. `deny` quita solo la regla
+  indicada (con reglas en varios puertos pide `--port N`) y nunca apaga el
+  acceso Git, aunque no quede ninguna regla.
   Al activarlo, un agente sin reglas recibe reglas de lectura para los
   remotos de su proyecto tal como están en ese momento, guardadas con las de
   la oficina; nunca se vuelven a leer del `.git/config`, que el agente puede
   editar (un remoto que añada ahí no abre nada). Escribir siempre necesita
   una regla. Un repositorio sin regla se rechaza con el
   comando exacto en el stderr del agente y te llega una petición en *Requests*
-  de la vista Secrets (`y` una vez, `a` siempre, `n` no).
+  de la vista Secrets (`y` una vez, `a` siempre, `n` no). En un push,
+  *siempre* crea una regla de escritura limitada a las ramas que ese push
+  actualiza; `main` y `master` nunca entran (siguen protegidas).
 - Pushes: el supervisor lee los comandos de actualización de refs que git
   envía antes del paquete. `--refs` limita las ramas o refs (`<agent>` es el
   nombre del agente); `main` y `master` quedan protegidas salvo

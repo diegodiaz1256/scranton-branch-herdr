@@ -361,7 +361,7 @@ func TestGitSSHFetchEndToEnd(t *testing.T) {
 	sock, _, lg := gateway(t, rule("read"))
 	code, out, errOut := runShim(sock, []byte("0009done\n"), "version=2", "-o", "SendEnv=GIT_PROTOCOL", "-p", "2222", "git@github.com", "git-upload-pack '/org/proj.git'")
 	// Port 2222 is not covered by a port-22 rule.
-	if code != 255 || !strings.Contains(errOut, "not in the agent's git rules") || !strings.Contains(errOut, "sb access git allow ann github.com:org/proj read") {
+	if code != 255 || !strings.Contains(errOut, "is for port 22, and this remote uses port 2222") || !strings.Contains(errOut, "sb access git allow ann github.com:org/proj read --port 2222") {
 		t.Fatalf("port: %d %q", code, errOut)
 	}
 	code, out, errOut = runShim(sock, []byte("0009done\n"), "version=2", "-o", "SendEnv=GIT_PROTOCOL", "-4", "git@github.com", "git-upload-pack '/org/proj.git'")
@@ -562,5 +562,47 @@ func TestShimOffAndProbe(t *testing.T) {
 	}
 	if c := RunGitSSH([]string{"git@github.com", "git-upload-pack 'a/b'"}, "", nil, &o, &e, ""); c != 255 || !strings.Contains(e.String(), "off for this agent") {
 		t.Errorf("off: %d %q", c, e.String())
+	}
+}
+
+// "always" to a write question: the push it lets through hands its refs to
+// Remember (deletes left out); an LFS upload before it keeps the approval.
+func TestGitSSHAlwaysLearnsPush(t *testing.T) {
+	_, inf := fakeSSH(t, advertV0(), "0")
+	sock, g, lg := gateway(t)
+	pending, kept := false, 0
+	var learned [][]string
+	g.Always = func(host string, port int, repo string) bool {
+		if pending {
+			pending = false
+			return true
+		}
+		return false
+	}
+	g.Keep = func(string, int, string) { pending, kept = true, kept+1 }
+	g.Remember = func(host string, port int, repo string, refs []string) (office.GitRule, []string, error) {
+		learned = append(learned, refs)
+		r := office.GitRule{Host: host, Port: port, Repo: repo, Mode: "write", Refs: []string{"feature"}}
+		return r, []string{"main"}, nil
+	}
+	g.Ask = func(string, int, string, string) (bool, bool) { pending = true; return true, true }
+	// LFS first: allowed, the approval stays for the push.
+	if code, _, e := runShim(sock, nil, "", "git@github.com", "git-lfs-authenticate 'org/proj' upload"); code != 0 {
+		t.Fatalf("lfs: %d %q", code, e)
+	}
+	if kept != 1 || !pending || len(learned) != 0 {
+		t.Fatalf("lfs: kept %d pending %v learned %v", kept, pending, learned)
+	}
+	_ = os.Remove(inf)
+	stream := pushCmds(zero40+" "+oidA+" refs/heads/feature", oidB+" "+zero40+" refs/heads/sb/ann/x")
+	code, _, e := runShim(sock, stream, "", "git@github.com", "git-receive-pack '/org/proj.git'")
+	if len(learned) != 1 || strings.Join(learned[0], ",") != "refs/heads/feature" || !strings.Contains(e, "rule kept") || !strings.Contains(e, "main stays protected") {
+		t.Fatalf("push: %d %q learned %v", code, e, learned)
+	}
+	if code != 255 || !strings.Contains(e, "deleting") {
+		t.Errorf("the delete in it is still refused: %d %q", code, e)
+	}
+	if lg.find("git-rule-learned") == nil || pending {
+		t.Error("not logged, or the approval not spent")
 	}
 }

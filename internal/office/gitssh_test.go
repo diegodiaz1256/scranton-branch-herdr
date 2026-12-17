@@ -248,10 +248,10 @@ func TestGitSSHShim(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "g.bin")
 	fake := filepath.Join(t.TempDir(), "sb it")
 	out := filepath.Join(t.TempDir(), "args")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+out+"'\n"), 0o700); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$SB_GITSSH_SOCK\" \"$@\" > '"+out+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := GitSSHShim(fake, dir); err != nil {
+	if err := GitSSHShim(fake, dir, "/run/g.sock"); err != nil {
 		t.Fatal(err)
 	}
 	env := GitSSHEnv([]string{"HOME=/h", "PATH=/usr/bin:/bin"}, fake, "/run/g.sock", dir)
@@ -271,8 +271,23 @@ func TestGitSSHShim(t *testing.T) {
 		t.Fatalf("%v: %s", err, b)
 	}
 	got, _ := os.ReadFile(out)
-	want := "git-ssh\n--as-ssh\n-o\nProxyCommand=socat - PROXY:x\ngit@h.com\ngit-upload-pack 'a/b'\n"
+	want := "/run/g.sock\ngit-ssh\n--as-ssh\n-o\nProxyCommand=socat - PROXY:x\ngit@h.com\ngit-upload-pack 'a/b'\n"
 	if string(got) != want {
 		t.Errorf("shim ran sb with\n%s\nwant\n%s", got, want)
+	}
+	// A shell that dropped SB_GITSSH_SOCK still reaches the gateway.
+	var noSock []string
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "SB_GITSSH_SOCK=") {
+			noSock = append(noSock, kv)
+		}
+	}
+	cmd = exec.Command("/bin/sh", "-c", "ssh git@h.com x")
+	cmd.Env = noSock
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	if got, _ := os.ReadFile(out); !strings.HasPrefix(string(got), "/run/g.sock\n") {
+		t.Errorf("without the variable: %q", got)
 	}
 }

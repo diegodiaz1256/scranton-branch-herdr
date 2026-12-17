@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -291,8 +292,15 @@ func (p GitPolicy) Match(host string, port int, repo, mode string) (GitRule, boo
 	}
 	var best GitRule
 	found, readOnly := false, false
+	var other []string // ports of rules for this repository on another port
 	for _, r := range p.Rules {
-		if r.Host != host || r.port() != port || !GlobMatch(r.Repo, strings.ToLower(repo)) {
+		if r.Host != host || !GlobMatch(r.Repo, strings.ToLower(repo)) {
+			continue
+		}
+		if r.port() != port {
+			if pp := strconv.Itoa(r.port()); !slices.Contains(other, pp) {
+				other = append(other, pp)
+			}
 			continue
 		}
 		if mode == GitWrite && r.Mode != GitWrite {
@@ -308,6 +316,9 @@ func (p GitPolicy) Match(host string, port int, repo, mode string) (GitRule, boo
 	}
 	if readOnly {
 		return GitRule{}, false, "the rules allow only reading " + host + ":" + repo
+	}
+	if len(other) > 0 {
+		return GitRule{}, false, fmt.Sprintf("the agent's rule for %s:%s is for port %s, and this remote uses port %d", host, repo, strings.Join(other, " and "), port)
 	}
 	return GitRule{}, false, host + ":" + repo + " is not in the agent's git rules"
 }
@@ -378,6 +389,114 @@ func RemoveGitRules(h *hive.Hive, agent, spec string) (int, error) {
 	}
 	h.Log(map[string]any{"kind": "git-rule-removed", "agent": agent, "spec": spec, "count": n})
 	return n, SaveAccess(h, a)
+}
+
+// GitRulePort is the port of a rule typed without one: the port of the
+// agent's project remote for that host and repository, else 22. note says
+// where it came from, or that a rule for the same repository is kept for
+// another port. An error when the remotes use more than one.
+func GitRulePort(h *hive.Hive, agent, host, repo string) (port int, note string, err error) {
+	if host, err = NormalizeSSHHost(host); err != nil {
+		return 0, "", err
+	}
+	if repo, err = NormalizeGitRepo(repo, true); err != nil {
+		return 0, "", err
+	}
+	var ports []int
+	for _, r := range GitDefaultRules(GitCwd(h, agent)) {
+		if r.Host == host && GlobMatch(repo, r.Repo) && !slices.Contains(ports, r.port()) {
+			ports = append(ports, r.port())
+		}
+	}
+	sort.Ints(ports)
+	switch {
+	case len(ports) > 1:
+		return 0, "", fmt.Errorf("the project's remotes for %s:%s use ports %s: say which with --port", host, repo, joinInts(ports, " and "))
+	case len(ports) == 1:
+		if ports[0] != 22 {
+			note = fmt.Sprintf("port %d, the one of the project's remote for %s:%s", ports[0], host, repo)
+		}
+		return ports[0], note, nil
+	}
+	var other []int
+	for _, r := range GitRules(h, agent) {
+		if r.Host == host && strings.EqualFold(r.Repo, repo) && r.port() != 22 {
+			other = append(other, r.port())
+		}
+	}
+	if len(other) > 0 {
+		note = fmt.Sprintf("note: %s also has a rule for %s:%s on port %s; this one is for port 22 (--port changes that)", agent, host, repo, joinInts(other, " and "))
+	}
+	return 22, note, nil
+}
+
+func joinInts(n []int, sep string) string {
+	s := make([]string, len(n))
+	for i, v := range n {
+		s[i] = strconv.Itoa(v)
+	}
+	return strings.Join(s, sep)
+}
+
+// RemoveGitRule drops agent's one rule for host:repo (the repository
+// glob as the rule has it) on port (0: the only port it has a rule on;
+// an error when it has several). It never switches git over SSH off.
+// left: how many rules agent keeps.
+func RemoveGitRule(h *hive.Hive, agent, spec string, port int) (removed GitRule, left int, err error) {
+	host, repo, err := ParseGitSpec(spec)
+	if err != nil {
+		return removed, 0, err
+	}
+	if host, err = NormalizeSSHHost(host); err != nil {
+		return removed, 0, err
+	}
+	if repo, err = NormalizeGitRepo(repo, true); err != nil {
+		return removed, 0, err
+	}
+	if port == 22 {
+		port = 0
+	}
+	defer h.Lock("access")()
+	a := LoadAccess(h)
+	var hits []GitRule
+	for _, r := range a.Git[agent] {
+		if r.Host == host && strings.EqualFold(r.Repo, repo) {
+			hits = append(hits, r)
+		}
+	}
+	var ports []int
+	for _, r := range hits {
+		ports = append(ports, r.port())
+	}
+	sort.Ints(ports)
+	var target *GitRule
+	for i, r := range hits {
+		if (port == 0 && len(hits) == 1) || (port != 0 && r.port() == port) {
+			target = &hits[i]
+		}
+	}
+	switch {
+	case len(hits) == 0:
+		return removed, len(a.Git[agent]), fmt.Errorf("%s has no rule for %s:%s (sb access git rules %s)", agent, host, repo, agent)
+	case target == nil && port == 0:
+		return removed, len(a.Git[agent]), fmt.Errorf("%s has rules for %s:%s on ports %s: say which with --port", agent, host, repo, joinInts(ports, " and "))
+	case target == nil:
+		return removed, len(a.Git[agent]), fmt.Errorf("%s has no rule for %s:%s on port %d (it has one on port %s)", agent, host, repo, port, joinInts(ports, " and "))
+	}
+	removed = *target
+	var keep []GitRule
+	for _, r := range a.Git[agent] {
+		if r.Key() != removed.Key() {
+			keep = append(keep, r)
+		}
+	}
+	if len(keep) == 0 {
+		delete(a.Git, agent)
+	} else {
+		a.Git[agent] = keep
+	}
+	h.Log(map[string]any{"kind": "git-rule-removed", "agent": agent, "rule": removed.String(), "left": len(keep)})
+	return removed, len(keep), SaveAccess(h, a)
 }
 
 // GitSSHEnabled: git over SSH is on for agent now.
@@ -520,6 +639,10 @@ func GitEffective(h *hive.Hive, agent string, defaults []GitRule) GitPolicy {
 
 type gitGrant struct {
 	At time.Time `json:"at"`
+	// Always: an "always" to a write question. The push it lets through
+	// leaves a rule for the branches it updates (GitRuleFromPush); only
+	// GitAlwaysSpend spends it.
+	Always bool `json:"always,omitempty"`
 }
 
 func gitGrantsPath(h *hive.Hive) string { return filepath.Join(SecretsDir(h), "git-grants.json") }
@@ -543,7 +666,7 @@ func GitOnceSpend(h *hive.Hive, agent, host string, port int, repo, mode string)
 	}
 	for _, m := range modes {
 		k := gitGrantKey(agent, host, port, repo, m)
-		if _, ok := all[k]; ok {
+		if g, ok := all[k]; ok && !g.Always {
 			delete(all, k)
 			return writeSecret(gitGrantsPath(h), all) == nil
 		}
@@ -552,11 +675,91 @@ func GitOnceSpend(h *hive.Hive, agent, host string, port int, repo, mode string)
 }
 
 func grantGitOnce(h *hive.Hive, agent, host string, port int, repo, mode string) error {
+	return grantGit(h, agent, host, port, repo, mode, false)
+}
+
+// GitAlwaysGrant leaves (again) an "always" write approval for the next
+// push: a git-lfs-authenticate before it does not use it up.
+func GitAlwaysGrant(h *hive.Hive, agent, host string, port int, repo string) error {
+	return grantGit(h, agent, host, port, repo, GitWrite, true)
+}
+
+func grantGit(h *hive.Hive, agent, host string, port int, repo, mode string, always bool) error {
+	if port == 0 {
+		port = 22
+	}
 	defer h.Lock("git-grants")()
 	all := map[string]gitGrant{}
 	readSecretJSON(gitGrantsPath(h), &all)
-	all[gitGrantKey(agent, host, port, repo, mode)] = gitGrant{At: time.Now().UTC()}
+	all[gitGrantKey(agent, host, port, repo, mode)] = gitGrant{At: time.Now().UTC(), Always: always}
 	return writeSecret(gitGrantsPath(h), all)
+}
+
+// GitAlwaysSpend uses up an "always" write approval; false when there is
+// none. The push it lets through then calls GitRuleFromPush.
+func GitAlwaysSpend(h *hive.Hive, agent, host string, port int, repo string) bool {
+	if port == 0 {
+		port = 22
+	}
+	defer h.Lock("git-grants")()
+	all := map[string]gitGrant{}
+	readSecretJSON(gitGrantsPath(h), &all)
+	k := gitGrantKey(agent, host, port, repo, GitWrite)
+	if g, ok := all[k]; ok && g.Always {
+		delete(all, k)
+		return writeSecret(gitGrantsPath(h), all) == nil
+	}
+	return false
+}
+
+// GitRefsOf are the refs globs a push of refs (full names) asks for: a
+// branch by its name, sb/<agent>/… as sb/<agent>/* (the office's pattern
+// for an agent's branches), a tag or another ref by its full name.
+// Protected branches (main, master) never: skipped lists them.
+func GitRefsOf(agent string, refs []string) (globs, skipped []string) {
+	add := func(g string) {
+		if !slices.Contains(globs, g) {
+			globs = append(globs, g)
+		}
+	}
+	for _, ref := range refs {
+		b, isBranch := strings.CutPrefix(ref, "refs/heads/")
+		switch {
+		case !isBranch:
+			add(ref)
+		case slices.Contains(ProtectedBranches, b):
+			if !slices.Contains(skipped, b) {
+				skipped = append(skipped, b)
+			}
+		case strings.HasPrefix(b, "sb/"+agent+"/"):
+			add("sb/<agent>/*")
+		default:
+			add(b)
+		}
+	}
+	return globs, skipped
+}
+
+// GitRuleFromPush keeps the rule an "always" approval asked for: write on
+// exactly host:repo, for the refs the push updated (GitRefsOf), added to
+// the refs of a write rule already there. Never a rule without refs (any
+// branch): with nothing to keep (only main or master) no rule is made.
+func GitRuleFromPush(h *hive.Hive, agent, host string, port int, repo string, refs []string) (GitRule, []string, error) {
+	globs, skipped := GitRefsOf(agent, refs)
+	if len(globs) == 0 {
+		return GitRule{}, skipped, nil
+	}
+	r := GitRule{Host: host, Port: port, Repo: repo, Mode: GitWrite, Refs: globs}
+	if c, err := r.Check(); err == nil {
+		for _, o := range GitRules(h, agent) {
+			if o.Key() == c.Key() && o.Mode == GitWrite && len(o.Refs) > 0 {
+				o.Refs = append(o.Refs, slices.DeleteFunc(globs, func(g string) bool { return slices.Contains(o.Refs, g) })...)
+				r = o
+			}
+		}
+	}
+	nr, err := AddGitRule(h, agent, r)
+	return nr, skipped, err
 }
 
 // FileGitAsk asks the human whether agent may use host:repo in mode
@@ -574,16 +777,22 @@ func GitTarget(host string, port int, repo string) string {
 	return host + ":" + repo
 }
 
-// answerGit is AnswerRun for a git question: always adds a rule (the exact
-// repository; a write one keeps the protected branches), once a single use.
+// answerGit is AnswerRun for a git question: always adds a rule for the
+// exact repository (a write one, at the push, for the branches it updates:
+// never main or master, never any branch), once a single use.
 func answerGit(h *hive.Hive, a RunnerAsk, allow, always bool) error {
 	host, repo := a.Host, a.Why
 	port, _ := strconv.Atoi(a.Fingerprint)
 	if allow {
 		var err error
-		if always {
+		switch {
+		case always && a.Key == GitWrite:
+			// The refs are not known yet (git sends them once connected):
+			// the push this lets through leaves the rule, for its branches.
+			err = GitAlwaysGrant(h, a.Agent, host, port, repo)
+		case always:
 			_, err = AddGitRule(h, a.Agent, GitRule{Host: host, Port: port, Repo: repo, Mode: a.Key})
-		} else {
+		default:
 			err = grantGitOnce(h, a.Agent, host, port, repo, a.Key)
 		}
 		if err != nil {
@@ -601,7 +810,11 @@ func answerGit(h *hive.Hive, a RunnerAsk, allow, always bool) error {
 	}
 	CloseRunnerAsk(h, a.ID)
 	if allow {
-		informSystem(h, a.Agent, "[git] "+target+" approved", "The human approved git ("+a.Key+") over SSH for "+target+". Run the git command again.")
+		msg := "The human approved git (" + a.Key + ") over SSH for " + target + ". Run the git command again."
+		if always && a.Key == GitWrite {
+			msg += " Your next push there leaves a rule for the branches it updates (main and master stay protected)."
+		}
+		informSystem(h, a.Agent, "[git] "+target+" approved", msg)
 	} else {
 		informSystem(h, a.Agent, "[git] "+target+" declined", "The human declined git over SSH for "+target+". Do not try again; say what you needed it for.")
 	}
@@ -650,12 +863,21 @@ func GitSSHShimDir(h *hive.Hive, name string) string {
 
 // GitSSHShim writes dir/ssh, a script that runs `sb git-ssh` as ssh (with
 // AsSSHFlag: the sandbox's own transport options are dropped).
-func GitSSHShim(sbBin, dir string) error {
+//
+// sock, the agent's gateway, is written into it as the default of
+// SB_GITSSH_SOCK: a shell that drops the variable (a sandbox's own ssh
+// wrapper) still reaches the office, instead of git being told git over
+// SSH is off.
+func GitSSHShim(sbBin, dir, sock string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	_ = os.Chmod(dir, 0o700)
-	script := "#!/bin/sh\n# sb: git over SSH through the office (sb access git). Not a real ssh.\nexec " + shellQuote(sbBin) + " git-ssh " + GitSSHAsSSHFlag + ` "$@"` + "\n"
+	script := "#!/bin/sh\n# sb: git over SSH through the office (sb access git). Not a real ssh.\n"
+	if sock != "" {
+		script += `[ -n "$SB_GITSSH_SOCK" ] || SB_GITSSH_SOCK=` + shellQuote(sock) + "\nexport SB_GITSSH_SOCK\n"
+	}
+	script += "exec " + shellQuote(sbBin) + " git-ssh " + GitSSHAsSSHFlag + ` "$@"` + "\n"
 	tmp := filepath.Join(dir, ".ssh.tmp")
 	if err := os.WriteFile(tmp, []byte(script), 0o700); err != nil {
 		return err

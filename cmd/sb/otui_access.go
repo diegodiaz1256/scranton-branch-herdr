@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"scranton-branch-herdr/internal/hive"
@@ -92,7 +93,7 @@ func gitAskText(a office.RunnerAsk) []string {
 	what := map[string]string{office.GitRead: "read (fetch, clone, pull)", office.GitWrite: "write (push)"}[a.Key]
 	return []string{
 		a.Agent + " wants git over SSH on " + t + ": " + what,
-		"Once: this call only. Always: a rule for exactly this repository" + map[bool]string{true: " (a write rule keeps main and master protected)", false: ""}[a.Key == office.GitWrite] + ", until you remove it (sb access git deny " + a.Agent + " " + a.Host + ":" + a.Why + ").",
+		"Once: this call only. Always: a rule for exactly this repository" + map[bool]string{true: ", for the branches this push updates (main and master stay protected; a later push elsewhere asks again)", false: ""}[a.Key == office.GitWrite] + ", until you remove it (sb access git deny " + a.Agent + " " + a.Host + ":" + a.Why + map[bool]string{true: " --port " + strconv.Itoa(port), false: ""}[port != 0 && port != 22] + ").",
 		"Only git's own services run, with your keys outside its sandbox; the agent never sees a key.",
 	}
 }

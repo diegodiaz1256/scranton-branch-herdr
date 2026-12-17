@@ -104,6 +104,12 @@ type GitSSH struct {
 	Policy func() office.GitPolicy
 	// Once spends a one-time approval.
 	Once func(host string, port int, repo, mode string) bool
+	// Always spends an "always" write approval (nil: none): the push it
+	// lets through gives Remember its refs, which keeps them as a rule.
+	// Keep leaves it again (an LFS upload before the push).
+	Always   func(host string, port int, repo string) bool
+	Keep     func(host string, port int, repo string)
+	Remember func(host string, port int, repo string, refs []string) (office.GitRule, []string, error)
 	// Ask asks the human and waits: allow, and whether they answered
 	// (nil: no questions, the request is refused).
 	Ask func(host string, port int, repo, mode string) (allow, answered bool)
@@ -125,6 +131,13 @@ func NewGitSSH(h *hive.Hive, agent string, defaults []office.GitRule) *GitSSH {
 		Policy:  func() office.GitPolicy { return office.GitEffective(h, agent, defaults) },
 		Once: func(host string, port int, repo, mode string) bool {
 			return office.GitOnceSpend(h, agent, host, port, repo, mode)
+		},
+		Always: func(host string, port int, repo string) bool {
+			return office.GitAlwaysSpend(h, agent, host, port, repo)
+		},
+		Keep: func(host string, port int, repo string) { _ = office.GitAlwaysGrant(h, agent, host, port, repo) },
+		Remember: func(host string, port int, repo string, refs []string) (office.GitRule, []string, error) {
+			return office.GitRuleFromPush(h, agent, host, port, repo, refs)
 		},
 		Ask: func(host string, port int, repo, mode string) (bool, bool) {
 			a, err := office.FileGitAsk(h, agent, host, port, repo, mode)
@@ -265,14 +278,18 @@ func (g *GitSSH) ServeConn(c net.Conn) {
 		return
 	}
 	if !g.Enabled() {
-		g.refuse(fw, rec, "git over SSH is off for this agent", "")
+		g.refuse(fw, rec, "git over SSH is off for this agent (switched off by the human; its rules are kept)", "Human: sb access git on "+g.Agent)
 		return
 	}
 	port := hi.Port
 	if port == 0 {
 		port = 22
 	}
-	rule, ok, why := g.authorize(host, port, gc)
+	rule, ok, why, learn := g.authorize(host, port, gc)
+	if learn && gc.Service != svcReceivePack && g.Keep != nil {
+		g.Keep(host, port, gc.Repo) // for the push that follows
+		learn = false
+	}
 	if !ok {
 		hint := "Human: sb access git allow " + g.Agent + " " + host + ":" + gc.Repo + " " + gc.Mode
 		if port != 22 {
@@ -283,38 +300,49 @@ func (g *GitSSH) ServeConn(c net.Conn) {
 	}
 	rec["allowed"] = true
 	g.log(rec)
-	code := g.run(c, fw, hi, host, port, gc, rule)
+	code := g.run(c, fw, hi, host, port, gc, rule, learn)
 	_ = fw.frame(frExit, []byte{byte(code >> 24), byte(code >> 16), byte(code >> 8), byte(code)})
 }
 
 // authorize checks the rules, a one-time approval, then asks the human.
-func (g *GitSSH) authorize(host string, port int, gc GitCommand) (office.GitRule, bool, string) {
-	rule, ok, why := g.Policy().Match(host, port, gc.Repo, gc.Mode)
+// learn: an "always" write approval let it through; the push keeps its
+// refs as a rule (Remember).
+func (g *GitSSH) authorize(host string, port int, gc GitCommand) (rule office.GitRule, ok bool, why string, learn bool) {
+	rule, ok, why = g.Policy().Match(host, port, gc.Repo, gc.Mode)
 	if ok {
-		return rule, true, ""
+		return rule, true, "", false
 	}
+	// A one-time approval: write, the office's protections (no main or
+	// master, no deletes), any other ref.
 	once := office.GitRule{Host: host, Port: port, Repo: gc.Repo, Mode: gc.Mode}
-	if g.Once != nil && g.Once(host, port, gc.Repo, gc.Mode) {
-		return once, true, ""
+	spend := func() (bool, bool) {
+		if gc.Mode == office.GitWrite && g.Always != nil && g.Always(host, port, gc.Repo) {
+			return true, true
+		}
+		return g.Once != nil && g.Once(host, port, gc.Repo, gc.Mode), false
+	}
+	if ok, learn := spend(); ok {
+		return once, true, "", learn
 	}
 	if g.Ask == nil {
-		return rule, false, why
+		return rule, false, why, false
 	}
 	allow, answered := g.Ask(host, port, gc.Repo, gc.Mode)
 	switch {
 	case !answered:
-		return rule, false, why + " (the human has not answered yet: run the git command again after they approve)"
+		return rule, false, why + " (the human has not answered yet: run the git command again after they approve)", false
 	case !allow:
-		return rule, false, "the human declined"
+		return rule, false, "the human declined", false
 	}
-	// An "always" left a rule; a "once" a one-time approval.
+	// An "always" left a rule (or, for a write, an approval that makes
+	// one); a "once" a one-time approval.
 	if r, ok, _ := g.Policy().Match(host, port, gc.Repo, gc.Mode); ok {
-		return r, true, ""
+		return r, true, "", false
 	}
-	if g.Once != nil && g.Once(host, port, gc.Repo, gc.Mode) {
-		return once, true, ""
+	if ok, learn := spend(); ok {
+		return once, true, "", learn
 	}
-	return rule, false, why
+	return rule, false, why, false
 }
 
 func (g *GitSSH) sshArgs(hi Hello, host string, gc GitCommand) []string {
@@ -338,7 +366,7 @@ func (g *GitSSH) sshArgs(hi Hello, host string, gc GitCommand) []string {
 }
 
 // run executes the real ssh for an allowed request and streams it.
-func (g *GitSSH) run(c net.Conn, fw *frameWriter, hi Hello, host string, port int, gc GitCommand, rule office.GitRule) int {
+func (g *GitSSH) run(c net.Conn, fw *frameWriter, hi Hello, host string, port int, gc GitCommand, rule office.GitRule, learn bool) int {
 	bin := g.SSH
 	if bin == "" {
 		bin = "ssh"
@@ -416,6 +444,31 @@ func (g *GitSSH) run(c net.Conn, fw *frameWriter, hi Hello, host string, port in
 			}
 			ok, why := CheckPush(rule, g.Agent, cmds, a)
 			g.log(map[string]any{"kind": "git-push", "host": host, "repo": gc.Repo, "refs": refs, "allowed": ok, "why": why})
+			if learn && g.Remember != nil {
+				// The "always": a rule for the refs this push updates (also
+				// when the push itself is refused: main, a delete).
+				var full []string
+				for _, c := range cmds {
+					if !c.Delete() {
+						full = append(full, c.Ref)
+					}
+				}
+				r, skipped, err := g.Remember(host, port, gc.Repo, full)
+				note := ""
+				switch {
+				case err != nil:
+					note = "the rule for this approval could not be kept: " + err.Error()
+				case r.Host == "":
+					note = "no rule kept for this approval: it pushed only to " + strings.Join(skipped, ", ") + ", which stays protected"
+				default:
+					note = "rule kept: " + r.String()
+					if len(skipped) > 0 {
+						note += " (" + strings.Join(skipped, ", ") + " stays protected)"
+					}
+				}
+				g.log(map[string]any{"kind": "git-rule-learned", "host": host, "repo": gc.Repo, "note": note})
+				_ = fw.frame(frStderr, []byte("sb git-ssh: "+note+"\n"))
+			}
 			if !ok {
 				denied <- why
 				cancel()

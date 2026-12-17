@@ -88,7 +88,7 @@ func (s *gitSSHServer) stop() {
 	}
 }
 
-const gitUsage = "sb access git on|off <agent> | allow <agent> <host>:<repo-glob> [read|write] [--port N] [--refs GLOB[,GLOB]] [--allow-default-branch] [--allow-delete] | deny <agent> <host>:<repo-glob> | rules <agent>"
+const gitUsage = "sb access git on|off <agent> | allow <agent> <host>:<repo-glob> [read|write] [--port N] [--refs GLOB[,GLOB]] [--allow-default-branch] [--allow-delete] | deny <agent> <host>:<repo-glob> [--port N] | rules <agent>"
 
 func cmdAccessGit(h *hive.Hive, args []string) error {
 	if len(args) == 0 {
@@ -135,6 +135,7 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 			return err
 		}
 		r := office.GitRule{Host: host, Repo: repo, Mode: office.GitRead}
+		portSet := false
 		rest := args[2:]
 		for i := 0; i < len(rest); i++ {
 			switch a := rest[i]; a {
@@ -153,6 +154,7 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 					if r.Port, err = strconv.Atoi(rest[i]); err != nil {
 						return fmt.Errorf("--port %q", rest[i])
 					}
+					portSet = true
 				} else {
 					for _, g := range strings.Split(rest[i], ",") {
 						if g = strings.TrimSpace(g); g != "" {
@@ -164,24 +166,60 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 				return fmt.Errorf("unknown: %s (usage: %s)", a, gitUsage)
 			}
 		}
+		note := ""
+		if !portSet {
+			// The port of the project's remote for it: a rule for 22 would
+			// never match ssh://host:7999/… (and the gateway would ask).
+			if r.Port, note, err = office.GitRulePort(h, agent, host, repo); err != nil {
+				return err
+			}
+		}
 		r, err = office.AddGitRule(h, agent, r)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("%s: allowed %s\n", agent, r.String())
+		if note != "" {
+			fmt.Println(note)
+		}
 		if r.Mode == office.GitWrite && len(r.Refs) == 0 {
 			fmt.Println("no --refs: any branch or tag may be pushed except main and master (--allow-default-branch lifts that)")
 		}
 		return nil
 	case "deny":
-		if len(args) != 2 {
-			return errors.New("usage: sb access git deny <agent> <host>:<repo-glob>   (the rule as sb access git rules shows it)")
+		usage := errors.New("usage: sb access git deny <agent> <host>:<repo-glob> [--port N]   (the rule as sb access git rules shows it)")
+		if len(args) < 2 {
+			return usage
 		}
-		n, err := office.RemoveGitRules(h, agent, args[1])
+		port := 0
+		for i := 2; i < len(args); i++ {
+			v, isPort := strings.CutPrefix(args[i], "port=") // as rules shows it
+			switch {
+			case args[i] == "--port" && i+1 < len(args):
+				i++
+				v, isPort = args[i], true
+			case args[i] == "read" || args[i] == "write" || args[i] == "+default-branch" || args[i] == "+delete" || strings.HasPrefix(args[i], "refs="):
+				continue // the rest of a line pasted from rules
+			}
+			if !isPort {
+				return usage
+			}
+			if port, err = strconv.Atoi(v); err != nil || port <= 0 || port > 65535 {
+				return fmt.Errorf("--port %q", v)
+			}
+		}
+		r, left, err := office.RemoveGitRule(h, agent, args[1], port)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s: removed %d rule(s)\n", agent, n)
+		fmt.Printf("%s: removed %s\n", agent, r.String())
+		on := office.GitSSHEnabled(h, agent)
+		switch {
+		case left == 0 && on:
+			fmt.Printf("no rules left: git over SSH stays on, and each git request is asked in Secrets (sb access git off %s switches it off)\n", agent)
+		case on:
+			fmt.Printf("%d rule(s) left; git over SSH stays on\n", left)
+		}
 		return nil
 	case "rules":
 		fmt.Print(gitRulesText(h, agent))
