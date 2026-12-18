@@ -623,8 +623,8 @@ sb policy gateway                               # estado del gateway de IA
 
 El formato del fichero (YAML o JSON), los puntos donde se aplica (arranque,
 sandbox, conectores, secretos, runners, correo, entregables, memoria, web,
-disparadores) y los límites están en la sección «Sensitivity zones» del
-README. En resumen:
+disparadores) y los límites están en [Sensitivity zones](policy.md)
+(en inglés). En resumen:
 
 - Un agente **no arranca** si su motor, modelo o endpoint no cumple su nivel
   (por ejemplo `restricted` solo con modelos locales o endpoints de empresa con

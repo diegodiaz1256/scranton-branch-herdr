@@ -586,16 +586,16 @@ levels:
 	}
 }
 
-// The README's policy example must validate.
+// The policy example in docs/policy.md must validate.
 func TestReadmePolicyExample(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "policy.md"))
 	if err != nil {
 		t.Skip(err)
 	}
 	s := string(b)
-	i := strings.Index(s, "### The policy file")
+	i := strings.Index(s, "# The policy file")
 	if i < 0 {
-		t.Fatal("README has no policy file section")
+		t.Fatal("docs/policy.md has no policy file section")
 	}
 	s = s[i:]
 	j := strings.Index(s, "```yaml\n")

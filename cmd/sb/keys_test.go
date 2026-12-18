@@ -68,14 +68,14 @@ func TestKeysInstall(t *testing.T) {
 	}
 }
 
-// The README's shortcut table is the code's.
+// The shortcut table in docs/herdr-ui.md is the code's.
 func TestKeysReadme(t *testing.T) {
-	b, err := os.ReadFile("../../README.md")
+	b, err := os.ReadFile("../../docs/herdr-ui.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(b), keysMarkdown()) {
-		t.Fatalf("README shortcut table out of date; paste `sb keys --markdown`:\n%s", keysMarkdown())
+		t.Fatalf("docs/herdr-ui.md shortcut table out of date; paste `sb keys --markdown`:\n%s", keysMarkdown())
 	}
 	for _, k := range keyTable {
 		if !contains(actionIDs, k.Action) && k.Action != "agent-" {

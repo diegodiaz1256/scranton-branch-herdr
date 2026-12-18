@@ -4,7 +4,7 @@ package main
 // action at once, Alt+1..9 goes to agent N (herdr's own indexed keys skip
 // an agent that is not running, and then do nothing at all). One table drives everything: `sb keys` (the list), the cheatsheet
 // popup (Office: keys), the launcher (Office: launcher), the block
-// `sb keys install` writes into herdr's config.toml, and the README table
+// `sb keys install` writes into herdr's config.toml, and the table in docs/herdr-ui.md
 // (a test keeps it in step).
 
 import (
@@ -83,7 +83,7 @@ func keysBlock(indexed bool) string {
 	return b.String()
 }
 
-// keysMarkdown is the README table.
+// keysMarkdown is the shortcut table in docs/herdr-ui.md.
 func keysMarkdown() string {
 	var b strings.Builder
 	b.WriteString("| Key | Does |\n|---|---|\n")
