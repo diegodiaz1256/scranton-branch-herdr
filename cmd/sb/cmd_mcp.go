@@ -213,7 +213,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 		srv.Tools = append(srv.Tools, mcp.Tool{Name: "human_permission", Description: "Ask the human whether a worker may do what it is waiting for (a [permission] message names the id). sb shows the question and takes the answer itself: you do not decide, summarize or answer it. Call it at once; it returns when they answered.",
 			InputSchema: mcp.Obj([]string{"id"}, map[string]any{"id": mcp.Str("the request's id, perm-...")}),
 			Ask: func(a map[string]any) (string, error) {
-				return office.HumanPermission(h, str(a, "id"), srv.Elicit)
+				return office.HumanPermission(h, str(a, "id"), srv.ElicitUntil)
 			}})
 	}
 	return srv

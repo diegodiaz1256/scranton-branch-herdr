@@ -42,10 +42,20 @@ var (
 	ErrGone      = errors.New("the session ended")
 )
 
+// ErrWithdrawn: ElicitUntil's done closed first; the client was told to
+// close the dialog (notifications/cancelled), and a late answer is dropped.
+var ErrWithdrawn = errors.New("the question was withdrawn")
+
 // Elicit shows the human a form in the client's own dialog and waits. The
 // model neither writes the question nor gives the answer. action is accept,
 // decline or cancel.
 func (s *Server) Elicit(message string, schema map[string]any) (action string, content map[string]any, err error) {
+	return s.ElicitUntil(message, schema, nil)
+}
+
+// ElicitUntil is Elicit that gives up when done closes (nil: never): the
+// question was answered somewhere else.
+func (s *Server) ElicitUntil(message string, schema map[string]any, done <-chan struct{}) (action string, content map[string]any, err error) {
 	s.mu.Lock()
 	if !s.canAsk || s.send == nil {
 		s.mu.Unlock()
@@ -70,6 +80,13 @@ func (s *Server) Elicit(message string, schema map[string]any) (action string, c
 		return r.Action, r.Content, nil
 	case <-s.closed:
 		return "", nil, ErrGone
+	case <-done:
+		s.mu.Lock()
+		delete(s.waits, id)
+		s.mu.Unlock()
+		s.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled",
+			"params": map[string]any{"requestId": id, "reason": "answered elsewhere"}})
+		return "", nil, ErrWithdrawn
 	}
 }
 

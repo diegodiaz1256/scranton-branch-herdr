@@ -1,14 +1,19 @@
 package office
 
-// Permission prompts of the workers, asked in the orchestrator's session.
-// The human answers one agent, not each.
+// Permission prompts of the workers, in the human's queue.
 //
 // A worker's Claude is about to ask: its PermissionRequest hook files the
-// request (control/asks/, which no agent can write) and waits. The
-// orchestrator gets a mail and calls the human_permission tool. sb's MCP
-// server then shows a dialog of its own in that session (MCP elicitation)
-// and files the human's answer. The orchestrator neither writes the
-// question nor gives the answer: it only opens the dialog.
+// request (control/asks/, which no agent can write) and waits, while the
+// CLI shows its own dialog in the worker's pane. The human answers either
+// there or from their queue: the dashboard's approvals (Hires view), the
+// toast, sb jump, the phone. The first answer wins and closes the other:
+// an answer from the queue is the hook's decision (the CLI closes its
+// dialog); one in the pane ends the hook, and the request leaves the queue.
+// The orchestrator is not in the way: its turn never waits on a worker's
+// question. With approvals = orchestrator (sb config set approvals) it also
+// gets a mail and opens a dialog of sb's own in its session (MCP
+// elicitation, the human_permission tool), withdrawn when the request is
+// answered elsewhere. Each answer is logged with where it came from.
 
 import (
 	"crypto/rand"
@@ -44,11 +49,85 @@ type PermAskReq struct {
 }
 
 // askAnswer is the human's. Pane: give it back to the worker's own pane.
+// Via: where it was given (dashboard, orchestrator dialog, …).
 type askAnswer struct {
-	Allow  bool   `json:"allow"`
-	Always bool   `json:"always,omitempty"`
-	Note   string `json:"note,omitempty"`
-	Pane   bool   `json:"pane,omitempty"`
+	Allow  bool      `json:"allow"`
+	Always bool      `json:"always,omitempty"`
+	Note   string    `json:"note,omitempty"`
+	Pane   bool      `json:"pane,omitempty"`
+	Via    string    `json:"via,omitempty"`
+	By     string    `json:"by,omitempty"`
+	At     time.Time `json:"at,omitempty"`
+}
+
+// Where an answer was given (askAnswer.Via, the log).
+const (
+	ViaDashboard = "dashboard"
+	ViaDialog    = "orchestrator dialog"
+	ViaPane      = "its own pane"
+)
+
+// Approvals modes (hive.Office.Approvals).
+const (
+	ApprovalsHuman        = "human"
+	ApprovalsOrchestrator = "orchestrator"
+)
+
+// ApprovalsMode is where the office sends workers' permission prompts.
+func ApprovalsMode(h *hive.Hive) string {
+	if h.Office().Approvals == ApprovalsOrchestrator {
+		return ApprovalsOrchestrator
+	}
+	return ApprovalsHuman
+}
+
+// ErrAnswered: someone answered the request first.
+var ErrAnswered = errors.New("already answered")
+
+// fileAnswer files the one answer of a request: the first one wins (a
+// second, from anywhere, is ErrAnswered), and the file is whole when the
+// hook sees it (written aside, then linked in).
+func fileAnswer(h *hive.Hive, id string, a askAnswer) error {
+	if a.At.IsZero() {
+		a.At = time.Now().UTC()
+	}
+	if a.By == "" {
+		a.By = askWho()
+	}
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	dst := askPath(h, id, ".answer")
+	tmp := dst + "." + strconv.Itoa(os.Getpid()) + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	if err := os.Link(tmp, dst); err != nil {
+		if os.IsExist(err) {
+			return ErrAnswered
+		}
+		return err
+	}
+	return nil
+}
+
+// askAnswerOf reads a filed answer.
+func askAnswerOf(h *hive.Hive, id string) (askAnswer, bool) {
+	var a askAnswer
+	b, err := os.ReadFile(askPath(h, id, ".answer"))
+	return a, err == nil && json.Unmarshal(b, &a) == nil
+}
+
+// askWho: the human at this machine (their login name), for the log.
+func askWho() string {
+	for _, k := range []string{"USER", "LOGNAME", "USERNAME"} {
+		if v := os.Getenv(k); v != "" {
+			return hive.Clean(v, 64)
+		}
+	}
+	return "human"
 }
 
 var askEvery = 400 * time.Millisecond // how often the hook looks
@@ -117,9 +196,10 @@ func godCanAsk(c *herdr.Client, h *hive.Hive, agent string) bool {
 // Claude Code, or nil to leave the prompt in the worker's pane.
 func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any, stop <-chan os.Signal) map[string]any {
 	god := h.Office().Orchestrator
-	if agent == god || !godCanAsk(c, h, agent) {
-		return nil
+	if agent == god || !hive.NameRe.MatchString(agent) {
+		return nil // the human answers the orchestrator in its pane
 	}
+	viaGod := ApprovalsMode(h) == ApprovalsOrchestrator && godCanAsk(c, h, agent)
 	tool, _ := p["tool_name"].(string)
 	input, _ := p["tool_input"].(map[string]any)
 	cwd, _ := p["cwd"].(string)
@@ -127,6 +207,9 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 		return nil
 	}
 	if tool == "AskUserQuestion" { // not a permission: its boss is who it asks
+		if god == "" {
+			return nil
+		}
 		return map[string]any{"behavior": "deny", "message": "The human does not watch this pane. Ask " + god + " instead: hive_send(to=\"" + god + "\", act=\"query\") with the question and its options, then end your turn. The answer wakes you."}
 	}
 	var id [6]byte
@@ -137,30 +220,33 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 	}
 	defer os.Remove(askPath(h, r.ID, ".answer"))
 	defer os.Remove(askPath(h, r.ID, ".json"))
-	h.Log(map[string]any{"kind": "permission-asked", "agent": agent, "tool": tool, "id": r.ID})
-	notifyAsk(c, h, r) // the human can answer in the dashboard too (approvals.go)
-	// No word of the worker's goes in: the dialog shows the call, and only
-	// the human reads it there.
-	mail := h.Send(map[string]any{"to": god, "act": "request", "subject": "[permission] " + r.ID + ": " + agent + " waits for the human", "requires_reply": false,
-		"body": "Call human_permission(id=\"" + r.ID + "\") now. It asks the human in a dialog here; they decide, not you. Then go on."}, "system", nil)
-	defer func() { h.MarkDone(god, []string{mail.ID}) }() // over: nothing to answer
-	_, _ = RouteAndWake(c, h)
-	for n := 1; ; n++ {
+	h.Log(map[string]any{"kind": "permission-asked", "agent": agent, "tool": tool, "id": r.ID, "to": map[bool]string{true: ApprovalsOrchestrator, false: ApprovalsHuman}[viaGod]})
+	notifyAsk(c, h, r) // the human's queue: the dashboard, sb jump, the phone
+	if viaGod {
+		// No word of the worker's goes in: the dialog shows the call, and
+		// only the human reads it there.
+		mail := h.Send(map[string]any{"to": god, "act": "request", "subject": "[permission] " + r.ID + ": " + agent + " waits for the human", "requires_reply": false,
+			"body": "Call human_permission(id=\"" + r.ID + "\") now. It asks the human in a dialog here; they decide, not you. Then go on."}, "system", nil)
+		defer func() { h.MarkDone(god, []string{mail.ID}) }() // over: nothing to answer
+		_, _ = RouteAndWake(c, h)
+	}
+	for {
 		select {
-		case <-stop: // answered in its own pane
+		case <-stop: // answered in its own pane: the CLI ended the hook
+			// Taken by nobody else from now on (a late answer elsewhere is
+			// refused), and logged with where it was given.
+			if fileAnswer(h, r.ID, askAnswer{Pane: true, Via: ViaPane}) == nil {
+				h.Log(map[string]any{"kind": "permission-answered", "agent": agent, "tool": tool, "id": r.ID, "via": ViaPane})
+			}
 			return nil
 		case <-time.After(askEvery):
 		}
-		if b, err := os.ReadFile(askPath(h, r.ID, ".answer")); err == nil {
-			var a askAnswer
-			if json.Unmarshal(b, &a) != nil || a.Pane {
+		if a, ok := askAnswerOf(h, r.ID); ok {
+			if a.Pane {
 				return nil
 			}
-			h.Log(map[string]any{"kind": "permission-answered", "agent": agent, "tool": tool, "id": r.ID, "allow": a.Allow, "always": a.Always})
+			h.Log(map[string]any{"kind": "permission-answered", "agent": agent, "tool": tool, "id": r.ID, "allow": a.Allow, "always": a.Always, "via": a.Via, "by": a.By})
 			return a.decision(r)
-		}
-		if n%25 == 0 && !godCanAsk(c, h, agent) {
-			return nil
 		}
 	}
 }
@@ -264,7 +350,9 @@ func (r PermAskReq) Question(role string) string {
 
 // HumanPermission is the orchestrator's tool: it shows the request to the
 // human and files their answer. What it returns is for the orchestrator.
-func HumanPermission(h *hive.Hive, id string, elicit func(string, map[string]any) (string, map[string]any, error)) (string, error) {
+// The dialog is withdrawn (elicit's done closes) as soon as the request is
+// answered elsewhere or its worker stops waiting.
+func HumanPermission(h *hive.Hive, id string, elicit func(string, map[string]any, <-chan struct{}) (string, map[string]any, error)) (string, error) {
 	waiting := WaitingAsks(h)
 	var r *PermAskReq
 	for i := range waiting {
@@ -291,11 +379,28 @@ func HumanPermission(h *hive.Hive, id string, elicit func(string, map[string]any
 	open := askPath(h, r.ID, ".open")
 	_ = os.WriteFile(open, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	defer os.Remove(open)
+	done, quit := make(chan struct{}), make(chan struct{})
+	defer close(quit)
+	go func() { // answered elsewhere, or no longer waited for
+		for {
+			select {
+			case <-quit:
+				return
+			case <-time.After(askEvery):
+			}
+			if !slices.ContainsFunc(WaitingAsks(h), func(w PermAskReq) bool { return w.ID == r.ID }) {
+				close(done)
+				return
+			}
+		}
+	}()
 	action, content, err := elicit(q, mcp.Obj([]string{"answer"}, map[string]any{
 		"answer": map[string]any{"type": "string", "title": "Your answer", "enum": opts},
-		"note":   map[string]any{"type": "string", "title": "Note for " + r.Agent, "description": "optional, with Deny: what to do instead"}}))
-	a := askAnswer{}
+		"note":   map[string]any{"type": "string", "title": "Note for " + r.Agent, "description": "optional, with Deny: what to do instead"}}), done)
+	a := askAnswer{Via: ViaDialog}
 	switch {
+	case errors.Is(err, mcp.ErrWithdrawn):
+		return answeredElsewhere(h, *r), nil
 	case errors.Is(err, mcp.ErrCannotAsk):
 		a.Pane = true
 	case err != nil:
@@ -311,9 +416,12 @@ func HumanPermission(h *hive.Hive, id string, elicit func(string, map[string]any
 		note, _ := content["note"].(string)
 		a.Note = CleanText(note, 1000)
 	}
-	if err := hive.WriteJSONAtomic(askPath(h, r.ID, ".answer"), a); err != nil {
+	if err := fileAnswer(h, r.ID, a); errors.Is(err, ErrAnswered) {
+		return answeredElsewhere(h, *r), nil
+	} else if err != nil {
 		return "", err
 	}
+	h.Log(map[string]any{"kind": "permission-answered-human", "agent": r.Agent, "tool": r.Tool, "id": r.ID, "allow": a.Allow, "always": a.Always, "via": a.Via})
 	switch {
 	case a.Pane:
 		return "This session cannot show the question. Tell the human that " + r.Agent + " asks in its own pane.", nil
@@ -321,4 +429,13 @@ func HumanPermission(h *hive.Hive, id string, elicit func(string, map[string]any
 		return "The human allowed it. " + r.Agent + " goes on by itself.", nil
 	}
 	return "The human said no. " + r.Agent + " was told.", nil
+}
+
+// answeredElsewhere is what the orchestrator hears when its dialog lost
+// the race: the human answered in the dashboard or the worker's pane.
+func answeredElsewhere(h *hive.Hive, r PermAskReq) string {
+	if a, ok := askAnswerOf(h, r.ID); ok && a.Via != "" {
+		return "Nothing to do: the human already answered " + r.Agent + "'s request (" + a.Via + "). Go on."
+	}
+	return "Nothing to do: " + r.Agent + "'s request is over (answered in its pane, or it stopped waiting). Go on."
 }

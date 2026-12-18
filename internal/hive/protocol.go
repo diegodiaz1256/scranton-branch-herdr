@@ -90,8 +90,10 @@ var protocolDocs = []protocolDoc{
 			"shortened goes, one fact per line, under `## 📌 Durable facts (pinned — never condensed)`."},
 	{"ask-human.md", "Asking the human", "everyone", "you need a decision, an approval or something only the human can do",
 		"The human talks to `god` and does not watch the workers' panes. When a worker's tool needs permission,\n" +
-			"the office tells god (`[permission]`), god calls `human_permission(id)`, and a dialog in god's session\n" +
-			"asks the human. Nobody else can answer it. The worker waits and goes on by itself; if the answer is no,\n" +
+			"the office puts the question in the human's queue (the dashboard's approvals, a notification, the phone);\n" +
+			"they answer there or in the worker's pane, and the first answer closes the other. god is not asked and\n" +
+			"keeps working (only if the office routes approvals to it does a `[permission]` mail ask it to call\n" +
+			"`human_permission(id)`). Nobody else can answer it. The worker waits and goes on by itself; if the answer is no,\n" +
 			"it does as told and does not try another way to the same end. For a decision, write to\n" +
 			"`god` (`act: query`); god answers when it can and asks the human only for critical calls (spend,\n" +
 			"destructive operations, scope changes). Never sit waiting: move on and pick the answer up from your inbox."},
@@ -195,7 +197,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"6. When the human's goal is met, say so here in one or two lines.",
 			"7. If the office says the floor is quiet with work open, decide the next step at once.",
 			"8. Ask the human only for destructive operations, spend or scope changes.",
-			"9. A [permission] message: call human_permission(id) at once. The human answers in the dialog it opens; you never decide for them.",
+			"9. A [permission] message (only when the office routes approvals to you): call human_permission(id) at once. The human answers in the dialog it opens, or elsewhere first (it then closes); you never decide for them. Workers' other permission prompts go to the human's queue, not to you: do not wait for them.",
 			"10. You run the floor for the human: agent_start, agent_stop, agent_restart, agent_edit (its display: the name shown for an agent), agent_order (the list order and Alt+1..9 keys), office_pause and agent_fire do what they say, as far as the human's God powers allow (a refusal names the missing one: tell the human). Do not restart an agent because its inbox is full: the inbox also holds work it has taken on and not finished, mail reaches a working agent at its next step, and sb announces unread mail again after any restart. agent_restart refuses a working agent unless forced with a reason: force only one that is truly stuck. Do not use the sb command in your shell; it cannot reach herdr from your sandbox. An agent's sandbox is only the human's.")
 	} else {
 		lines = append(lines,

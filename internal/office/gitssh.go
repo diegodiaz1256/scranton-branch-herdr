@@ -439,8 +439,9 @@ func joinInts(n []int, sep string) string {
 }
 
 // RemoveGitRule drops agent's one rule for host:repo (the repository
-// glob as the rule has it) on port (0: the only port it has a rule on;
-// an error when it has several). It never switches git over SSH off.
+// glob as the rule has it) on port: 22 is port 22, even beside a rule on
+// another port; GitPortUnset, the only port it has a rule on (an error
+// when it has several). It never switches git over SSH off.
 // left: how many rules agent keeps.
 func RemoveGitRule(h *hive.Hive, agent, spec string, port int) (removed GitRule, left int, err error) {
 	host, repo, err := ParseGitSpec(spec)
@@ -452,9 +453,6 @@ func RemoveGitRule(h *hive.Hive, agent, spec string, port int) (removed GitRule,
 	}
 	if repo, err = NormalizeGitRepo(repo, true); err != nil {
 		return removed, 0, err
-	}
-	if port == 22 {
-		port = 0
 	}
 	defer h.Lock("access")()
 	a := LoadAccess(h)
@@ -471,14 +469,14 @@ func RemoveGitRule(h *hive.Hive, agent, spec string, port int) (removed GitRule,
 	sort.Ints(ports)
 	var target *GitRule
 	for i, r := range hits {
-		if (port == 0 && len(hits) == 1) || (port != 0 && r.port() == port) {
+		if (port == GitPortUnset && len(hits) == 1) || (port != GitPortUnset && r.port() == port) {
 			target = &hits[i]
 		}
 	}
 	switch {
 	case len(hits) == 0:
 		return removed, len(a.Git[agent]), fmt.Errorf("%s has no rule for %s:%s (sb access git rules %s)", agent, host, repo, agent)
-	case target == nil && port == 0:
+	case target == nil && port == GitPortUnset:
 		return removed, len(a.Git[agent]), fmt.Errorf("%s has rules for %s:%s on ports %s: say which with --port", agent, host, repo, joinInts(ports, " and "))
 	case target == nil:
 		return removed, len(a.Git[agent]), fmt.Errorf("%s has no rule for %s:%s on port %d (it has one on port %s)", agent, host, repo, port, joinInts(ports, " and "))
@@ -498,6 +496,9 @@ func RemoveGitRule(h *hive.Hive, agent, spec string, port int) (removed GitRule,
 	h.Log(map[string]any{"kind": "git-rule-removed", "agent": agent, "rule": removed.String(), "left": len(keep)})
 	return removed, len(keep), SaveAccess(h, a)
 }
+
+// GitPortUnset: no port given (RemoveGitRule). Never a real port.
+const GitPortUnset = 0
 
 // GitSSHEnabled: git over SSH is on for agent now.
 func GitSSHEnabled(h *hive.Hive, agent string) bool {

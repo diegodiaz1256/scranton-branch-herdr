@@ -47,7 +47,7 @@ func TestHumanPermission(t *testing.T) {
 		r := fileAsk(t, h, "perm-1", os.Getpid())
 		_ = os.Remove(askPath(h, "perm-1", ".answer"))
 		var q string
-		_, _ = HumanPermission(h, "perm-1", func(m string, _ map[string]any) (string, map[string]any, error) {
+		_, _ = HumanPermission(h, "perm-1", func(m string, _ map[string]any, _ <-chan struct{}) (string, map[string]any, error) {
 			q = m
 			if !InDialog(h, h.Office().Orchestrator) {
 				t.Error("the router may type into the dialog")

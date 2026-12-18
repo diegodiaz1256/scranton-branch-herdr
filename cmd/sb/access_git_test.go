@@ -66,4 +66,27 @@ func TestAccessGitPorts(t *testing.T) {
 	if !office.GitSSHEnabled(h, "jim") || !strings.Contains(out, "no rules left: git over SSH stays on") {
 		t.Fatalf("deny last: %s", out)
 	}
+
+	// Port 22 named beside a rule on 7999, and options before the agent.
+	_ = capture(t, func() {
+		for _, a := range [][]string{
+			{"allow", "jim", "git.example.org:team/proj", "read", "--port", "22"},
+			{"allow", "--port", "7999", "jim", "git.example.org:team/proj", "write", "--refs", "sb/jim/*"},
+		} {
+			if err := cmdAccessGit(h, a); err != nil {
+				t.Fatal(a, err)
+			}
+		}
+	})
+	if rs := office.GitRules(h, "jim"); len(rs) != 2 {
+		t.Fatalf("rules %+v", rs)
+	}
+	_ = capture(t, func() {
+		if err := cmdAccessGit(h, []string{"deny", "--port", "22", "jim", "git.example.org:team/proj"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if rs := office.GitRules(h, "jim"); len(rs) != 1 || rs[0].Port != 7999 {
+		t.Fatalf("deny --port 22 left %+v", rs)
+	}
 }

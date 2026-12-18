@@ -63,3 +63,54 @@ func TestElicit(t *testing.T) {
 }
 
 func toJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// A question withdrawn (answered elsewhere): the client is told to close
+// it, the tool returns, and a late answer is dropped.
+func TestElicitWithdrawn(t *testing.T) {
+	var s *Server
+	stop := make(chan struct{})
+	s = &Server{Name: "x", Tools: []Tool{
+		{Name: "ask", Ask: func(map[string]any) (string, error) {
+			_, _, err := s.ElicitUntil("sure?", Obj(nil, nil), stop)
+			return "", err
+		}}}}
+	ir, iw := io.Pipe()
+	or, ow := io.Pipe()
+	go func() { _ = s.Serve(ir, ow) }()
+	lines := bufio.NewScanner(or)
+	next := func() map[string]any {
+		lines.Scan()
+		var m map[string]any
+		_ = json.Unmarshal(lines.Bytes(), &m)
+		return m
+	}
+	say := func(l string) { _, _ = io.WriteString(iw, l+"\n") }
+	say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"elicitation":{}}}}`)
+	next()
+	say(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask"}}`)
+	q := next()
+	if q["method"] != "elicitation/create" {
+		t.Fatal(q)
+	}
+	close(stop)
+	got := []map[string]any{next(), next()}
+	var cancelled, result bool
+	for _, m := range got {
+		if m["method"] == "notifications/cancelled" {
+			p, _ := m["params"].(map[string]any)
+			cancelled = p["requestId"] == q["id"]
+		}
+		if m["id"] == float64(2) {
+			result = strings.Contains(toJSON(m), ErrWithdrawn.Error())
+		}
+	}
+	if !cancelled || !result {
+		t.Fatal(got)
+	}
+	say(`{"jsonrpc":"2.0","id":"` + q["id"].(string) + `","result":{"action":"accept"}}`) // late: dropped
+	say(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	if m := next(); m["id"] != float64(3) {
+		t.Fatal(m)
+	}
+	iw.Close()
+}

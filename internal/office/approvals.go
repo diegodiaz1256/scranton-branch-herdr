@@ -27,15 +27,23 @@ var ErrAskOver = errors.New("that request is over (answered, or the agent stoppe
 // always applies the "always allow" rules Claude Code suggested (session
 // only), when there are any; note goes to the agent with a deny.
 func AnswerAsk(h *hive.Hive, id string, allow, always bool, note string) (PermAskReq, error) {
+	return AnswerAskVia(h, id, allow, always, note, ViaDashboard)
+}
+
+// AnswerAskVia is AnswerAsk from somewhere else (via: the log's "where").
+// Only the first answer to a request counts: later ones are ErrAskOver.
+func AnswerAskVia(h *hive.Hive, id string, allow, always bool, note, via string) (PermAskReq, error) {
 	for _, r := range WaitingAsks(h) {
 		if r.ID != id {
 			continue
 		}
-		a := askAnswer{Allow: allow, Always: allow && always && len(r.Rules) > 0, Note: CleanText(note, 1000)}
-		if err := hive.WriteJSONAtomic(askPath(h, r.ID, ".answer"), a); err != nil {
+		a := askAnswer{Allow: allow, Always: allow && always && len(r.Rules) > 0, Note: CleanText(note, 1000), Via: hive.Clean(via, 40)}
+		if err := fileAnswer(h, r.ID, a); errors.Is(err, ErrAnswered) {
+			return r, ErrAskOver
+		} else if err != nil {
 			return r, err
 		}
-		h.Log(map[string]any{"kind": "permission-answered-human", "agent": r.Agent, "tool": r.Tool, "id": r.ID, "allow": a.Allow, "always": a.Always})
+		h.Log(map[string]any{"kind": "permission-answered-human", "agent": r.Agent, "tool": r.Tool, "id": r.ID, "allow": a.Allow, "always": a.Always, "via": a.Via})
 		return r, nil
 	}
 	return PermAskReq{}, ErrAskOver
@@ -68,7 +76,7 @@ func notifyAsk(c *herdr.Client, h *hive.Hive, r PermAskReq) {
 	}
 	_ = c.Call("notification.show", map[string]any{
 		"title": "Approval: " + AvatarOf(h, r.Agent).Prefix() + hive.Clean(r.Agent, 32) + " asks",
-		"body":  r.Summary(120) + " · Office: manage, Hires (6): l allow · d deny", "sound": "request"}, nil)
+		"body":  r.Summary(120) + " · Office: manage, Hires (6): l allow · d deny, or in its pane", "sound": "request"}, nil)
 }
 
 // CrashPath is the mark a supervisor leaves while its CLI keeps crashing

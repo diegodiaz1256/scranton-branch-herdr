@@ -82,6 +82,13 @@ func TestRemoveGitRuleOne(t *testing.T) {
 	if _, _, err := RemoveGitRule(h, "jim", "git.example.org:team/proj", 0); err == nil || !strings.Contains(err.Error(), "22 and 7999") {
 		t.Fatalf("ambiguous: %v", err)
 	}
+	// 22 named is port 22, not "no port".
+	if r, _, err := RemoveGitRule(h, "jim", "git.example.org:team/proj", 22); err != nil || r.port() != 22 {
+		t.Fatalf("explicit 22: %+v %v", r, err)
+	}
+	if _, err := AddGitRule(h, "jim", GitRule{Host: "git.example.org", Repo: "team/proj", Mode: GitRead}); err != nil {
+		t.Fatal(err)
+	}
 	r, left, err := RemoveGitRule(h, "jim", "git.example.org:team/proj", 7999)
 	if err != nil || r.Port != 7999 || left != 2 {
 		t.Fatalf("removed %+v left %d %v", r, left, err)

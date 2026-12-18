@@ -17,6 +17,9 @@ const configUsage = `usage: sb config
   get ca_bundle [--global]          the CA bundle in force (the office's, else the global one)
   set ca_bundle PATH [--global]     trust this PEM's CA(s) in connectors, the REST broker, triggers and agents
   unset ca_bundle [--global]
+  get approvals                     where workers' permission prompts go
+  set approvals human|orchestrator  human (default): your queue (dashboard, toast, sb jump, phone)
+                                    and the worker's pane; orchestrator: also a dialog in god's session
 The bundle is copied when set: set it again after the file changes.`
 
 func init() {
@@ -33,6 +36,13 @@ func cmdConfig(args []string) error {
 	words, err := parseMixed(fs, args[1:])
 	if err != nil {
 		return err
+	}
+	if len(words) > 0 && words[0] == "approvals" {
+		_, h, err := openHive()
+		if err != nil {
+			return err
+		}
+		return configApprovals(os.Stdout, h, sub, words[1:])
 	}
 	if len(words) == 0 || words[0] != "ca_bundle" {
 		if sub == "help" || sub == "-h" || sub == "--help" {
@@ -121,4 +131,32 @@ func caDetail(info office.CAInfo) string {
 	}
 	fmt.Fprintf(&b, "  NODE_EXTRA_CA_CERTS  %s\n  SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE, GIT_SSL_CAINFO  %s (system roots: %s)\n", info.PEM, info.Merged, sys)
 	return b.String()
+}
+
+// configApprovals gets or sets where workers' permission prompts go.
+func configApprovals(out io.Writer, h *hive.Hive, sub string, words []string) error {
+	switch {
+	case sub == "get" && len(words) == 0:
+	case sub == "set" && len(words) == 1 && (words[0] == office.ApprovalsHuman || words[0] == office.ApprovalsOrchestrator):
+		v := words[0]
+		if v == office.ApprovalsHuman {
+			v = "" // the default
+		}
+		if err := h.UpdateOffice(func(o *hive.Office) { o.Approvals = v }); err != nil {
+			return err
+		}
+		h.Log(map[string]any{"kind": "config", "key": "approvals", "value": words[0]})
+	case sub == "unset" && len(words) == 0:
+		if err := h.UpdateOffice(func(o *hive.Office) { o.Approvals = "" }); err != nil {
+			return err
+		}
+	default:
+		return errors.New("usage: sb config get approvals | set approvals human|orchestrator | unset approvals")
+	}
+	if office.ApprovalsMode(h) == office.ApprovalsOrchestrator {
+		fmt.Fprintln(out, "approvals: orchestrator (your queue and the worker's pane, and a dialog in the orchestrator's session; the first answer closes the others)")
+	} else {
+		fmt.Fprintln(out, "approvals: human (your queue: the dashboard's approvals, a toast, sb jump, the phone; and the worker's own pane; the orchestrator is not asked)")
+	}
+	return nil
 }

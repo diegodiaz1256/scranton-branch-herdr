@@ -514,7 +514,12 @@ Cada disparo queda en el registro, avisa y se ve en Cost / Limits.
   herramienta, sale un aviso de herdr y la petición aparece arriba en la
   vista Hires del panel (`6`): `l` lo permite una vez, `L` siempre (en esa
   sesión), `d` lo deniega con una nota y `v` muestra la petición entera. El
-  número de la barra lateral cuenta también estas peticiones.
+  número de la barra lateral cuenta también estas peticiones. La misma
+  pregunta sale en el panel del agente: contesta donde quieras; la primera
+  respuesta cierra la otra y el log guarda dónde se contestó. El orquestador
+  no se bloquea: ya no recibe la pregunta. Si prefieres el diálogo en la
+  sesión de god (como antes), `sb config set approvals orchestrator`; ese
+  diálogo se cierra solo si contestas antes en otro sitio.
 - **Un agente que se cae una y otra vez.** Tras 3 salidas en 5 minutos
   espera: sale un aviso, el panel lo marca `crashed` y la barra lateral
   `✖ crashed`. Enter en su panel, `r` en el panel de la oficina o

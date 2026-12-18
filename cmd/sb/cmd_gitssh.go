@@ -95,7 +95,7 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 		fmt.Print(gitText(h))
 		return nil
 	}
-	sub, args := args[0], args[1:]
+	sub, args := args[0], gitArgsFlagsLast(args[1:])
 	if len(args) == 0 {
 		return errors.New("usage: " + gitUsage)
 	}
@@ -191,7 +191,7 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 		if len(args) < 2 {
 			return usage
 		}
-		port := 0
+		port := office.GitPortUnset
 		for i := 2; i < len(args); i++ {
 			v, isPort := strings.CutPrefix(args[i], "port=") // as rules shows it
 			switch {
@@ -226,6 +226,26 @@ func cmdAccessGit(h *hive.Hive, args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown: sb access git %s (usage: %s)", sub, gitUsage)
+}
+
+// gitArgsFlagsLast puts the options of sb access git (with the value of
+// --port and --refs) after the agent and the host:repo, wherever they were
+// typed: deny --port 22 jim host:repo is deny jim host:repo --port 22.
+func gitArgsFlagsLast(args []string) []string {
+	var pos, flags []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		if (a == "--port" || a == "--refs") && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return append(pos, flags...)
 }
 
 // gitRulesText lists an agent's rules: the project's remotes it can read

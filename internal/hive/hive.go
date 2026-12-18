@@ -120,6 +120,12 @@ type Office struct {
 	// AgentOrder: the human's order of the agents (Alt+1…9, views);
 	// agents not in it follow, the orchestrator first.
 	AgentOrder []string `json:"agent_order,omitempty"`
+	// Approvals: where a worker's permission prompts go. "" or "human":
+	// the human's queue (the dashboard's approvals, a toast, sb jump, the
+	// phone) and the worker's own pane; "orchestrator": also a dialog in
+	// the orchestrator's session (it calls human_permission). sb config set
+	// approvals.
+	Approvals string `json:"approvals,omitempty"`
 	// Phone: the agents are shown in herdr's phone app (internal/phone).
 	Phone bool `json:"phone,omitempty"`
 	// Icons: the avatar icon set, nerd (default), ascii or none
