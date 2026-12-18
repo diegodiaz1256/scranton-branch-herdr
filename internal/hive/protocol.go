@@ -211,6 +211,9 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"6. The human does not watch this pane: never ask a question here. Ask "+god+" with hive_send(act=\"query\").",
 			"7. Keep messages short. After replying, end your turn. New mail wakes you. Never poll or sleep.")
 	}
+	if dirs := h.Office().ProjectDirs(); r.Orchestrator && len(dirs) > 0 {
+		lines = append(lines, "PROJECT FOLDERS: "+strings.Join(dirs, ", ")+" (the first is the default). hire_request and temp_request may set cwd inside any of them, inside "+filepath.Join(h.Root, "research")+", or inside a worker's folder; anything else is the human's to hire.")
+	}
 	if r.Goal != "" {
 		lines = append(lines, "Standing goal: "+r.Goal)
 	}

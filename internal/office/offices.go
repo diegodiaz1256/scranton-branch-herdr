@@ -435,3 +435,42 @@ func legacyAgent(c *herdr.Client, h *hive.Hive, name string) *herdr.Agent {
 	}
 	return nil
 }
+
+// AddProject adds a project folder to the office (hive.Office.Projects);
+// with no main project yet it becomes the main one.
+func AddProject(h *hive.Hive, dir string) error {
+	dir = filepath.Clean(dir)
+	err := h.UpdateOffice(func(o *hive.Office) {
+		switch {
+		case slices.Contains(o.ProjectDirs(), dir):
+		case o.Project == "":
+			o.Project = dir
+		default:
+			o.Projects = append(o.Projects, dir)
+		}
+	})
+	if err == nil {
+		h.Log(map[string]any{"kind": "project-added", "dir": dir})
+	}
+	return err
+}
+
+// RemoveProject removes one of the office's other project folders; the
+// main one is changed, not removed (Setup, sb office open --project).
+func RemoveProject(h *hive.Hive, dir string) error {
+	dir = filepath.Clean(dir)
+	o := h.Office()
+	if o.Project != "" && filepath.Clean(o.Project) == dir {
+		return fmt.Errorf("%s is the main project folder: change it in Setup (or sb office open %s --project DIR)", dir, h.Name())
+	}
+	if !slices.Contains(o.ProjectDirs(), dir) {
+		return fmt.Errorf("%s is not a project folder of this office", dir)
+	}
+	err := h.UpdateOffice(func(o *hive.Office) {
+		o.Projects = slices.DeleteFunc(o.Projects, func(p string) bool { return filepath.Clean(p) == dir })
+	})
+	if err == nil {
+		h.Log(map[string]any{"kind": "project-removed", "dir": dir})
+	}
+	return err
+}

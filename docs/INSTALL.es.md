@@ -187,6 +187,12 @@ sb office new miempresa --project ~/mi-proyecto
 Se abre la oficina y arranca `god`, el orquestador. Nada más arranca solo.
 La primera vez, Claude pregunta si confías en la carpeta del proyecto.
 
+Si el producto tiene varios repos (backend y frontend uno al lado del otro),
+añade los demás como carpetas de proyecto de la misma oficina:
+`sb office project add ~/mi-proyecto-backend` (o Setup → *More project
+folders*). El orquestador puede contratar en cualquiera de ellas, y el poder
+de Git de god da lectura a los remotos de todas. La carpeta padre no entra.
+
 | Tecla | Qué hace |
 |---|---|
 | `Alt+d` | panel de la oficina |

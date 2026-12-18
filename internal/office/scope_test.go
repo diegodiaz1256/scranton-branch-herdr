@@ -42,15 +42,15 @@ func TestCheckCwd(t *testing.T) {
 			t.Fatalf("%s refused: %v", c, err)
 		}
 	}
-	if err := agentCwdAllowed(h, proj, research, "jim"); err != nil {
+	if err := agentCwdAllowed(h, []string{proj}, research, "jim"); err != nil {
 		t.Fatalf("research/<topic> refused for a hire request: %v", err)
 	}
-	if err := agentCwdAllowed(h, proj, t.TempDir(), "jim"); err == nil {
+	if err := agentCwdAllowed(h, []string{proj}, t.TempDir(), "jim"); err == nil {
 		t.Fatal("a folder outside the office project allowed")
 	}
 	sub := filepath.Join(proj, "api")
 	_ = os.MkdirAll(sub, 0o755)
-	if err := agentCwdAllowed(h, proj, sub, "jim"); err != nil {
+	if err := agentCwdAllowed(h, []string{proj}, sub, "jim"); err != nil {
 		t.Fatal(err)
 	}
 }

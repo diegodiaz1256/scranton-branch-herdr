@@ -480,8 +480,19 @@ which goes back to the requester as `act=refuse`), `e` edit the role, engine or
 folder first, `Y` approve all. From a shell: `sb hires list|show|approve|reject|edit|auto`.
 `sb hires auto on` (office.json `auto_approve_hires`) lets god's requests start
 at once. Approved agents get the same sandbox and guard as any other. An agent
-can only ask for a folder inside the office's project; `/`, your home folder
-and the hive are always refused.
+can only ask for a folder inside one of the office's project folders, its
+`research/`, or the folder of a worker already on the floor (one you gave
+it); `/`, your home folder and the hive are always refused.
+
+**Several repositories.** A product split in repositories side by side (a
+backend beside the frontend) is one office with several project folders:
+`sb office project add ~/acme-backend` (or Setup → *More project folders*,
+comma separated; `sb office project list`, `sb office project remove DIR`).
+The main one (`--project`) is where new agents start; the orchestrator may
+hire and start temps in any of them, its prompt names them, and God's Git
+power gives an agent read rules for the other projects' remotes besides
+its own project's (read or write). The parent folder stays out: only the
+folders you list.
 
 The same queue holds two other requests, approved and rejected the same way:
 a **temp** (below) and an **archive request**: god asks to let an agent go,

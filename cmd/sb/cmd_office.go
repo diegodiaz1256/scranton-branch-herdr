@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strconv"
@@ -24,7 +25,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -42,6 +43,12 @@ func cmdOffice(args []string) error {
 	case "list":
 		fmt.Print(officeListText(c))
 		return nil
+	case "project", "projects":
+		_, h, err := openHive()
+		if err != nil {
+			return err
+		}
+		return cmdOfficeProjects(os.Stdout, h, args)
 	case "current":
 		root, err := officeRoot(c)
 		if err != nil {
@@ -444,5 +451,55 @@ func cmdOfficeTabs(args []string) error {
 		return err
 	}
 	fmt.Println("offices open with tabs=" + m)
+	return nil
+}
+
+// cmdOfficeProjects is sb office project: the office's project folders.
+// The first is the main one (new agents start there; Setup or sb office
+// open --project changes it); the orchestrator hires in any of them.
+func cmdOfficeProjects(out io.Writer, h *hive.Hive, args []string) error {
+	usage := errors.New("usage: sb office project [list] | add DIR | remove DIR")
+	sub := "list"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	switch {
+	case sub == "list" && len(args) == 0:
+	case (sub == "add" || sub == "remove" || sub == "rm") && len(args) == 1:
+		home, _ := os.UserHomeDir()
+		dir := expandPath(args[0], home)
+		if sub == "add" {
+			if !isDir(dir) {
+				return fmt.Errorf("%s is not a folder", dir)
+			}
+			if err := office.CheckCwd(h, dir, ""); err != nil {
+				return err
+			}
+		}
+		var err error
+		if sub == "add" {
+			err = office.AddProject(h, dir)
+		} else {
+			err = office.RemoveProject(h, dir)
+		}
+		if err != nil {
+			return err
+		}
+	default:
+		return usage
+	}
+	dirs := h.Office().ProjectDirs()
+	if len(dirs) == 0 {
+		fmt.Fprintln(out, "no project folder: the orchestrator may hire in any safe folder (sb office project add DIR)")
+		return nil
+	}
+	for i, d := range dirs {
+		mark := ""
+		if i == 0 && h.Office().Project != "" {
+			mark = "  (main: new agents start here)"
+		}
+		fmt.Fprintf(out, "  %s%s\n", tilde(d), mark)
+	}
+	fmt.Fprintln(out, "The orchestrator hires and starts temps inside these folders (and research/); git over SSH from God's Git power reads their remotes.")
 	return nil
 }

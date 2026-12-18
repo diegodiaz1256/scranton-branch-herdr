@@ -195,6 +195,7 @@ func (m *tuiModel) setupItems() []setupItem {
 			setupItem{name: "House rules", value: orDefaultStr(strings.ReplaceAll(o.Instructions, "\n", " · "), "none"), edit: func(m *tuiModel) { m.openRules() },
 				help: "Your words in the role prompt of every agent: language, style, what never to do."},
 			setupItem{name: "Project folder", value: orDefaultStr(tilde(o.Project), "none"), edit: settings, help: "Where new agents work unless you say otherwise."},
+			setupItem{name: "More project folders", value: orDefaultStr(tildeList(o.Projects), "none"), edit: settings, help: "Other repositories of the product (a backend beside the frontend): the orchestrator may hire there too. sb office project add DIR."},
 			setupItem{name: "Hires", value: map[bool]string{true: "start without asking", false: "wait for your approval"}[o.AutoApproveHires], edit: settings,
 				help: "What happens when the orchestrator asks for a new agent."},
 			setupItem{name: "Cap per agent", value: usd(o.CostCapUSD), edit: settings, help: "An agent that reaches it stops until tomorrow, or until you reset it in Cost."},

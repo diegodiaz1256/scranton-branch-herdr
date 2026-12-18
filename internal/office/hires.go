@@ -212,9 +212,9 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 				if r, err := h.Role(who); err == nil && !r.Orchestrator {
 					req.Cwd = r.Cwd
 				}
-			} else if err := agentCwdAllowed(h, off.Project, req.Cwd, req.Name); err != nil {
+			} else if err := agentCwdAllowed(h, off.ProjectDirs(), req.Cwd, req.Name); err != nil {
 				// An agent asks for a folder: never one that widens the sandbox
-				// (the hive, home, /), and only inside the office project.
+				// (the hive, home, /), and only inside the office's projects.
 				refuse(req.Name, err.Error())
 				continue
 			}
@@ -410,8 +410,10 @@ func IsPending(h *hive.Hive, name string) bool {
 }
 
 // agentCwdAllowed: the folder an agent asks a new agent to work in must
-// pass CheckCwd and, when the office has a project, lie inside it.
-func agentCwdAllowed(h *hive.Hive, project, cwd, name string) error {
+// pass CheckCwd and, when the office has projects (Office.ProjectDirs),
+// lie inside one of them, the hive's research/, or the folder of an agent
+// already on the floor (a folder the human gave a worker).
+func agentCwdAllowed(h *hive.Hive, projects []string, cwd, name string) error {
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		return err
@@ -419,7 +421,7 @@ func agentCwdAllowed(h *hive.Hive, project, cwd, name string) error {
 	if err := CheckCwd(h, abs, name); err != nil {
 		return err
 	}
-	if project == "" {
+	if len(projects) == 0 {
 		return nil
 	}
 	real := func(p string) string {
@@ -428,15 +430,47 @@ func agentCwdAllowed(h *hive.Hive, project, cwd, name string) error {
 		}
 		return filepath.Clean(p)
 	}
+	inside := func(dir string) bool {
+		r, err := filepath.Rel(real(dir), real(abs))
+		return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+	}
 	// The hive's research/ (deliverables) is fine wherever the project is.
-	if r, err := filepath.Rel(real(filepath.Join(h.Root, "research")), real(abs)); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	if inside(filepath.Join(h.Root, "research")) {
 		return nil
 	}
-	rel, err := filepath.Rel(real(project), real(abs))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("cwd %s is outside the office project %s; ask the human to hire it there", cwd, project)
+	for _, p := range projects {
+		if inside(p) {
+			return nil
+		}
 	}
-	return nil
+	for _, f := range workerFolders(h) {
+		if inside(f) {
+			return nil
+		}
+	}
+	what := "the office project " + projects[0]
+	if len(projects) > 1 {
+		what = "the office projects " + strings.Join(projects, ", ")
+	}
+	return fmt.Errorf("cwd %s is outside %s; ask the human to add it as a project folder (Setup, or sb office project add) or to hire it there", cwd, what)
+}
+
+// workerFolders are the working folders of the office's workers (not the
+// orchestrator's, not temps'): folders the human approved for one of them.
+// One that is no longer a safe working folder (CheckCwd) does not count.
+func workerFolders(h *hive.Hive) []string {
+	god := h.Office().Orchestrator
+	var out []string
+	for _, n := range h.Members() {
+		r, err := h.Role(n)
+		if err != nil || n == god || r.Orchestrator || r.Cwd == "" || LoadTemp(h, n) != nil {
+			continue
+		}
+		if CheckCwd(h, r.Cwd, n) == nil {
+			out = append(out, r.Cwd)
+		}
+	}
+	return out
 }
 
 // HireReviewPopup opens the hire-review popup (set by the sb binary; nil

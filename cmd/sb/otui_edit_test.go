@@ -95,13 +95,19 @@ func TestTUISetup(t *testing.T) {
 	}
 	m.modal = nil
 	m.openSettings()
-	m.modal.fields[2].in.SetValue("abc")
+	m.modal.fields[3].in.SetValue("abc")
 	m.submitModal()
 	if m.modal == nil || m.modal.err == "" {
 		t.Fatal("a bad cap was taken")
 	}
-	m.modal.fields[2].in.SetValue("2,5")
-	m.modal.fields[1].on = true
+	m.modal.fields[3].in.SetValue("2,5")
+	m.modal.fields[1].in.SetValue("/no/such/dir")
+	m.submitModal()
+	if m.modal == nil || !strings.Contains(m.modal.err, "not a folder") {
+		t.Fatal("a missing project folder was taken")
+	}
+	m.modal.fields[1].in.SetValue("")
+	m.modal.fields[2].on = true
 	m.modal.onOK(m, m.modal.values())
 	_ = m.h
 }

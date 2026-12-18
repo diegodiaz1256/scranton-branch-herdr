@@ -439,6 +439,7 @@ func (m *tuiModel) openSettings() {
 	pw := o.Powers()
 	m.modal = newForm("Settings of office "+hive.Clean(m.h.Name(), 32), append([]field{
 		withHint(textField("Project folder", tilde(o.Project), "none"), "where new agents work unless you say otherwise"),
+		withHint(textField("More project folders", tildeList(o.Projects), "none"), "other repositories of the product (comma separated): the orchestrator may hire there too"),
 		toggleField("Hire without asking", o.AutoApproveHires, "the orchestrator's hires start without your approval"),
 		withHint(textField("Daily cap, agent", num(o.CostCapUSD), "no cap"), "USD one agent may spend a day; it stops there"),
 		withHint(textField("Daily cap, office", num(o.OfficeCapUSD), "no cap"), "USD the whole office may spend a day"),
@@ -449,11 +450,13 @@ func (m *tuiModel) openSettings() {
 		toggleField("God: folders", pw.Folders, "change an agent's folder and the folders it may write in"),
 		toggleField("God: permissions", pw.Perms, "change an agent's permission mode (never an agent's sandbox: only you)"),
 		toggleField("God: Docker", pw.Docker, "give an agent Docker through the office (read or manage), when hiring it and after"),
-		toggleField("God: git over SSH", pw.Git, "give an agent git over SSH to its project's remotes, read or write (never main, master or deletes), when hiring it and after"),
+		toggleField("God: git over SSH", pw.Git, "give an agent git over SSH to its project's remotes, read or write (never main, master or deletes), and read to the other project folders' remotes, when hiring it and after"),
 		withHint(selectField("Breaker ladder", []string{"steer", "halt", "stop"}, orDefaultStr(o.BreakerLadder, "steer")), "a breaker signal (error storm, token velocity, no progress) warns, steers, then halts or stops the agent"),
 		toggleField("Graceful close", o.GracefulClose, "closing and stop-all run closing time first: agents save their work and ACK"),
 		withHint(textField("Usage alerts at", o.UsageAlerts, "80,95"), "a toast when a plan's 5-hour or weekly window passes these percentages; off for none"),
 	}, roleModelFields(o)...), func(m *tuiModel, v []string) tea.Cmd {
+		moreIn := v[1]
+		v = append(v[:1:1], v[2:]...) // the rest as before
 		project := o.Project
 		if strings.TrimSpace(v[0]) == "" {
 			project = ""
@@ -476,7 +479,7 @@ func (m *tuiModel) openSettings() {
 			f, err := strconv.ParseFloat(strings.Replace(t, ",", ".", 1), 64)
 			if err != nil || !(f >= 0 && f < 1e6) {
 				m.modal.err = "a cap is an amount in USD, or empty for none"
-				m.modal.focusField(2 + i)
+				m.modal.focusField(3 + i)
 				return nil
 			}
 			caps[i] = f
@@ -484,6 +487,21 @@ func (m *tuiModel) openSettings() {
 		alerts := strings.TrimSpace(v[14])
 		if _, err := hive.ParseUsageAlerts(alerts); alerts != "" && err != nil {
 			return m.modal.fail("Usage alerts at", err.Error())
+		}
+		base, _ := os.UserHomeDir()
+		var more []string
+		for _, d := range strings.Split(moreIn, ",") {
+			if d = strings.TrimSpace(d); d == "" {
+				continue
+			}
+			d = expandPath(d, base)
+			if !isDir(d) {
+				return m.modal.fail("More project folders", d+" is not a folder")
+			}
+			if err := office.CheckCwd(m.h, d, ""); err != nil {
+				return m.modal.fail("More project folders", err.Error())
+			}
+			more = append(more, d)
 		}
 		auto := v[1] == "y"
 		p := hive.GodPowers{Start: v[4] == "y", Edit: v[5] == "y", Pause: v[6] == "y", Fire: v[7] == "y", Folders: v[8] == "y", Perms: v[9] == "y", Docker: v[10] == "y", Git: v[11] == "y"}
@@ -493,6 +511,7 @@ func (m *tuiModel) openSettings() {
 		}
 		return m.saveOffice("office settings saved", func(o *hive.Office) {
 			o.Project, o.AutoApproveHires, o.CostCapUSD, o.OfficeCapUSD = project, auto, caps[0], caps[1]
+			o.Projects = more
 			o.BreakerLadder, o.GracefulClose = v[12], v[13] == "y"
 			o.RoleModels = roles
 			o.UsageAlerts = alerts
@@ -524,4 +543,13 @@ func (m *tuiModel) saveOffice(done string, fn func(o *hive.Office)) tea.Cmd {
 		}
 		return statusMsg{text: done, reload: true}
 	}), m.checkSetup())
+}
+
+// tildeList: folders as the human typed them, comma separated.
+func tildeList(dirs []string) string {
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = tilde(d)
+	}
+	return strings.Join(out, ", ")
 }

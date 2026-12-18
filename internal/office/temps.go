@@ -223,7 +223,7 @@ func checkJob(h *hive.Hive, job *TempJob, owner string) error {
 		job.Model = officeModel(h, "claude")
 	}
 	if job.Cwd != "" && from == "" {
-		return agentCwdAllowed(h, off.Project, job.Cwd, "worker")
+		return agentCwdAllowed(h, off.ProjectDirs(), job.Cwd, "worker")
 	}
 	return nil
 }

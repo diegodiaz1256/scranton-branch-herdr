@@ -576,7 +576,10 @@ func GitSeedRemotes(h *hive.Hive, agent string) ([]GitRule, error) {
 // or write; what God's Git power grants). A remote without a rule gets one;
 // a read rule becomes a write one with the office's default protections
 // (main and master are not pushed, nothing is deleted); a write rule kept
-// as it is for write, made read for read. Its other rules are not touched.
+// as it is for write, made read for read. The remotes of the office's
+// other project folders (Office.ProjectDirs: the backend beside the
+// frontend) get read rules where it has none. Its other rules are not
+// touched.
 func GitSetRemotes(h *hive.Hive, agent, mode string) ([]GitRule, error) {
 	if mode != GitRead && mode != GitWrite {
 		return nil, fmt.Errorf("git %q: read or write", hive.Clean(mode, 20))
@@ -596,6 +599,20 @@ func GitSetRemotes(h *hive.Hive, agent, mode string) ([]GitRule, error) {
 			return set, err
 		}
 		set = append(set, nr)
+		have[nr.Key()] = nr
+	}
+	for _, dir := range h.Office().ProjectDirs() {
+		for _, r := range GitDefaultRules(dir) {
+			if _, ok := have[r.Key()]; ok {
+				continue // its own remote, or a rule the human set
+			}
+			nr, err := AddGitRule(h, agent, r) // read
+			if err != nil {
+				return set, err
+			}
+			set = append(set, nr)
+			have[nr.Key()] = nr
+		}
 	}
 	return set, nil
 }

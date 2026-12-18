@@ -109,7 +109,11 @@ type Office struct {
 	Name      string `json:"name,omitempty"`
 	Project   string `json:"project,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
-	LastUsed  string `json:"lastUsed,omitempty"`
+	// Projects: more project folders (another repository of the same
+	// product, beside Project). The orchestrator hires in any of them
+	// (ProjectDirs); new agents still start in Project.
+	Projects []string `json:"projects,omitempty"`
+	LastUsed string   `json:"lastUsed,omitempty"`
 	// AutoApproveHires: hire requests from the orchestrator start at once
 	// instead of waiting for the human's review (default false).
 	// SB_AUTO_APPROVE_HIRES overrides it.
@@ -187,6 +191,21 @@ func (o Office) Powers() GodPowers {
 		return DefaultGodPowers()
 	}
 	return *o.GodPowers
+}
+
+// ProjectDirs are the office's project folders: Project first, then
+// Projects, cleaned, without repeats or empty ones.
+func (o Office) ProjectDirs() []string {
+	var out []string
+	for _, p := range append([]string{o.Project}, o.Projects...) {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		if p = filepath.Clean(p); !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // UsageAlertLevels are the percentages of UsageAlerts, ascending (nil: off).
