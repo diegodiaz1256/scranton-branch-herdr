@@ -32,7 +32,7 @@ to build from source.
 ### From a release (no Go needed)
 
 Each release on GitHub has a ready plugin folder for Linux and WSL (amd64,
-arm64) and macOS (Intel, Apple silicon), with a `SHA256SUMS` file.
+arm64) and macOS (Intel, Apple silicon; frozen, see [macOS](#macos)), with a `SHA256SUMS` file.
 `scripts/install.sh` picks the archive for your machine, checks its
 checksum, unpacks it to `~/.local/share/scranton-branch-herdr` and installs
 `~/.local/bin/sb`:
@@ -88,8 +88,12 @@ sandbox, the tool guard or the hive tools. sb resumes its agents itself.
 
 ### macOS
 
-macOS is a supported target, checked in CI (see below), but nobody runs a
-full office on a Mac every day yet: treat it as beta.
+**macOS is frozen for now.** Releases still ship darwin binaries
+(cross-compiled and vetted on Linux) and the code below is there, but the
+macOS tests no longer run in CI by default, a few known macOS test failures
+are not being worked on, and nobody runs a full office on a Mac every day:
+treat it as unsupported until it is unfrozen. Nothing macOS-specific blocks
+CI or a release.
 
 ```sh
 brew install go git                         # Go 1.26 or later (or https://go.dev/dl)
@@ -131,10 +135,11 @@ What differs from Linux:
   the same code.
 
 CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and the whole `go test`
-suite on ubuntu-latest and macos-latest, and cross-builds for darwin on
-Linux. That covers the unit tests, the seatbelt profile (compiled and
-exercised by the real `sandbox-exec` on the macOS runner when it is allowed
-there) and the `ps`-based process code. **Not tested live on macOS**: a real
+suite on ubuntu-latest, and cross-builds and vets for darwin on Linux. The
+macOS job is frozen: it runs only when started by hand (Actions → CI → Run
+workflow → *macos*) and never fails the workflow. When it ran, it covered the
+seatbelt profile (exercised by the real `sandbox-exec`) and the `ps`-based
+process code. **Not tested live on macOS**: a real
 herdr server and plugin link, agents running inside seatbelt end to end,
 Docker Desktop/Colima proxying, the SSH relay's peer check, voice/phone
 bridging, the `scripts/e2e*.sh` suites (they use bubblewrap and `setsid`),
@@ -2335,7 +2340,7 @@ that someone else staged.
 ## Development
 
 ```sh
-go test ./...                     # unit tests (guard tests ported from Scranton Branch); CI runs them on Linux and macOS
+go test ./...                     # unit tests (guard tests ported from Scranton Branch); CI runs them on Linux (macOS: frozen, by hand)
 scripts/release.sh v0.0.0-dev linux amd64 dist   # one release archive (see Releases)
 scripts/sbtest.sh up              # isolated herdr server: HOME=/tmp/sbhome, session sbtest
 scripts/e2e.sh                    # end to end against it, with a fake claude herdr recognises
@@ -2381,8 +2386,10 @@ git push origin v0.2.0
 - Actions → Release → *Run workflow* with a version is a dry run: it tests
   and builds, and keeps the archives as a workflow artifact for 14 days;
   nothing is published.
-- A release does not wait for a macOS runner: the darwin binaries are
-  cross-compiled and vetted on Linux. The macOS tests run in `ci.yml`.
+- macOS is frozen and never blocks a release: the darwin binaries are
+  cross-compiled on Linux, best effort (a darwin build or vet that fails is
+  a warning, and that archive is left out), and no macOS runner is used. The
+  frozen macOS tests run only by hand in `ci.yml`.
 - Pushing the same tag again (after deleting the release's assets or not)
   uploads the assets over the old ones.
 

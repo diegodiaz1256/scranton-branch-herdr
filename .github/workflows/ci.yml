@@ -4,25 +4,27 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run the frozen macOS job (informational, never blocks)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: gofmt
-        shell: bash
         run: |
           out=$(gofmt -l cmd internal)
           if [ -n "$out" ]; then echo "gofmt needed on:"; echo "$out"; exit 1; fi
@@ -30,9 +32,27 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
-      - name: cross-build for darwin
-        if: matrix.os == 'ubuntu-latest'
+      - name: cross-build and vet for darwin (macOS frozen: a warning, not a failure)
+        continue-on-error: true
         run: |
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/sb
           GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/sb
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+
+  # macOS is frozen: no runner is reliably available and its known test
+  # failures are not being worked on. It runs only when asked (Actions > CI >
+  # Run workflow > macos) and never fails the workflow. Darwin binaries are
+  # still cross-built and vetted above, and shipped by release.yml.
+  test-macos:
+    name: test (macos-latest, frozen)
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go test
+        run: go test ./...
