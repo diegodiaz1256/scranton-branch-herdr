@@ -1,0 +1,117 @@
+name: Release
+
+# Push a tag to publish a release:
+#   git tag -a v0.2.0 -m "v0.2.0" && git push origin v0.2.0
+# A tag with a hyphen (v0.2.0-rc.1) makes a prerelease. Run the workflow by
+# hand (Actions > Release > Run workflow) to build the archives as a dry run:
+# they are kept as a workflow artifact and nothing is published.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the dry run (nothing is published)"
+        required: true
+        default: "v0.0.0-dryrun"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    # Linux only: macOS is cross-compiled below and tested by ci.yml when a
+    # macOS runner is available; a release does not wait for one.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out=$(gofmt -l cmd internal)
+          if [ -n "$out" ]; then echo "gofmt needed on:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: vet for darwin
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: version
+        id: v
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then tag=$INPUT_VERSION; else tag=$GITHUB_REF_NAME; fi
+          case "$tag" in v*) ;; *) tag=v$tag ;; esac
+          echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$tag is not a version such as v1.2.3"; exit 1; }
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+      - name: archives
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            ./scripts/release.sh "$TAG" "${t%/*}" "${t#*/}" dist
+          done
+          cp scripts/install.sh dist/install.sh
+          cd dist && sha256sum *.tar.gz install.sh >SHA256SUMS && cat SHA256SUMS
+      - name: smoke test (linux/amd64 archive)
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          d=$(mktemp -d)
+          tar -xzf dist/scranton-branch-herdr_${TAG#v}_linux_amd64.tar.gz -C "$d"
+          p=$d/scranton-branch-herdr_${TAG#v}_linux_amd64
+          test "$("$p/bin/sb" version)" = "sb ${TAG#v}"
+          grep -qx "version = \"${TAG#v}\"" "$p/herdr-plugin.toml"
+          SB_INSTALL=$d/installed/sb "$p/scripts/build.sh" --install
+          "$d/installed/sb" version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pre=; case "$TAG" in *-*) pre=--prerelease ;; esac
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag $pre
+          fi
