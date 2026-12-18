@@ -2,9 +2,11 @@ name: Release
 
 # Push a tag to publish a release:
 #   git tag -a v0.2.0 -m "v0.2.0" && git push origin v0.2.0
-# A tag with a hyphen (v0.2.0-rc.1) makes a prerelease. Run the workflow by
-# hand (Actions > Release > Run workflow) to build the archives as a dry run:
-# they are kept as a workflow artifact and nothing is published.
+# Or from the web: Actions > Release > Run workflow on main, with a version
+# and "publish" ticked: it tests, builds, creates the tag on that commit and
+# publishes. Without "publish" it is a dry run: the archives are kept as a
+# workflow artifact and nothing is published.
+# A tag with a hyphen (v0.2.0-rc.1) makes a prerelease.
 
 on:
   push:
@@ -12,9 +14,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version for the dry run (nothing is published)"
+        description: "Version, such as v0.2.0"
         required: true
         default: "v0.0.0-dryrun"
+      publish:
+        description: "Publish: create the tag on this commit and the GitHub release (main only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,6 +56,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,10 +69,18 @@ jobs:
         id: v
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then tag=$INPUT_VERSION; else tag=$GITHUB_REF_NAME; fi
           case "$tag" in v*) ;; *) tag=v$tag ;; esac
           echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error::$tag is not a version such as v1.2.3"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_PUBLISH" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::publish only from main (this run is on $GITHUB_REF)"; exit 1; }
+            case "$tag" in *dryrun*) echo "::error::pick a real version to publish, not $tag"; exit 1 ;; esac
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::tag $tag already exists; pick a new version"; exit 1
+            fi
+          fi
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
       - name: archives
         env:
@@ -100,7 +116,7 @@ jobs:
           retention-days: 14
 
   publish:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -114,11 +130,14 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           pre=; case "$TAG" in *-*) pre=--prerelease ;; esac
+          # A pushed tag already exists; from the web the release creates it
+          # on the commit this run built.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then where=--verify-tag; else where="--target $GITHUB_SHA"; fi
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag $pre
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $where $pre
           fi

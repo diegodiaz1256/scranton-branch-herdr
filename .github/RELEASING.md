@@ -31,7 +31,12 @@ git push origin v0.2.0
   README, LICENSE, NOTICE and `docs/`. The same commit gives the same bytes.
   WSL uses the linux archives.
 - `SHA256SUMS` covers the archives and `install.sh`.
-- Actions → Release → *Run workflow* with a version is a dry run: it tests
+- From the web, without a terminal: Actions → Release → *Run workflow* on
+  `main`, version `v0.2.0`, tick *publish*. It tests and builds, then
+  creates the tag on that commit and publishes the release. It refuses a
+  tag that already exists, a branch other than `main`, and a dry-run
+  version.
+- The same without *publish* is a dry run: it tests
   and builds, and keeps the archives as a workflow artifact for 14 days;
   nothing is published.
 - macOS is frozen and never blocks a release: the darwin binaries are
