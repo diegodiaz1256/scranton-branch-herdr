@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"scranton-branch-herdr/internal/hive"
 )
 
 // checkFits: exactly h lines of exactly w cells.
@@ -53,14 +56,11 @@ func TestTUIAgentsGraph(t *testing.T) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}
 	}
-	braille := false
-	for _, r := range out {
-		if r > 0x2800 && r <= 0x28FF {
-			braille = true
+	// Boxes with handles, step edges, and the counts by each end.
+	for _, want := range []string{"╭", "┴", "┬", "▼3", "▲1", "≡ 9 tasks"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("diagram: missing %q in\n%s", want, out)
 		}
-	}
-	if !braille {
-		t.Fatalf("no edges drawn:\n%s", out)
 	}
 	pairs := mailPairs(m.d.Mail, map[string]bool{"god": true, "w01": true, "w02": true, "w03": true, "human": true})
 	got := map[string][2]int{}
@@ -70,20 +70,26 @@ func TestTUIAgentsGraph(t *testing.T) {
 	if got["god-w01"] != [2]int{3, 1} || got["god-human"] != [2]int{0, 1} || got["god-w02"] != [2]int{1, 0} {
 		t.Fatalf("pairs %v", got)
 	}
-	// A count with its arrow, on the god-w01 edge.
-	if !strings.Contains(out, "3") || !strings.ContainsAny(out, "→←↑↓↗↘↙↖") {
-		t.Fatalf("no arrows:\n%s", out)
-	}
 	// Select by key and by click; Esc goes back to the list.
-	m.Update(tkey("right"))
-	if m.sel[navAgents] != 1 {
-		t.Fatalf("right: sel %d", m.sel[navAgents])
+	// The arrows go to the nearest box that way: down from god is an
+	// agent of the row below, up comes back.
+	god := m.gPos[0]
+	m.Update(tkey("down"))
+	if p, ok := m.gPos[m.sel[navAgents]]; !ok || m.sel[navAgents] == 0 || p[1] <= god[1] {
+		t.Fatalf("down: sel %d at %v (god at %v)", m.sel[navAgents], p, god)
 	}
+	m.Update(tkey("up"))
+	if m.sel[navAgents] != 0 {
+		t.Fatalf("up: sel %d", m.sel[navAgents])
+	}
+	m.View()
+	x, y := zoneAt(t, m, "agent:1")
+	m.Update(click(x, y))
 	out = checkFits(t, m, "graph sel")
 	if !strings.Contains(out, "Mail · Dwight") || !strings.Contains(out, "← god") {
 		t.Fatalf("selected mail:\n%s", out)
 	}
-	x, y := zoneAt(t, m, "agent:3")
+	x, y = zoneAt(t, m, "agent:3")
 	m.Update(click(x, y))
 	if m.sel[navAgents] != 3 {
 		t.Fatalf("click: sel %d", m.sel[navAgents])
@@ -257,5 +263,86 @@ func TestTUIDelivHistory(t *testing.T) {
 	_ = os.WriteFile(q, []byte("x"), 0o644)
 	if _, _, err := fileHistory(q); err == nil {
 		t.Fatal("history outside a repo")
+	}
+}
+
+// On the graph, the selected agent's open tasks are listed beside it: one
+// dragged onto another agent's box is that agent's now (the old owner is
+// told to stop, the orchestrator to dispatch it), and T does the same from
+// the keyboard.
+func TestTUIGraphHandOver(t *testing.T) {
+	m := liveTUI(t)
+	m.w, m.ht = 160, 45
+	file := filepath.Join(m.h.Root, "tasks.json")
+	if err := os.WriteFile(file, []byte(`[{"id":"t1","title":"API","status":"doing","owner":"jim"},{"id":"t2","title":"Page","status":"todo","assignee":"jim"},{"id":"t3","title":"Old","status":"done","assignee":"jim"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.h.EnsureAgent(hive.Role{Name: "pam", Kind: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	load := func() { m.ld.stale.Store(true); m.Update(dataMsg{d: m.ld.load("")}) }
+	load()
+	var names []string
+	jim, pam := -1, -1
+	for i, r := range m.d.Rows {
+		names = append(names, r.Name)
+		switch r.Name {
+		case "jim":
+			jim = i
+		case "pam":
+			pam = i
+		}
+	}
+	if jim < 0 || pam < 0 {
+		t.Fatalf("rows %v", names)
+	}
+	m.vf.graph = true
+	m.sel[navAgents] = jim
+	out := wantFrame(t, "graph", m)
+	if !strings.Contains(out, "≡ 2 tasks") || !strings.Contains(out, "Tasks") || !strings.Contains(out, "API") || strings.Contains(out, "Old") {
+		t.Fatalf("jim's tasks:\n%s", out)
+	}
+	// Drag t1 from the panel onto pam's box.
+	x, y := zoneAt(t, m, "gtask:t1")
+	m.Update(click(x, y))
+	if m.gDrag != "t1" {
+		t.Fatalf("drag %q", m.gDrag)
+	}
+	x, y = zoneAt(t, m, "agent:"+itoa(pam))
+	m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionMotion})
+	if !strings.Contains(m.status, "give t1 to pam") {
+		t.Fatalf("status %q", m.status)
+	}
+	_, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	if cmd == nil {
+		t.Fatal("the drop did nothing")
+	}
+	m.Update(cmd())
+	load()
+	b, _ := os.ReadFile(file)
+	if s := string(b); !strings.Contains(s, `"owner": "pam"`) && !strings.Contains(s, `"owner":"pam"`) {
+		t.Fatalf("after the drop: %s", s)
+	}
+	if len(m.h.Pending("jim")) == 0 {
+		t.Fatal("jim was not told to stop")
+	}
+	// T: pick the task, then who gets it.
+	m.sel[navAgents] = jim
+	m.View()
+	pressAll(m, "T")
+	if m.modal == nil || !strings.Contains(m.modal.title, "Hand over") {
+		t.Fatalf("T: %+v", m.modal)
+	}
+	pressAll(m, "enter")
+	if m.modal == nil || !strings.Contains(m.modal.title, "Who does") {
+		t.Fatalf("then: %+v", m.modal)
+	}
+	// Dropped outside any box: nothing changes.
+	m.closeModal()
+	m.View()
+	x, y = zoneAt(t, m, "gtask:t2")
+	m.Update(click(x, y))
+	if _, cmd := m.Update(tea.MouseMsg{X: 0, Y: m.ht - 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease}); cmd != nil || m.gDrag != "" {
+		t.Fatal("a drop outside the boxes did something")
 	}
 }

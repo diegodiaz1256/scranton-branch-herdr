@@ -444,7 +444,7 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 		}
 		b = []key.Binding{kb("⏎", "go there"), kb("e", "edit"), kb("w", "all screens"), kb("v", "graph"), kb("←→", "screen/info/prompt"), kb("z", "full size"), kb("m", "message"), kb("a", "hire"), kb("r", "restart"), kb("h", "halt"), kb("i", "inbox"), kb("f", "fire")}
 		if m.vf.graph {
-			b = []key.Binding{kb("←→↑↓", "agent"), kb("⏎", "go there"), kb("v", "list"), kb("m", "message"), kb("e", "edit")}
+			b = []key.Binding{kb("←→↑↓", "agent"), kb("⏎", "go there"), kb("T", "hand over a task"), kb("v", "list"), kb("m", "message"), kb("e", "edit")}
 		} else if m.wall {
 			b = []key.Binding{kb("←→↑↓", "agent"), kb("⏎", "go there"), kb("w", "list"), kb("z", "full size"), kb("m", "message"), kb("e", "edit")}
 		} else if m.zoom {

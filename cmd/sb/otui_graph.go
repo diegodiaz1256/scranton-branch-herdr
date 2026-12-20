@@ -8,10 +8,10 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
@@ -72,156 +72,27 @@ func mailPairs(msgs []logMsg, nodes map[string]bool) []mailPair {
 	return out
 }
 
-// canvas is a grid of cells: braille dots for the edges, text over them.
-type canvas struct {
-	w, h   int
-	dots   [][]uint8
-	dotSt  [][]int
-	txt    [][]rune // 0: none; -1: the right half of a wide rune
-	txtSt  [][]int
-	styles []lipgloss.Style
-}
-
-func newCanvas(w, h int) *canvas {
-	c := &canvas{w: w, h: h, styles: []lipgloss.Style{lipgloss.NewStyle()}}
-	for y := 0; y < h; y++ {
-		c.dots = append(c.dots, make([]uint8, w))
-		c.dotSt = append(c.dotSt, make([]int, w))
-		c.txt = append(c.txt, make([]rune, w))
-		c.txtSt = append(c.txtSt, make([]int, w))
-	}
-	return c
-}
-
-// style registers a style; its index is what cells carry.
-func (c *canvas) style(s lipgloss.Style) int {
-	c.styles = append(c.styles, s)
-	return len(c.styles) - 1
-}
-
-var brailleBit = [2][4]uint8{{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
-
-// dot sets one braille dot (2 x 4 per cell).
-func (c *canvas) dot(px, py, st int) {
-	x, y := px/2, py/4
-	if px < 0 || py < 0 || x >= c.w || y >= c.h {
-		return
-	}
-	c.dots[y][x] |= brailleBit[px%2][py%4]
-	c.dotSt[y][x] = st
-}
-
-// line draws dots from one cell's centre to another's.
-func (c *canvas) line(x0, y0, x1, y1, st int) {
-	px0, py0, px1, py1 := x0*2+1, y0*4+2, x1*2+1, y1*4+2
-	dx, dy := abs(px1-px0), -abs(py1-py0)
-	sx, sy := 1, 1
-	if px0 > px1 {
-		sx = -1
-	}
-	if py0 > py1 {
-		sy = -1
-	}
-	e := dx + dy
-	for {
-		c.dot(px0, py0, st)
-		if px0 == px1 && py0 == py1 {
-			return
-		}
-		if e2 := 2 * e; e2 >= dy {
-			e += dy
-			px0 += sx
-		} else {
-			e += dx
-			py0 += sy
-		}
-	}
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-// text writes plain text at a cell (cut at the edge).
-func (c *canvas) text(x, y int, s string, st int) {
-	if y < 0 || y >= c.h {
-		return
-	}
-	for _, r := range s {
-		rw := ansi.StringWidth(string(r))
-		if rw < 1 {
-			continue
-		}
-		if x >= 0 && x+rw <= c.w {
-			c.txt[y][x], c.txtSt[y][x] = r, st
-			if rw == 2 {
-				c.txt[y][x+1], c.txtSt[y][x+1] = -1, st
-			}
-		}
-		x += rw
-	}
-}
-
-// lines renders the canvas, one styled string a row.
-func (c *canvas) lines() []string {
-	out := make([]string, c.h)
-	for y := 0; y < c.h; y++ {
-		var b strings.Builder
-		run, runSt := []rune{}, 0
-		flush := func() {
-			if len(run) > 0 {
-				if runSt == 0 {
-					b.WriteString(string(run))
-				} else {
-					b.WriteString(c.styles[runSt].Render(string(run)))
-				}
-			}
-			run = run[:0]
-		}
-		for x := 0; x < c.w; x++ {
-			r, st := ' ', 0
-			switch {
-			case c.txt[y][x] == -1:
-				continue
-			case c.txt[y][x] != 0:
-				r, st = c.txt[y][x], c.txtSt[y][x]
-			case c.dots[y][x] != 0:
-				r, st = rune(0x2800+int(c.dots[y][x])), c.dotSt[y][x]
-			}
-			if st != runSt {
-				flush()
-				runSt = st
-			}
-			run = append(run, r)
-		}
-		flush()
-		out[y] = b.String()
-	}
-	return out
-}
-
-// arrowFor is the arrow pointing along a direction in cells (a cell is
-// about twice as tall as wide).
-func arrowFor(dx, dy float64) string {
-	a := math.Atan2(dy*2, dx) // screen y grows down
-	i := int(math.Round(a/(math.Pi/4))+8) % 8
-	return []string{"→", "↘", "↓", "↙", "←", "↖", "↑", "↗"}[i]
-}
-
-// graphNode is one node on the canvas.
 type graphNode struct {
 	name, label, state, task string
 	row                      int // index in m.d.Rows; -1 for the human
 	god                      bool
-	x, y                     int
+	rank                     int // you 0, god 1, agents 2, temps under their boss
+	tasks                    int // open tasks it has
 }
 
 // graphNodes: the agents, and the human when it has mail with them.
 func (m *tuiModel) graphNodes() ([]graphNode, []mailPair) {
 	set := map[string]bool{}
+	boss := map[string]string{}
+	for _, t := range m.d.Temps {
+		boss[t.Name] = t.Boss
+	}
+	open := map[string]int{}
+	for _, c := range m.d.Tasks {
+		if kanbanCol(c.Status) != 3 && c.Assignee != "" {
+			open[c.Assignee]++
+		}
+	}
 	var nodes []graphNode
 	for i, r := range m.d.Rows {
 		set[r.Name] = true
@@ -229,47 +100,33 @@ func (m *tuiModel) graphNodes() ([]graphNode, []mailPair) {
 		if d := m.d.Now[r.Name].doing(m.clock); d != "" && r.Live && task == "" {
 			task = d
 		}
-		nodes = append(nodes, graphNode{name: r.Name, label: orDefaultStr(r.Display, r.Name), state: rowState(r), task: task, row: i, god: r.God})
+		rank := 2
+		if r.God {
+			rank = 1
+		}
+		nodes = append(nodes, graphNode{name: r.Name, label: orDefaultStr(r.Display, r.Name), state: rowState(r), task: task, row: i, god: r.God, rank: rank, tasks: open[r.Name]})
+	}
+	// A temp hangs under its boss (one level down).
+	for i := range nodes {
+		if b, ok := boss[nodes[i].name]; ok {
+			nodes[i].rank = 3
+			for _, o := range nodes {
+				if o.name == b {
+					nodes[i].rank = o.rank + 1
+				}
+			}
+		}
 	}
 	set["human"] = true
 	pairs := mailPairs(m.d.Mail, set)
 	for _, p := range pairs {
 		if p.a == "human" || p.b == "human" {
-			nodes = append(nodes, graphNode{name: "human", label: "you", state: "human", row: -1})
+			nodes = append(nodes, graphNode{name: "human", label: "you", state: "human", row: -1, rank: 0})
 			break
 		}
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].ab+pairs[i].ba < pairs[j].ab+pairs[j].ba })
 	return nodes, pairs
-}
-
-// layoutGraph places the nodes: the orchestrator in the middle, the rest
-// on an ellipse; lw and lh are a label's size.
-func layoutGraph(nodes []graphNode, w, h, lw, lh int) {
-	cx, cy := w/2, h/2
-	var ring []int
-	centre := -1
-	for i, n := range nodes {
-		if n.god && centre < 0 && len(nodes) > 1 {
-			centre = i
-			continue
-		}
-		ring = append(ring, i)
-	}
-	if centre >= 0 {
-		nodes[centre].x, nodes[centre].y = cx, cy
-	}
-	if len(ring) == 1 && centre < 0 {
-		nodes[ring[0]].x, nodes[ring[0]].y = cx, cy
-		return
-	}
-	rx := float64(max(w/2-lw/2-1, 1))
-	ry := float64(max(h/2-(lh+1)/2, 1))
-	for k, i := range ring {
-		a := -math.Pi/2 + 2*math.Pi*float64(k)/float64(len(ring))
-		nodes[i].x = cx + int(math.Round(rx*math.Cos(a)))
-		nodes[i].y = cy + int(math.Round(ry*math.Sin(a)))
-	}
 }
 
 // edgeStyle: the more mail, the brighter; the selected node's in gold.
@@ -285,7 +142,9 @@ func edgeStyle(n int, sel bool) lipgloss.Style {
 	return fg(colInk500)
 }
 
-// viewGraph draws the graph and the selected agent's mail.
+// viewGraph draws the office as a diagram (you, god, its agents, their
+// temps; an edge for the mail between two of them, with how many each
+// way by each end) and the selected agent's tasks and mail beside.
 func (m *tuiModel) viewGraph(x0, y0, w, h int) []string {
 	gw, gh, sw, sh := w, h, 0, 0
 	side := w >= 100
@@ -302,56 +161,77 @@ func (m *tuiModel) viewGraph(x0, y0, w, h int) []string {
 		sel = r.Name
 	}
 	cw, ch := gw-2, gh-3 // the last inner row is the legend
-	lh := 3
-	if ch < 14 || len(nodes) > 12 {
-		lh = 1
-	}
-	lw := clampInt(cw/6, 8, 22) // room for the task too
-	for _, n := range nodes {
-		lw = max(lw, min(vw(hive.Clean(n.label, 32))+3, 22))
-	}
-	lw = min(lw, max(cw/3, 8))
 	var body []string
-	if cw >= 10 && ch >= 3 {
-		layoutGraph(nodes, cw, ch, lw+2, lh)
-		cv := newCanvas(cw, ch)
-		pos := map[string]*graphNode{}
-		for i := range nodes {
-			pos[nodes[i].name] = &nodes[i]
+	if cw >= 12 && ch >= 3 {
+		full := len(nodes) <= 12 && ch >= 14
+		lw := 14
+		for _, n := range nodes {
+			room := vw(hive.Clean(n.label, 32)) + 4
+			if !full {
+				room += vw(n.state) + 3 // name · state on one line
+			}
+			lw = max(lw, min(room, 26))
 		}
+		lw = min(lw, max(cw-4, 8))
+		var fn []*flowNode
+		for _, n := range nodes {
+			lines := m.nodeLabel(n, lw, full, n.name == sel)
+			border := fg(colInk500)
+			if n.name == sel {
+				border = fg(colGold).Bold(true)
+			} else if n.god {
+				border = fg(colInk300)
+			}
+			fn = append(fn, &flowNode{id: n.name, rank: n.rank, w: lw + 2, h: len(lines) + 2, lines: lines, border: border})
+		}
+		var fe []*flowEdge
 		total := 0
 		for _, p := range pairs {
-			a, b := pos[p.a], pos[p.b]
 			total += p.ab + p.ba
 			isSel := p.a == sel || p.b == sel
-			st := cv.style(edgeStyle(p.ab+p.ba, isSel))
-			cv.line(a.x, a.y, b.x, b.y, st)
-			mark := func(from, to *graphNode, n int) {
-				if n == 0 {
-					return
+			prio := p.ab + p.ba
+			if isSel {
+				prio = 1 << 20
+			}
+			fe = append(fe, &flowEdge{a: p.a, b: p.b, inA: p.ba, inB: p.ab, st: edgeStyle(p.ab+p.ba, isSel), prio: prio})
+		}
+		d := layoutFlow(fn, fe, cw)
+		lines := d.render()
+		// Follow the selection when it changes; the wheel scrolls freely.
+		if sn := d.node(sel); sn != nil && sel != m.gSel {
+			if sn.y < m.gOY {
+				m.gOY = max(sn.y-1, 0)
+			} else if sn.y+sn.h > m.gOY+ch {
+				m.gOY = sn.y + sn.h - ch + 1
+			}
+		}
+		m.gSel = sel
+		m.gOY = clampInt(m.gOY, 0, max(d.H-ch, 0))
+		padL := max((cw-d.W)/2, 0)
+		m.gPos = map[int][2]int{}
+		for i, n := range nodes {
+			if g := d.node(n.name); g != nil && n.row >= 0 {
+				m.gPos[n.row] = [2]int{g.x + g.w/2, g.y + g.h/2}
+				top, bot := max(g.y, m.gOY), min(g.y+g.h, m.gOY+ch)
+				if bot > top {
+					m.z.add(x0+1+padL+g.x, y0+1+top-m.gOY, min(g.w, cw-padL-g.x), bot-top, "agent:"+itoa(nodes[i].row))
 				}
-				dx, dy := float64(to.x-from.x), float64(to.y-from.y)
-				t := 0.62
-				s := arrowFor(dx, dy) + itoa(n)
-				cv.text(from.x+int(math.Round(dx*t))-vw(s)/2, from.y+int(math.Round(dy*t)), s, st)
-			}
-			mark(a, b, p.ab)
-			mark(b, a, p.ba)
-		}
-		for _, n := range nodes {
-			ls := m.nodeLabel(n, lw, lh, n.name == sel)
-			lx, ly := n.x-(lw+2)/2, n.y-lh/2
-			for i, l := range ls {
-				cv.text(lx, ly+i, l.text, cv.style(l.st))
-			}
-			if n.row >= 0 {
-				m.z.add(x0+1+max(lx, 0), y0+1+max(ly, 0), lw+2, lh, "agent:"+itoa(n.row))
 			}
 		}
-		body = cv.lines()
-		legend := fmt.Sprintf("%d messages · arrows: who wrote to whom, how many · gold: the selected agent's", total)
+		m.z.add(x0+1, y0+1, cw, ch, "scroll:graph")
+		for i := 0; i < ch; i++ {
+			l := ""
+			if y := m.gOY + i; y < len(lines) {
+				l = strings.Repeat(" ", padL) + lines[y]
+			}
+			body = append(body, fit(l, cw))
+		}
+		legend := fmt.Sprintf("%d messages · ▼n ▲n: mail into that box · gold: the selected agent's", total)
 		if len(pairs) == 0 {
 			legend = "no mail between agents yet: edges appear as they write to each other"
+		}
+		if d.H > ch {
+			legend = fmt.Sprintf("rows %d-%d of %d (wheel) · ", m.gOY+1, min(m.gOY+ch, d.H), d.H) + legend
 		}
 		body = append(body, stFaint.Render(clip(legend, cw)))
 	}
@@ -360,9 +240,43 @@ func (m *tuiModel) viewGraph(x0, y0, w, h int) []string {
 		return g
 	}
 	if side {
-		return hjoin(g, m.graphMailPanel(sel, sw, h))
+		return hjoin(g, m.graphMailPanel(sel, x0+gw, y0, sw, h))
 	}
-	return append(g, m.graphMailPanel(sel, w, sh)...)
+	return append(g, m.graphMailPanel(sel, x0, y0+gh, w, sh)...)
+}
+
+// graphMove: the arrows go to the nearest agent that way on the diagram.
+func (m *tuiModel) graphMove(k string) bool {
+	cur, ok := m.gPos[m.sel[navAgents]]
+	if !ok {
+		return false
+	}
+	ux, uy := map[string]int{"left": -1, "h": -1, "right": 1, "l": 1}[k], map[string]int{"up": -1, "k": -1, "down": 1, "j": 1}[k]
+	best, bestScore := -1, 1<<30
+	for row, p := range m.gPos {
+		if row == m.sel[navAgents] {
+			continue
+		}
+		ex, ey := p[0]-cur[0], (p[1]-cur[1])*2 // a cell is about twice as tall as wide
+		along := ex*ux + ey*uy
+		if along <= 0 {
+			continue
+		}
+		if s := along + 2*abs(ex*uy-ey*ux); s < bestScore || (s == bestScore && row < best) {
+			best, bestScore = row, s
+		}
+	}
+	if best >= 0 {
+		m.sel[navAgents] = best
+	}
+	return true
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 type styledText struct {
@@ -370,8 +284,8 @@ type styledText struct {
 	st   lipgloss.Style
 }
 
-// nodeLabel: name, state and task, each padded to the label's width.
-func (m *tuiModel) nodeLabel(n graphNode, lw, lh int, sel bool) []styledText {
+// nodeLabel: name, state, task and open tasks (full), or name and state.
+func (m *tuiModel) nodeLabel(n graphNode, lw int, full, sel bool) []styledText {
 	stateCol := stateColor(n.state)
 	nameSt := stCream.Bold(true)
 	if n.row >= 0 {
@@ -382,30 +296,46 @@ func (m *tuiModel) nodeLabel(n graphNode, lw, lh int, sel bool) []styledText {
 	if n.god {
 		name += " ★"
 	}
-	pad := func(s string) string { return " " + ansi.Strip(fit(s, lw)) + " " }
-	out := []styledText{{pad("● " + name), nameSt}}
-	if lh >= 3 {
-		task := hive.Clean(n.task, 200)
-		if task == "" {
-			task = "no task"
-		}
-		out = append(out, styledText{pad(n.state), fg(stateCol)}, styledText{pad("▸ " + task), stDim})
+	pad := func(s string) string { return " " + ansi.Strip(fit(s, lw-1)) }
+	mark := "● "
+	if sel && noColor() {
+		mark = "▶ "
 	}
-	if sel {
-		for i := range out {
-			out[i].st = stSel
-			if noColor() && i == 0 {
-				out[i].text = "▶" + out[i].text[1:]
-			}
+	if n.row < 0 { // you
+		return []styledText{{pad(mark + name), nameSt}}
+	}
+	if !full {
+		return []styledText{{pad(mark + name + " · " + n.state), nameSt}}
+	}
+	task := hive.Clean(n.task, 200)
+	if task == "" {
+		task = "no task"
+	}
+	t := "≡ no tasks"
+	if n.tasks > 0 {
+		t = "≡ " + plural(n.tasks, "task")
+	}
+	return []styledText{{pad(mark + name), nameSt}, {pad(n.state), fg(stateCol)}, {pad("▸ " + task), stDim}, {pad(t), stFaint}}
+}
+
+// graphTasks: the open tasks of an agent; the orchestrator's include the
+// ones nobody has.
+func (m *tuiModel) graphTasks(name string, god bool) []taskCard {
+	var out []taskCard
+	for _, c := range m.d.Tasks {
+		if kanbanCol(c.Status) == 3 {
+			continue
 		}
-	} else if lh < 3 {
-		out[0].st = nameSt
+		if c.Assignee == name || (god && (c.Assignee == "" || c.Assignee == nobody)) {
+			out = append(out, c)
+		}
 	}
 	return out
 }
 
-// graphMailPanel: the selected agent's mail, with whom and the newest.
-func (m *tuiModel) graphMailPanel(name string, w, h int) []string {
+// graphMailPanel: the selected agent's open tasks (drag one onto another
+// agent to hand it over), then its mail: with whom and the newest.
+func (m *tuiModel) graphMailPanel(name string, x0, y0, w, h int) []string {
 	cw := w - 4
 	r := m.rowByName(name)
 	if r == nil {
@@ -416,6 +346,28 @@ func (m *tuiModel) graphMailPanel(name string, w, h int) []string {
 		task = "no task"
 	}
 	body := []string{pill(rowState(*r)) + " " + stDim.Render(clip("▸ "+task, max(cw-vw(pill(rowState(*r)))-1, 4)))}
+	if ts := m.graphTasks(r.Name, r.God); len(ts) > 0 && h >= 12 {
+		body = append(body, "", stGold.Render("Tasks")+stFaint.Render(clip(" · drag onto an agent, or T, to hand over", max(cw-5, 0))))
+		room := clampInt(h/3, 2, 8)
+		for i, c := range ts {
+			if i >= room {
+				body = append(body, stFaint.Render(fmt.Sprintf("  +%d more · Tasks view (4)", len(ts)-room)))
+				break
+			}
+			who := ""
+			if c.Assignee == "" || c.Assignee == nobody {
+				who = " · nobody's"
+			}
+			st := stCream
+			if m.gDrag == c.key() {
+				st = stSel
+			}
+			line := fg(kanbanColors[kanbanCol(c.Status)]).Render("≡ ") + st.Render(clip(hive.Clean(orDefaultStr(c.Title, c.ID), 200), max(cw-14, 6))) + stFaint.Render(" "+statusWord(c.Status)+who)
+			body = append(body, clip(line, cw))
+			m.z.add(x0+2, y0+1+len(body)-1, cw, 1, "gtask:"+c.key())
+		}
+	}
+	body = append(body, "")
 	type peer struct {
 		name     string
 		out, in_ int
@@ -485,4 +437,58 @@ func (m *tuiModel) graphMailPanel(name string, w, h int) []string {
 		body = append(body, clip(head+" "+hive.Clean(mm.Subject, 200)+stFaint.Render(" · "+since(mm.At, m.clock)), cw))
 	}
 	return panel("Mail · "+hive.Clean(orDefaultStr(r.Display, r.Name), 32), w, h, body, false, 1)
+}
+
+// rowAtZone: the agent whose box is under the pointer.
+func (m *tuiModel) rowAtZone(x, y int) *manageRow {
+	id, ok := strings.CutPrefix(m.z.at(x, y, "agent:"), "agent:")
+	if !ok {
+		return nil
+	}
+	if i := atoiSafe(id); i >= 0 && i < len(m.d.Rows) {
+		return &m.d.Rows[i]
+	}
+	return nil
+}
+
+// dropTask: a task from the side panel let go over an agent is theirs
+// now: the card changes, as from the Tasks view, so the old owner is told
+// to stop and the orchestrator to dispatch it to the new one.
+func (m *tuiModel) dropTask(x, y int) tea.Cmd {
+	key := m.gDrag
+	m.gDrag = ""
+	r := m.rowAtZone(x, y)
+	if r == nil {
+		m.status = ""
+		return nil
+	}
+	for _, c := range m.d.Tasks {
+		if c.key() != key {
+			continue
+		}
+		if c.Assignee == r.Name {
+			m.status = hive.Clean(key, 40) + " is already " + r.Name + "'s"
+			return nil
+		}
+		return m.patchCard(c, map[string]any{c.field("assignee", "owner", "agent"): r.Name}, hive.Clean(key, 40)+" is for "+r.Name)
+	}
+	return nil
+}
+
+// openHandOver: T on the graph: pick one of the agent's tasks, then who
+// gets it.
+func (m *tuiModel) openHandOver(r manageRow) {
+	ts := m.graphTasks(r.Name, r.God)
+	if len(ts) == 0 {
+		m.status = hive.Clean(orDefaultStr(r.Display, r.Name), 32) + " has no open tasks to hand over"
+		return
+	}
+	var items []menuItem
+	for _, c := range ts {
+		items = append(items, menuItem{hive.Clean(orDefaultStr(c.Title, c.ID), 60), statusWord(c.Status), func(m *tuiModel) tea.Cmd {
+			m.openAssign(c)
+			return nil
+		}})
+	}
+	m.modal = newMenu("Hand over which task of "+hive.Clean(orDefaultStr(r.Display, r.Name), 32)+"?", items)
 }

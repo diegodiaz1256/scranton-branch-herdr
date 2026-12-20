@@ -181,8 +181,12 @@ type tuiModel struct {
 	// link was clicked for (its path; the preview opens on it).
 	wantThread, wantCard, wantDeliv string
 	wantUnread                      bool
-	drag                            string // the card under the pressed button
-	dragOpen                        bool   // letting it go where it was opens it
+	drag                            string         // the card under the pressed button
+	gDrag                           string         // the graph's task under the pressed button
+	gOY                             int            // the graph's scroll (rows)
+	gSel                            string         // the agent the graph last followed
+	gPos                            map[int][2]int // row → its box's centre on the graph
+	dragOpen                        bool           // letting it go where it was opens it
 
 	// A popup with one dialog (otui_solo.go).
 	solo, busy   bool
@@ -842,11 +846,11 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return m.setNav(navChanges)
 	case "P":
 		return m.globalKey(k)
-	case "up", "k":
-		m.moveSel(-1)
-		return nil
-	case "down", "j":
-		m.moveSel(1)
+	case "up", "k", "down", "j":
+		if m.nav == navAgents && m.vf.graph && m.graphMove(k) {
+			return nil // to the nearest box that way
+		}
+		m.moveSel(map[string]int{"up": -1, "k": -1, "down": 1, "j": 1}[k])
 		return nil
 	case "pgup":
 		m.moveSel(-10)
@@ -943,7 +947,15 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 					m.wall = false
 				}
 				return nil, true
+			case "T":
+				if m.vf.graph {
+					m.openHandOver(*r)
+					return nil, true
+				}
 			case "left", "right", "l":
+				if m.vf.graph && m.graphMove(k) {
+					return nil, true
+				}
 				d := map[string]int{"left": -1, "right": 1, "l": 1}[k]
 				if m.wall || m.vf.graph {
 					m.sel[navAgents] = clampInt(m.sel[navAgents]+d, 0, len(m.d.Rows)-1)
@@ -1611,6 +1623,7 @@ func helpText() []string {
 		"  m t               message it · steer it mid-turn",
 		"  w                 every agent's screen at once (arrows move, Enter goes there)",
 		"  v                 graph: agents, their state and task, the mail between them",
+		"                    (arrows move between boxes; drag a task from the side onto an agent, or T, to hand it over)",
 		"  ←→ z              its screen, info or prompt · that alone, full size",
 		"  e A               edit it · the connectors and skills it may use",
 		"  h r               halt or unhalt · restart and resume",

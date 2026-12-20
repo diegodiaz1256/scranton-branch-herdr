@@ -607,6 +607,16 @@ func memAbs(v int) int {
 }
 
 // put writes s at (x, y) if every cell is free (or force); false if not.
+// clearDots takes the lines' dots out of w cells of a row.
+func (c *memCanvas) clearDots(x, y, w int) {
+	if y < 0 || y >= c.h {
+		return
+	}
+	for i := max(x, 0); i < min(x+w, c.w); i++ {
+		c.dots[y*c.w+i] = 0
+	}
+}
+
 func (c *memCanvas) put(x, y int, s string, st lipgloss.Style, force bool) bool {
 	rs := []rune(s)
 	if y < 0 || y >= c.h || x < 0 || x+len(rs) > c.w {
@@ -710,7 +720,13 @@ func (m *tuiModel) memMapBody(x0, y0, cw, room int) []string {
 		if l.mention {
 			st = 1
 		}
-		if l.a == sel || l.b == sel {
+		mine := l.a == sel || l.b == sel
+		// With a concept picked, the rest of the map is only its strong
+		// ties: the picked one's links stand out instead of a tangle.
+		if sel < nc && !mine && (l.mention || l.w < 2) {
+			continue
+		}
+		if mine {
 			st = 4
 			near[l.a], near[l.b] = true, true
 			if l.mention {
@@ -808,6 +824,9 @@ func (m *tuiModel) memMapBody(x0, y0, cw, room int) []string {
 		case i == sel && c.put(max(0, min(x-lw/2, mw-lw)), y+1, lab, st, true):
 			at = max(0, min(x-lw/2, mw-lw))
 			y++
+		}
+		if at >= 0 {
+			c.clearDots(at-1, y, lw+2) // a blank cell each side: lines stop short of the words
 		}
 		if at >= 0 && n.kind == 0 {
 			m.z.add(x0+at, y0+y, lw, 1, "memc:"+itoa(i))

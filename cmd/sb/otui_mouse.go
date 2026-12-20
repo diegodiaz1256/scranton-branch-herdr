@@ -19,6 +19,17 @@ func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
 	if m.busy {
 		return nil
 	}
+	if ev.Action == tea.MouseActionRelease && m.gDrag != "" && m.modal == nil {
+		return m.dropTask(ev.X, ev.Y)
+	}
+	if ev.Action == tea.MouseActionMotion && m.gDrag != "" && m.modal == nil {
+		if r := m.rowAtZone(ev.X, ev.Y); r != nil {
+			m.status = "let go to give " + hive.Clean(m.gDrag, 40) + " to " + hive.Clean(orDefaultStr(r.Display, r.Name), 32)
+		} else {
+			m.status = "drag it onto an agent"
+		}
+		return nil
+	}
 	if ev.Action == tea.MouseActionRelease && m.drag != "" && m.modal == nil {
 		return m.dropCard(ev.X, ev.Y)
 	}
@@ -31,7 +42,7 @@ func (m *tuiModel) mouse(msg tea.MouseMsg) tea.Cmd {
 	if ev.Action != tea.MouseActionPress {
 		return nil
 	}
-	m.drag = ""
+	m.drag, m.gDrag = "", ""
 	switch ev.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		d := 1
@@ -107,6 +118,8 @@ func (m *tuiModel) wheel(x, y, d int) tea.Cmd {
 		m.scrollConv(3 * d)
 	case id == "scroll:preview":
 		m.prevTop = clampInt(clampInt(m.prevTop, 0, m.prevMax)+3*d, 0, m.prevMax)
+	case id == "scroll:graph":
+		m.gOY = max(m.gOY+3*d, 0) // the view clamps it
 	case strings.HasPrefix(id, "scroll:col:"):
 		m.taskCol = atoiSafe(strings.TrimPrefix(id, "scroll:col:"))
 		m.moveSel(d)
@@ -216,6 +229,16 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 			return m.openThread()
 		default:
 			m.convOpen = false
+		}
+	case "gtask":
+		m.gDrag = rest
+		if double {
+			m.gDrag = ""
+			for _, c := range m.d.Tasks {
+				if c.key() == rest {
+					m.openCard(c)
+				}
+			}
 		}
 	case "tcol":
 		m.taskCol = clampInt(i, 0, 3)
