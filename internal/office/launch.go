@@ -513,6 +513,12 @@ func Restart(c *herdr.Client, h *hive.Hive, name string, timeout time.Duration) 
 			o.Model = off.Model
 		}
 	}
+	// The office's workspace wins over the one recorded at hire time: after
+	// a herdr restart or a re-open the office may live elsewhere, and its
+	// agents follow it instead of splitting it across two workspaces.
+	if ws := h.Office().Workspace; ws != "" {
+		o.Workspace = ws
+	}
 	o.Timeout = timeout
 	if o.SbBin == "" || HireBin != "" {
 		o.SbBin = HireBin

@@ -75,7 +75,8 @@ func otherOfficeIn(c *herdr.Client, h *hive.Hive, ws string) bool {
 
 // OpenWorkspace is the workspace h's office opens in. By default (mode
 // own) a clean one: the office's own, when herdr still has it, no other open
-// office took it and it holds nothing but this office's tabs; else a new
+// office took it and it holds nothing but this office's tabs and idle
+// shells; else a new
 // workspace named after it. Never the caller's, so the office is clean and
 // several can stay open side by side. With mode ask, close or keep the
 // human wants it where they are (caller is its workspace, callerPane its pane): the caller's workspace, unless another open
@@ -96,7 +97,11 @@ func OpenWorkspace(c *herdr.Client, h *hive.Hive, caller, mode, callerPane strin
 		return "", err
 	}
 	if own := h.Office().Workspace; own != "" && slices.Contains(list, own) && !taken(own) {
-		if stray, err := StrayTabs(c, own, callerPane, h); err == nil && len(stray) == 0 {
+		// Idle shells do not make it unclean: the workspace's first tab, and
+		// the agent panes herdr brings back as plain shells after a restart.
+		// Leaving for a new workspace then would split the office, since its
+		// agents resume where their panes were.
+		if stray, err := StrayTabs(c, own, callerPane, h); err == nil && BusyCount(stray) == 0 {
 			return own, nil
 		}
 	}
@@ -297,6 +302,7 @@ func CloseOffice(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	}
 	_ = hive.ClearActive(Session(c), h.Name())
 	h.Log(map[string]any{"kind": "office-close", "office": h.Name(), "agents": stopped})
+	ReportOfficeMeta(c, h) // clients see it closed
 	return stopped, nil
 }
 

@@ -253,6 +253,12 @@ func (c *Client) ReportMetadata(pane string, p map[string]any) error {
 	return c.Call("pane.report_metadata", p, nil)
 }
 
+// ReportWorkspaceMetadata sets display-only tokens on a workspace (null
+// clears one).
+func (c *Client) ReportWorkspaceMetadata(ws string, tokens map[string]any) error {
+	return c.Call("workspace.report_metadata", map[string]any{"workspace_id": ws, "source": "plugin:scranton-branch", "tokens": tokens}, nil)
+}
+
 // PaneRead is a pane's text: source visible|recent|…, format text|ansi.
 func (c *Client) PaneRead(pane, source, format string, lines int) (string, error) {
 	var r struct {
