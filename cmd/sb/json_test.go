@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"scranton-branch-herdr/internal/avatar"
+	"scranton-branch-herdr/internal/hive"
 )
 
 // --json is taken out wherever it is, and the rest is kept in order.
@@ -61,5 +62,16 @@ func TestAvatarsJSON(t *testing.T) {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("no %q in %s", k, b)
 		}
+	}
+}
+
+// With nothing waiting, the client actions say so instead of guessing.
+func TestPickNothingWaiting(t *testing.T) {
+	h := &hive.Hive{Root: t.TempDir()}
+	if _, err := pickAsk(h, "god"); err == nil {
+		t.Fatal("pickAsk with no request")
+	}
+	if _, err := pickHire(h, ""); err == nil {
+		t.Fatal("pickHire with no request")
 	}
 }

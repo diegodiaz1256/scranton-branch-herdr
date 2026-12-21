@@ -302,6 +302,7 @@ func CloseOffice(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	}
 	_ = hive.ClearActive(Session(c), h.Name())
 	h.Log(map[string]any{"kind": "office-close", "office": h.Name(), "agents": stopped})
+	ReportOfficeMeta(c, h) // clients see it closed
 	return stopped, nil
 }
 

@@ -537,6 +537,38 @@ func (a Avatar) Pixels() [][]string {
 	return out
 }
 
+// compactKeys index the palette in Compact; '.' is transparent.
+const compactKeys = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+// Compact is the portrait in one short string, for a herdr token:
+// "14x14;#rrggbb,#rrggbb,...;" then one key per pixel, row by row, a key
+// being the palette index in compactKeys ('.' transparent).
+func (a Avatar) Compact() string {
+	var pal []string
+	idx := map[string]int{}
+	var b strings.Builder
+	for _, row := range a.Pixels() {
+		for _, c := range row {
+			if c == "" {
+				b.WriteByte('.')
+				continue
+			}
+			i, ok := idx[c]
+			if !ok {
+				if len(pal) == len(compactKeys) {
+					i = len(pal) - 1 // never: a portrait has a few dozen colors
+				} else {
+					i = len(pal)
+					idx[c] = i
+					pal = append(pal, c)
+				}
+			}
+			b.WriteByte(compactKeys[i])
+		}
+	}
+	return strconv.Itoa(px) + "x" + strconv.Itoa(px) + ";" + strings.Join(pal, ",") + ";" + b.String()
+}
+
 // ColorHex is the avatar's 256-color index as "#rrggbb".
 func (a Avatar) ColorHex() string { return rgb256(a.Color).hex() }
 

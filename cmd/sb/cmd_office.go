@@ -204,6 +204,7 @@ func openOffice(c *herdr.Client, name, project, ws string, god bool, tabs string
 	case mode == office.TabsAsk:
 		msg += fmt.Sprintf("; %d other tab(s) in this workspace kept: --tabs close closes them, --tabs own opens offices in a workspace of their own", len(stray))
 	}
+	office.ReportOfficeMeta(c, h) // clients see it open
 	return h, msg, err
 }
 

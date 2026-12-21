@@ -104,7 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
 var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "closing-time", "limits-clear", "policy",
-	"jump", "next",
+	"jump", "next", "restart", "restart-force", "approval-allow", "approval-deny", "hire-approve", "hire-reject", "office-open",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -143,6 +143,11 @@ func cmdAction(args []string) error {
 		// A Ctrl+clicked deliverable link (herdr link handler): the office
 		// comes from the link, not from this workspace.
 		return openLinkAction(p)
+	}
+	if args[0] == "office-open" {
+		// An office by name (the selected text: a client passes it as
+		// selected_text), from any workspace.
+		return officeOpenAction(herdr.New(), p)
 	}
 	if args[0] == "keys" || args[0] == "launcher" {
 		// No office needed: the cheatsheet and the launcher (which runs
@@ -269,6 +274,51 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 		}
 		_, _ = office.RouteAndWake(c, h)
 		toast(c, "Office: pause", msg)
+		return nil
+	case "restart", "restart-force":
+		name := focusedAgent(c, h, p)
+		if name == "" {
+			return errors.New("focus the pane of the hive agent to restart first")
+		}
+		msg, err := restartAgent(c, h, name, id == "restart-force", "action")
+		if err != nil {
+			return err
+		}
+		toast(c, "Office: restart", msg)
+		return nil
+	case "approval-allow", "approval-deny":
+		r, err := pickAsk(h, focusedAgent(c, h, p))
+		if err != nil {
+			return err
+		}
+		allow := id == "approval-allow"
+		if _, err := office.AnswerAskVia(h, r.ID, allow, false, "", "action"); err != nil {
+			return err
+		}
+		verb := "allowed"
+		if !allow {
+			verb = "denied"
+		}
+		_, _ = office.RouteAndWake(c, h)
+		toast(c, "Office: approval", verb+": "+hive.Clean(r.Agent, 32)+" · "+r.Summary(120))
+		return nil
+	case "hire-approve", "hire-reject":
+		name, err := pickHire(h, p.SelectedText)
+		if err != nil {
+			return err
+		}
+		msg := name + " rejected"
+		if id == "hire-approve" {
+			res, err := office.ApproveHire(c, h, name, sbBin())
+			if err != nil {
+				return err
+			}
+			msg = fmt.Sprintf("%s hired (%s)", res.Name, displayState(res.Status))
+		} else if err := office.RejectHire(h, name, ""); err != nil {
+			return err
+		}
+		_, _ = office.RouteAndWake(c, h)
+		toast(c, "Office: hire", msg)
 		return nil
 	case "manage", "review-hires":
 		return openPopup(c, "manage", p, nil)

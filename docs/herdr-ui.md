@@ -28,6 +28,52 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `review-hires` | workspace | Opens Office: manage on the pending hire requests |
 | `schedules` | workspace, pane | Opens Office: manage on the schedules |
 | `pause` | workspace, pane | Pauses the office; again: resumes it |
+| `restart`, `restart-force` | pane | Restarts the focused agent, its session resumed (as `sb restart`); `restart` refuses mid-turn |
+| `approval-allow`, `approval-deny` | workspace, pane | Answers the oldest permission request: the focused agent's first, else the office's |
+| `hire-approve`, `hire-reject` | workspace, pane, selection | Decides the hire request named in the selection, else the oldest |
+| `office-open` | selection | Goes to the office named in the selection, opening it first if it is closed |
+
+These last four take what they act on from the context, never from a popup,
+so a client of herdr's socket runs them with `plugin.action.invoke`, e.g.
+`{"plugin_id":"scranton-branch","action_id":"office-open","context":{"selected_text":"acme"}}`
+or `"action_id":"restart","context":{"focused_pane_id":"w1:p3"}`. Results and
+errors go to a toast and to the action's log (`herdr plugin log list`).
+
+## Tokens for clients
+
+sb keeps the office's state in herdr's metadata, so a client of herdr's
+socket (a Stream Deck plugin, a status bar) reads it with `workspace.get`
+and `agent.list` and hears of each change through the `workspace.metadata_updated`
+and `pane.updated` events: no sb process, no polling. The router refreshes
+them on every pass (any agent state change), and on office open and close.
+Names and formats stay: tokens are added, never renamed. All values are
+strings.
+
+On the office's workspace:
+
+| Token | Value |
+|---|---|
+| `sb_office` | the office's name |
+| `sb_office_state` | `open`, `closing` (a closing time waits for ACKs), `paused`, `closed` |
+| `sb_asks` | permission requests waiting for you |
+| `sb_hires` | hire requests waiting for you |
+| `sb_approvals` | both together |
+| `sb_agents`, `sb_live`, `sb_working`, `sb_blocked` | members; running; working; blocked |
+| `sb_human_unread` | your unread hive mail |
+| `sb_offices` | every office of the session, JSON: `[{"name","open","workspace","agents"}]` |
+
+On each running agent's pane (besides the sidebar's `sb_role`, `sb_line`,
+`sb_unread`, `sb_order`, `sb_cost`, `sb_sandbox`…):
+
+| Token | Value |
+|---|---|
+| `sb_name` | its sb name, what sb commands take (herdr's is `<office>_<name>`) |
+| `sb_engine` | claude, codex, gemini, opencode, pi… |
+| `sb_state` | `crashed`, `approval`, `HALTED`, `paused`, else herdr's (`idle`, `working`, `blocked`, `done`, `starting`) |
+| `sb_asking` | its permission requests waiting for you |
+| `sb_icon` | its avatar glyph (Nerd Font, or ASCII with `SB_ICONS=ascii`) |
+| `sb_avatar_color` | its name color, `#rrggbb` |
+| `sb_avatar` | its 14x14 portrait: `14x14;#c0,#c1,…;` then one key per pixel, row by row, the key being the palette index in `0-9a-zA-Z` (`.` transparent) |
 
 ## Office: manage (and Office: dashboard)
 

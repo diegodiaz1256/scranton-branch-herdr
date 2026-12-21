@@ -572,29 +572,37 @@ func cmdRestart(args []string) error {
 	if err != nil {
 		return err
 	}
-	// A running agent: its supervisor ends the CLI and starts it again,
-	// resumed (as r in the dashboard). Not mid-turn unless forced.
-	if a, err := office.LiveAgent(c, h, args[0]); err != nil {
-		return err
-	} else if a != nil && office.SupervisorAlive(h, args[0]) {
-		if (a.Status == "working" || a.Status == "blocked") && !force {
-			return fmt.Errorf("%s is %s: a restart now cuts its turn; wait until it is idle, or pass --force", args[0], a.Status)
-		}
-		if err := office.Recycle(h, args[0]); err != nil {
-			return err
-		}
-		h.Log(map[string]any{"kind": "restart", "agent": args[0], "via": "cli", "status": a.Status, "force": force})
-		fmt.Printf("%s: pane %s, restarting, resuming its session\n", args[0], a.PaneID)
-		return nil
-	}
-	res, err := office.Restart(c, h, args[0], 60*time.Second)
+	msg, err := restartAgent(c, h, args[0], force, "cli")
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
-	if res.Note != "" {
-		fmt.Printf(" (%s)", res.Note)
-	}
-	fmt.Println()
+	fmt.Println(msg)
 	return nil
+}
+
+// restartAgent restarts name, resumed. A running agent's supervisor ends
+// the CLI and starts it again (as r in the dashboard), not mid-turn unless
+// forced; an offline one comes back. via goes to the log (cli, action).
+func restartAgent(c *herdr.Client, h *hive.Hive, name string, force bool, via string) (string, error) {
+	if a, err := office.LiveAgent(c, h, name); err != nil {
+		return "", err
+	} else if a != nil && office.SupervisorAlive(h, name) {
+		if (a.Status == "working" || a.Status == "blocked") && !force {
+			return "", fmt.Errorf("%s is %s: a restart now cuts its turn; wait until it is idle, or pass --force", name, a.Status)
+		}
+		if err := office.Recycle(h, name); err != nil {
+			return "", err
+		}
+		h.Log(map[string]any{"kind": "restart", "agent": name, "via": via, "status": a.Status, "force": force})
+		return fmt.Sprintf("%s: pane %s, restarting, resuming its session", name, a.PaneID), nil
+	}
+	res, err := office.Restart(c, h, name, 60*time.Second)
+	if err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("%s: pane %s, %s, sandbox %s", res.Name, res.Pane, displayState(res.Status), res.Sandbox)
+	if res.Note != "" {
+		msg += " (" + res.Note + ")"
+	}
+	return msg, nil
 }
