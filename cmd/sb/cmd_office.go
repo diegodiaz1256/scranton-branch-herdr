@@ -25,10 +25,11 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list [--json] | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
+	args, asJSON := hasJSON(args)
 	sub := "list"
 	if len(args) > 0 {
 		sub, args = args[0], args[1:]
@@ -41,6 +42,9 @@ func cmdOffice(args []string) error {
 	s := office.Session(c)
 	switch sub {
 	case "list":
+		if asJSON {
+			return printJSON(officesJSON(c))
+		}
 		fmt.Print(officeListText(c))
 		return nil
 	case "project", "projects":

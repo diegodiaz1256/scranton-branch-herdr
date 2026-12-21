@@ -11,10 +11,11 @@ import (
 )
 
 func registerHireCmds() {
-	register("hires", "hire requests waiting for you: list | show <name> | approve <name> | reject <name> [reason] | edit <name> [--role R] [--kind K] [--cwd DIR] | auto [on|off]", cmdHires)
+	register("hires", "hire requests waiting for you: list [--json] | show <name> | approve <name> | reject <name> [reason] | edit <name> [--role R] [--kind K] [--cwd DIR] | auto [on|off]", cmdHires)
 }
 
 func cmdHires(args []string) error {
+	args, asJSON := hasJSON(args)
 	sub := "list"
 	if len(args) > 0 {
 		sub, args = args[0], args[1:]
@@ -25,6 +26,9 @@ func cmdHires(args []string) error {
 	}
 	switch sub {
 	case "list":
+		if asJSON {
+			return printJSON(hiresJSON(h))
+		}
 		ps := office.PendingHires(h)
 		if len(ps) == 0 {
 			fmt.Println("no hire requests waiting")

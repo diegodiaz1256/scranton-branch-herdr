@@ -521,6 +521,30 @@ func halfBlocks(p [px][px]*rgb, truecolor bool) []string {
 	return lines
 }
 
+// Pixels is the portrait as "#rrggbb" colors, row by row, px x px; ""
+// is transparent. For clients that draw it themselves (sb avatars --json).
+func (a Avatar) Pixels() [][]string {
+	p := a.pixels()
+	out := make([][]string, px)
+	for y := range p {
+		out[y] = make([]string, px)
+		for x, c := range p[y] {
+			if c != nil {
+				out[y][x] = c.hex()
+			}
+		}
+	}
+	return out
+}
+
+// ColorHex is the avatar's 256-color index as "#rrggbb".
+func (a Avatar) ColorHex() string { return rgb256(a.Color).hex() }
+
+func (c rgb) hex() string {
+	const d = "0123456789abcdef"
+	return string([]byte{'#', d[c.r>>4], d[c.r&15], d[c.g>>4], d[c.g&15], d[c.b>>4], d[c.b&15]})
+}
+
 // Prop is the portrait's role accessory ("" for none): crown, laptop,
 // glasses, shades, headset, hardhat, beret or magnifier.
 func (a Avatar) Prop() string { return a.look().prop }

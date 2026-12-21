@@ -545,3 +545,30 @@ Cancelling tells the agent to stop, or just takes the request out of its
 inbox when it never saw it. Finished work is never taken back. A cancelled
 card stays cancelled even if god rewrites `tasks.json` with it; only you
 reopen it. Agents have `task_cancel` for the requests they sent.
+
+### Output for programs (`--json`)
+
+The text of `sb status`, `sb office list`, `sb hires list` and `sb avatars`
+is for people and may change. For a program that reads them (a Stream Deck
+plugin, a status bar, a script), each takes `--json` and keeps its shape:
+fields may be added, never renamed or removed. `sb status --json` carries
+`"v": 1`, the format's version.
+
+```sh
+sb status --json        # the office, its agents and what waits for you
+sb office list --json   # every office: open?, bound workspace, project
+sb hires list --json    # hire requests waiting for you
+sb avatars --json god jim:"qa tester"   # portraits as 14x14 "#rrggbb" pixels
+```
+
+`sb status --json` gives, per agent: `name` (what sb commands take),
+`herdr_name` (herdr's, `<office>_<name>`), `display`, `number` (its Alt+N,
+0 past 9), `role`, `engine`, `state` (the dashboard's: `offline`, `crashed`,
+`approval`, `HALTED`, `paused`, `breaker`, `limited`, else herdr's `idle`,
+`working`, `blocked`, `done`, `starting`), `herdr_state`, `god`, `live`,
+`pane`, `workspace`, `unread`, `asking`, `halted`, `paused`, `crashed`,
+`cost_state`, `sandbox`, `task`, `color` (256-color index), `color_hex` and
+`icon`. `approvals` holds `total`, `permissions` (the workers' permission
+requests: `id`, `agent`, `tool`, `summary`, `at`) and `hires`. In
+`sb avatars --json` each portrait has `name`, `role`, `color`, `color_hex`,
+`icon`, `prop` and `pixels` (rows of 14, `""` for transparent).
