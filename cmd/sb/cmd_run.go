@@ -30,7 +30,7 @@ import (
 func registerRunCmds() {
 	register("run", "internal: an agent pane's supervisor (sb run --hive DIR <name>); restarts the CLI, resuming it", cmdRun)
 	register("foreground", "internal: run a command as the terminal's foreground job (inside an agent's sandbox)", cmdForeground)
-	register("restart", "bring an offline agent back, resuming its session (sb restart <name>)", cmdRestart)
+	register("restart", "restart an agent, resuming its session; an offline one comes back (sb restart <name> [--force]: also mid-turn)", cmdRestart)
 }
 
 // Restart budget: past this many exits in the window the supervisor asks
@@ -561,12 +561,31 @@ func waitKey(tty bool, timeout time.Duration) byte {
 }
 
 func cmdRestart(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: sb restart <agent>")
+	force := len(args) == 2 && args[1] == "--force"
+	if force {
+		args = args[:1]
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New("usage: sb restart <agent> [--force]")
 	}
 	c, h, err := openHive()
 	if err != nil {
 		return err
+	}
+	// A running agent: its supervisor ends the CLI and starts it again,
+	// resumed (as r in the dashboard). Not mid-turn unless forced.
+	if a, err := office.LiveAgent(c, h, args[0]); err != nil {
+		return err
+	} else if a != nil && office.SupervisorAlive(h, args[0]) {
+		if (a.Status == "working" || a.Status == "blocked") && !force {
+			return fmt.Errorf("%s is %s: a restart now cuts its turn; wait until it is idle, or pass --force", args[0], a.Status)
+		}
+		if err := office.Recycle(h, args[0]); err != nil {
+			return err
+		}
+		h.Log(map[string]any{"kind": "restart", "agent": args[0], "via": "cli", "status": a.Status, "force": force})
+		fmt.Printf("%s: pane %s, restarting, resuming its session\n", args[0], a.PaneID)
+		return nil
 	}
 	res, err := office.Restart(c, h, args[0], 60*time.Second)
 	if err != nil {

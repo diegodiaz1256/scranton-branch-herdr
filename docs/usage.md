@@ -16,6 +16,7 @@ sb hire kim --worktree --role "feature X" # its own git worktree, branch sb/kim/
 sb steer jim "use postgres, not sqlite"  # a note mid-turn (before its mail)
 sb halt jim                              # end its current turn; it stays up
 sb unhalt jim                            # lift your halt (not the cost breaker's)
+sb restart jim                           # restart it, resumed (idle or offline; --force mid-turn)
 sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search "how do we sign tokens"   # semantic with mempalace, else keywords
