@@ -102,8 +102,23 @@ func keysText() string {
 	return b.String()
 }
 
-// stripKeysBlock removes our block (and the blank line before it).
+// titleLine names the terminal window after the office: herdr fills
+// {workspace} with the workspace's label, which is the office's name, so a
+// Stream Deck profile or a window manager can tell herdr and the office
+// from the title. Marked, so uninstall finds it in the user's [ui] too; a
+// window_title of the user's own is left alone.
+const titleLine = `window_title = "🐐 {workspace}" # scranton-branch`
+
+var (
+	uiRe       = regexp.MustCompile(`(?m)^[ \t]*\[ui\][ \t]*$`)
+	titleRe    = regexp.MustCompile(`(?m)^[ \t]*window_title[ \t]*=`)
+	ourTitleRe = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(titleLine) + `\n?`)
+)
+
+// stripKeysBlock removes our block (and the blank line before it) and our
+// window title.
 func stripKeysBlock(s string) string {
+	s = ourTitleRe.ReplaceAllString(s, "")
 	re := regexp.MustCompile(`(?s)\n*` + regexp.QuoteMeta(keysBegin) + `.*?` + regexp.QuoteMeta(keysEnd) + `\n?`)
 	out := re.ReplaceAllString(s, "\n")
 	if strings.TrimSpace(out) == "" {
@@ -114,10 +129,19 @@ func stripKeysBlock(s string) string {
 
 var indexedRe = regexp.MustCompile(`(?m)^\s*\[keys\.indexed\]`)
 
-// withKeys is the config with our block in place (replacing an old one).
+// withKeys is the config with our block in place (replacing an old one)
+// and, unless the user set one, our window title: in their [ui] table when
+// there is one (TOML allows a table once), else in the block.
 func withKeys(s string) string {
 	base := stripKeysBlock(s)
 	block := keysBlock(!indexedRe.MatchString(base))
+	if !titleRe.MatchString(base) {
+		if loc := uiRe.FindStringIndex(base); loc != nil {
+			base = base[:loc[1]] + "\n" + titleLine + base[loc[1]:]
+		} else {
+			block = strings.Replace(block, keysEnd, "[ui]\n"+titleLine+"\n"+keysEnd, 1)
+		}
+	}
 	if base == "" {
 		return block
 	}

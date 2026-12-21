@@ -69,6 +69,26 @@ func TestKeysInstall(t *testing.T) {
 }
 
 // The shortcut table in docs/herdr-ui.md is the code's.
+// install names the window after the office: in the block without a [ui]
+// table, in the user's [ui] with one, never over the user's own title;
+// uninstall takes it out again.
+func TestKeysWindowTitle(t *testing.T) {
+	noUI := "onboarding = false\n"
+	got := withKeys(noUI)
+	if !strings.Contains(got, "[ui]\n"+titleLine+"\n"+keysEnd) || withKeys(got) != got || stripKeysBlock(got) != noUI {
+		t.Fatalf("no [ui]:\n%s", got)
+	}
+	ui := "[ui]\nstatus_indicators = \"symbols\"\n"
+	got = withKeys(ui)
+	if !strings.HasPrefix(got, "[ui]\n"+titleLine+"\nstatus_indicators") || strings.Count(got, "[ui]") != 1 || withKeys(got) != got || stripKeysBlock(got) != ui {
+		t.Fatalf("with [ui]:\n%s", got)
+	}
+	own := "[ui]\nwindow_title = \"{workspace}\"\n"
+	if got = withKeys(own); strings.Contains(got, titleLine) || stripKeysBlock(got) != own {
+		t.Fatalf("own title:\n%s", got)
+	}
+}
+
 func TestKeysReadme(t *testing.T) {
 	b, err := os.ReadFile("../../docs/herdr-ui.md")
 	if err != nil {

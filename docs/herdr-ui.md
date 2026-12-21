@@ -193,8 +193,12 @@ timestamped backup (`config.toml.bak-YYYYMMDD-HHMMSS`), then runs `herdr
 config check`, puts the backup back if it fails, and reloads the running
 server (`herdr server reload-config`; a client attached with
 `--remote-keybindings` needs a detach and reattach). New plugin actions
-need no reload: herdr rereads the manifest. `sb keys uninstall`
-removes the block, `sb keys` lists them, Alt+K shows them in herdr. Alt+1..9
+need no reload: herdr rereads the manifest. It also names the terminal
+window after the office (`[ui] window_title = "🐐 {workspace}"`, in your
+`[ui]` table if you have one, marked `# scranton-branch`), so a Stream
+Deck profile or a window manager can tell herdr and the office apart; a
+`window_title` of your own is left alone. `sb keys uninstall`
+removes the block and that line, `sb keys` lists them, Alt+K shows them in herdr. Alt+1..9
 goes to the agent with that number in the sidebar and the Agents view (the
 orchestrator is 1, the rest by name). A stopped one is started, its session
 resumed, if its office is open. They are left out when you have your own
