@@ -49,6 +49,10 @@ them on every pass (any agent state change), and on office open and close.
 Names and formats stay: tokens are added, never renamed. All values are
 strings.
 
+herdr cuts a value at 80 characters, so the two long ones (`sb_offices`,
+`sb_avatar`) go on in `<name>_2`, `<name>_3`…: join them in order until one
+is missing.
+
 On the office's workspace:
 
 | Token | Value |
@@ -60,7 +64,7 @@ On the office's workspace:
 | `sb_approvals` | both together |
 | `sb_agents`, `sb_live`, `sb_working`, `sb_blocked` | members; running; working; blocked |
 | `sb_human_unread` | your unread hive mail |
-| `sb_offices` | every office of the session, JSON: `[{"name","open","workspace","agents"}]` |
+| `sb_offices` | every office of the session, JSON: `[{"name","open","workspace","agents"}]`, the open ones first; in parts (above). Past 960 characters the offices used longest ago are left out: `sb office list --json` has them all |
 
 On each running agent's pane (besides the sidebar's `sb_role`, `sb_line`,
 `sb_unread`, `sb_order`, `sb_cost`, `sb_sandbox`…):
@@ -74,7 +78,7 @@ On each running agent's pane (besides the sidebar's `sb_role`, `sb_line`,
 | `sb_asking` | its permission requests waiting for you |
 | `sb_icon` | its avatar glyph (Nerd Font, or ASCII with `SB_ICONS=ascii`) |
 | `sb_avatar_color` | its name color, `#rrggbb` |
-| `sb_avatar` | its 14x14 portrait: `14x14;#c0,#c1,…;` then one key per pixel, row by row, the key being the palette index in `0-9a-zA-Z` (`.` transparent) |
+| `sb_avatar` | its 14x14 portrait: `14x14;#c0,#c1,…;` then one key per pixel, row by row, the key being the palette index in `0-9a-zA-Z` (`.` transparent); in parts (above) |
 
 ## Office: manage (and Office: dashboard)
 

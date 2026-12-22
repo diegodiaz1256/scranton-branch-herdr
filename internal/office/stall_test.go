@@ -73,8 +73,11 @@ func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerd
 				case "pane.read":
 					p, _ := req.Params["pane_id"].(string)
 					res = map[string]any{"read": map[string]any{"text": f.screen[p]}}
-				case "pane.report_metadata":
+				case "pane.report_metadata", "workspace.report_metadata":
 					p, _ := req.Params["pane_id"].(string)
+					if ws, ok := req.Params["workspace_id"].(string); ok {
+						p = ws
+					}
 					if d, ok := req.Params["display_agent"].(string); ok {
 						f.display[p] = d
 					}
@@ -82,9 +85,12 @@ func startFake(t *testing.T, status map[string]string) (*herdr.Client, *fakeHerd
 						f.tokens[p] = map[string]string{}
 					}
 					tok, _ := req.Params["tokens"].(map[string]any)
+					if len(tok) > 16 { // herdr refuses the report
+						tok = nil
+					}
 					for k, v := range tok {
 						if s, ok := v.(string); ok {
-							f.tokens[p][k] = s
+							f.tokens[p][k] = s[:min(len(s), 80)] // as herdr cuts it
 						} else {
 							delete(f.tokens[p], k)
 						}

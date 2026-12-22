@@ -19,6 +19,33 @@ import (
 	"scranton-branch-herdr/internal/hive"
 )
 
+// herdr cuts a token's value at tokenMax characters, without an error. It
+// takes 16 tokens per report and keeps 32 per pane or workspace.
+const (
+	tokenMax     = 80
+	avatarParts  = 6  // a portrait is up to about 350 characters
+	officesParts = 12 // about a dozen offices
+)
+
+// splitToken gives a long value as several tokens, name, name_2, name_3…,
+// for the client to join in order; the parts not used are cleared, so none
+// is left of a longer value. All go in one report: they change together.
+// The value is ASCII without spaces (herdr trims them).
+func splitToken(name, v string, parts int) map[string]any {
+	out := map[string]any{}
+	for i := range parts {
+		k := name
+		if i > 0 {
+			k += "_" + strconv.Itoa(i+1)
+		}
+		out[k] = nil
+		if n := min(len(v), tokenMax); n > 0 {
+			out[k], v = v[:n], v[n:]
+		}
+	}
+	return out
+}
+
 // agentState is the dashboard's state without the cost reads: crashed,
 // approval (a permission request waits), HALTED (by the human, unless it
 // works on a message from them), paused, else herdr's (unknown: starting).
@@ -53,7 +80,6 @@ func agentTokens(h *hive.Hive, name string, a herdr.Agent, asking int, now time.
 		"sb_state":        agentState(h, name, a.Status, asking, now),
 		"sb_asking":       strconv.Itoa(asking),
 		"sb_icon":         av.Icon,
-		"sb_avatar":       av.Compact(),
 		"sb_avatar_color": av.ColorHex(),
 	}
 }
@@ -65,7 +91,9 @@ type officeToken struct {
 	Agents    int    `json:"agents"`
 }
 
-// officesToken is every office of the session as JSON (sb_offices).
+// officesToken is the session's offices as JSON (sb_offices), the running
+// ones first, then by last use. What does not fit in the token's parts is
+// left out whole, from the end: the JSON is always valid.
 func officesToken(c *herdr.Client) string {
 	running := RunningOffices(c)
 	list := []officeToken{}
@@ -73,8 +101,22 @@ func officesToken(c *herdr.Client) string {
 		list = append(list, officeToken{Name: o.Name, Open: slices.Contains(running, o.Name),
 			Workspace: (&hive.Hive{Root: o.Root}).Office().Workspace, Agents: o.Agents})
 	}
-	b, _ := json.Marshal(list)
-	return string(b)
+	slices.SortStableFunc(list, func(a, b officeToken) int {
+		switch {
+		case a.Open == b.Open:
+			return 0
+		case a.Open:
+			return -1
+		}
+		return 1
+	})
+	for {
+		b, _ := json.Marshal(list)
+		if len(b) <= tokenMax*officesParts || len(list) == 0 {
+			return string(b)
+		}
+		list = list[:len(list)-1]
+	}
 }
 
 // officeState: closed (not open in this herdr server), closing (a closing
@@ -114,7 +156,6 @@ func workspaceTokens(c *herdr.Client, h *hive.Hive, live map[string]herdr.Agent,
 		"sb_working":      strconv.Itoa(working),
 		"sb_blocked":      strconv.Itoa(blocked),
 		"sb_human_unread": strconv.Itoa(len(h.Pending("human"))),
-		"sb_offices":      officesToken(c),
 	}
 }
 
@@ -129,10 +170,12 @@ func ReportClientMeta(c *herdr.Client, h *hive.Hive, live map[string]herdr.Agent
 	for name, a := range live {
 		if a.PaneID != "" {
 			_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": agentTokens(h, name, a, asks[name], now)})
+			_ = c.ReportMetadata(a.PaneID, map[string]any{"tokens": splitToken("sb_avatar", AvatarOf(h, name).Compact(), avatarParts)})
 		}
 	}
 	if ws := h.Office().Workspace; ws != "" {
 		_ = c.ReportWorkspaceMetadata(ws, workspaceTokens(c, h, live, nAsks))
+		_ = c.ReportWorkspaceMetadata(ws, splitToken("sb_offices", officesToken(c), officesParts))
 	}
 }
 
