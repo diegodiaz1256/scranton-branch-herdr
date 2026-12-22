@@ -67,6 +67,7 @@ On each running agent's pane (besides the sidebar's `sb_role`, `sb_line`,
 
 | Token | Value |
 |---|---|
+| `sb_office` | the office it belongs to |
 | `sb_name` | its sb name, what sb commands take (herdr's is `<office>_<name>`) |
 | `sb_engine` | claude, codex, gemini, opencode, pi… |
 | `sb_state` | `crashed`, `approval`, `HALTED`, `paused`, else herdr's (`idle`, `working`, `blocked`, `done`, `starting`) |
@@ -212,7 +213,7 @@ What herdr shows natively:
   mail), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
   `$sb_cost` (its spend today) and `$sb_limit` (`halted`, or
   `limited→15:00`), and `$sb_doing` (what it is doing now, set while the
-  dashboard runs). The plugin's agent view sorts agents with mail first.
+  dashboard runs). The plugin's agent view groups them by office (see Sidebar order).
 - Toasts: mail written to `human` or flagged `needs_human` (it also lands in
   `hive/human/inbox`, read with the `inbox` action or `sb inbox human`), a
   stalled office, a worker's permission request (answer it in the dashboard's
@@ -224,10 +225,16 @@ What herdr shows natively:
 
 ## Sidebar order
 
-The "Office" sidebar view lists the agents in their Alt+1..9 order, the
-same order as herdr's compact sidebar, so the numbers stay put when mail
-arrives. `sb sidebar inbox` puts the agents with the most unread mail
-first instead; `sb sidebar number` goes back; `sb sidebar` says which.
+The "Office" sidebar view lists the agents grouped by office (by name), in
+their Alt+1..9 order within each, so the numbers stay put when mail arrives.
+While several offices are open, each agent's name ends in its office
+(`1 god ★ · acme`). Agents of no office come last.
+
+```sh
+sb sidebar            # what is set
+sb sidebar inbox      # in each office, the most unread mail first (number: back to Alt+N)
+sb sidebar current    # only the agents in the focused workspace (all: every office)
+```
 
 ## Direct shortcuts (no prefix)
 

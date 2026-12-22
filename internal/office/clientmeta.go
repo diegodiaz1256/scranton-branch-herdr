@@ -144,4 +144,5 @@ func ReportOfficeMeta(c *herdr.Client, h *hive.Hive) {
 		return
 	}
 	ReportClientMeta(c, h, live, AsksBy(WaitingAsks(h)))
+	relabelOffices(c) // one more or one less open: whose agent is whose
 }

@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/procinfo"
@@ -389,10 +388,9 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 			h.Log(map[string]any{"kind": "claim-failed", "agent": n, "pane": s.Pane, "error": err.Error()})
 			continue
 		}
-		av := avatar.For(n, s.Opts.Role, s.Kind, s.Opts.Orchestrator, IconMode(h))
 		_ = c.ReportMetadata(s.Pane, map[string]any{
-			"display_agent": KeyPrefix(h, n) + av.Prefix() + SidebarName(DisplayName(h, n), s.Opts.Orchestrator),
-			"tokens":        map[string]any{"sb_role": ShortRole(s.Opts.Role), "sb_line": orDefault(ShortRole(s.Opts.Role), "agent"), "sb_sandbox": roleSandbox(h, n)},
+			"display_agent": displayAgent(h, n, severalOpen(c, h)),
+			"tokens":        map[string]any{"sb_office": h.Name(), "sb_order": orderToken(h, n), "sb_role": ShortRole(s.Opts.Role), "sb_line": orDefault(ShortRole(s.Opts.Role), "agent"), "sb_sandbox": roleSandbox(h, n)},
 		})
 		if s.Kind != "claude" && s.Prompt != "" && (!s.Resumed || s.Reprompt) {
 			// A resumed session already has its role: only a fresh one

@@ -88,6 +88,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	}
 	ReportClientMeta(c, h, live, asks) // clientmeta.go
 	god := h.Office().Orchestrator
+	several := severalOpen(c, h)
 	for _, name := range h.Members() {
 		a, ok := live[name]
 		if ok && h.CanRoute() && a.PaneID != "" {
@@ -115,7 +116,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		pending := h.Pending(name)
 		h.MarkSeen(name, "started", h.Unseen(name, "started", pending)) // read while it ran: no start later
-		tok := map[string]any{"sb_inbox": nil, "sb_task": nil, "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", len(pending))}
+		tok := map[string]any{"sb_inbox": nil, "sb_task": nil, "sb_office": h.Name(), "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", len(pending))}
 		if len(pending) > 0 {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
 		}
@@ -162,7 +163,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		meta := map[string]any{"tokens": tok}
 		if rerr == nil {
-			meta["display_agent"] = KeyPrefix(h, name) + AvatarOf(h, name).Prefix() + SidebarName(orDefault(r.Display, name), r.Orchestrator)
+			meta["display_agent"] = displayAgent(h, name, several)
 		}
 		_ = c.ReportMetadata(a.PaneID, meta)
 		// The human's chat goes first, one turn per idle moment (it waits
