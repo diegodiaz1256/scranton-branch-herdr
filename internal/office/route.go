@@ -86,6 +86,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	for _, n := range asks {
 		nAsks += n
 	}
+	ReportClientMeta(c, h, live, asks) // clientmeta.go
 	god := h.Office().Orchestrator
 	for _, name := range h.Members() {
 		a, ok := live[name]

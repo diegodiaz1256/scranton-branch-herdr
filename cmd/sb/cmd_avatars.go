@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	register("avatars", "print agent portraits for review: avatars [--ascii|--256|--truecolor] [name[:role]...]", cmdAvatars)
+	register("avatars", "print agent portraits for review: avatars [--ascii|--256|--truecolor|--json] [name[:role]...]", cmdAvatars)
 }
 
 // cmdAvatars prints a grid of portraits, a name (and its role prop) under
@@ -22,8 +22,11 @@ func cmdAvatars(args []string) error {
 		mode = avatar.Nerd
 	}
 	var names []string
+	asJSON := false
 	for _, a := range args {
 		switch a {
+		case "--json":
+			asJSON = true
 		case "--ascii":
 			mode = avatar.ASCII
 		case "--256":
@@ -39,6 +42,9 @@ func cmdAvatars(args []string) error {
 	}
 	if len(names) == 0 {
 		names = []string{"god", "jim", "pam", "dwight", "angela", "kevin", "oscar", "webdev", "qa", "devops", "ryan:designer", "erin:support", "toby:security", "meredith:researcher"}
+	}
+	if asJSON {
+		return printJSON(avatarsJSON(names, mode))
 	}
 	color := os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 	pw, ph := avatar.PortraitSize(mode)

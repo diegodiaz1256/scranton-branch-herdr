@@ -521,6 +521,62 @@ func halfBlocks(p [px][px]*rgb, truecolor bool) []string {
 	return lines
 }
 
+// Pixels is the portrait as "#rrggbb" colors, row by row, px x px; ""
+// is transparent. For clients that draw it themselves (sb avatars --json).
+func (a Avatar) Pixels() [][]string {
+	p := a.pixels()
+	out := make([][]string, px)
+	for y := range p {
+		out[y] = make([]string, px)
+		for x, c := range p[y] {
+			if c != nil {
+				out[y][x] = c.hex()
+			}
+		}
+	}
+	return out
+}
+
+// compactKeys index the palette in Compact; '.' is transparent.
+const compactKeys = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+// Compact is the portrait in one short string, for a herdr token:
+// "14x14;#rrggbb,#rrggbb,...;" then one key per pixel, row by row, a key
+// being the palette index in compactKeys ('.' transparent).
+func (a Avatar) Compact() string {
+	var pal []string
+	idx := map[string]int{}
+	var b strings.Builder
+	for _, row := range a.Pixels() {
+		for _, c := range row {
+			if c == "" {
+				b.WriteByte('.')
+				continue
+			}
+			i, ok := idx[c]
+			if !ok {
+				if len(pal) == len(compactKeys) {
+					i = len(pal) - 1 // never: a portrait has a few dozen colors
+				} else {
+					i = len(pal)
+					idx[c] = i
+					pal = append(pal, c)
+				}
+			}
+			b.WriteByte(compactKeys[i])
+		}
+	}
+	return strconv.Itoa(px) + "x" + strconv.Itoa(px) + ";" + strings.Join(pal, ",") + ";" + b.String()
+}
+
+// ColorHex is the avatar's 256-color index as "#rrggbb".
+func (a Avatar) ColorHex() string { return rgb256(a.Color).hex() }
+
+func (c rgb) hex() string {
+	const d = "0123456789abcdef"
+	return string([]byte{'#', d[c.r>>4], d[c.r&15], d[c.g>>4], d[c.g&15], d[c.b>>4], d[c.b&15]})
+}
+
 // Prop is the portrait's role accessory ("" for none): crown, laptop,
 // glasses, shades, headset, hardhat, beret or magnifier.
 func (a Avatar) Prop() string { return a.look().prop }

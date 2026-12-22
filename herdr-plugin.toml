@@ -254,6 +254,48 @@ title = "Office: next agent that needs you (approval, question, crash, mail, idl
 contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "next"]
 
+[[actions]]
+id = "restart"
+title = "Office: restart the focused agent, resumed (not mid-turn)"
+contexts = ["pane"]
+command = ["./bin/sb", "action", "restart"]
+
+[[actions]]
+id = "restart-force"
+title = "Office: restart the focused agent now, even mid-turn"
+contexts = ["pane"]
+command = ["./bin/sb", "action", "restart-force"]
+
+[[actions]]
+id = "approval-allow"
+title = "Office: allow the oldest permission request (the focused agent's first)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "approval-allow"]
+
+[[actions]]
+id = "approval-deny"
+title = "Office: deny the oldest permission request (the focused agent's first)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "approval-deny"]
+
+[[actions]]
+id = "hire-approve"
+title = "Office: approve the oldest hire request (or the one named in the selection)"
+contexts = ["workspace", "pane", "selection"]
+command = ["./bin/sb", "action", "hire-approve"]
+
+[[actions]]
+id = "hire-reject"
+title = "Office: reject the oldest hire request (or the one named in the selection)"
+contexts = ["workspace", "pane", "selection"]
+command = ["./bin/sb", "action", "hire-reject"]
+
+[[actions]]
+id = "office-open"
+title = "Office: open or go to the office named in the selection"
+contexts = ["selection"]
+command = ["./bin/sb", "action", "office-open"]
+
 # A Ctrl+click on a deliverable link (agents print
 # http://sb.localhost/<office>/<path>; file:// hyperlinks into an office
 # too) opens Office: manage on Deliverables with that file previewed. On a
