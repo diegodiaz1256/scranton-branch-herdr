@@ -14,6 +14,8 @@ sb connectors add gh --preset github --agent jim          # missing values are a
 sb connectors add lin --preset linear --set Authorization=op://Dev/Linear/key
 sb connectors add gl --preset gitlab --agent jim --set GITLAB_API_URL=https://gitlab.example.com/api/v4
 sb connectors add gla --preset gitlab-api --agent jim     # GitLab's REST API through the broker
+sb connectors add bb --preset bitbucket --agent jim --set BITBUCKET_URL=https://bitbucket.example.com   # self-hosted (Data Center, Server)
+sb connectors add bba --preset bitbucket-api --agent jim --set base_url=https://bitbucket.example.com/rest/api/1.0
 sb connectors add db --preset postgres --set DATABASE_URI=env:STAGING_DB_URL
 sb connectors add api --rest https://api.example.com/v1 --token op://Dev/api/key --method POST --host uploads.example.com
 sb connectors add my --secret API_KEY=... --env REGION=eu -- npx -y some-mcp-server
@@ -65,7 +67,7 @@ sb connectors test gh · show gh · list · log · remove gh
   256 KB and masked; the log keeps who, what, method, path and status.
 - **Test** starts the server (or calls the API) with its keys in sb's own
   process and saves the result: the list shows reachable or failing. A
-  server whose preset knows its API (GitHub, GitLab, Slack, Notion, Sentry)
+  server whose preset knows its API (GitHub, GitLab, Bitbucket, Slack, Notion, Sentry)
   must also pass one read-only call to it (`/user`, `auth.test`…), made
   with the server's own runtime and environment (`node` for an npx server),
   so a server that lists its tools but cannot reach its API (a token

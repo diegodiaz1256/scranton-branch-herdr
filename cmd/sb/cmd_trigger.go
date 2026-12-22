@@ -185,7 +185,7 @@ func parseTriggerAdd(args []string) (trigger.Trigger, error) {
 	fs.StringVar(&t.Make, "make", "", "message, task or temp (default: message; task for github, gitlab and linear)")
 	fs.StringVar(&t.Template, "template", "", "the text, with {{field.path}} from the payload ({{_json}}: all of it)")
 	fs.StringVar(&t.Note, "note", "", "a note for you")
-	fs.StringVar(&t.Auth, "auth", "", "webhook: token, hmac, github or gitlab")
+	fs.StringVar(&t.Auth, "auth", "", "webhook: token, hmac, github, gitlab or bitbucket")
 	fs.StringVar(&t.Repo, "repo", "", "github: owner/name; gitlab: group/name (subgroups too)")
 	fs.StringVar(&t.Host, "host", "", "gitlab: the instance (default gitlab.com)")
 	fs.StringVar(&t.Label, "label", "", "github, gitlab, linear: the label that fires it")
@@ -297,6 +297,8 @@ func triggerShowText(h *hive.Hive, t trigger.Trigger, secrets bool) string {
 				hdr = "GitHub's webhook secret (X-Hub-Signature-256)"
 			case trigger.AuthGitLab:
 				hdr = "GitLab's webhook secret token (X-Gitlab-Token)"
+			case trigger.AuthBitbucket:
+				hdr = "Bitbucket Data Center's webhook secret (X-Hub-Signature)"
 			}
 			lines = append(lines, "secret   "+sec, "header   "+hdr)
 		}

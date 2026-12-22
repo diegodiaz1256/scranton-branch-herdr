@@ -516,3 +516,55 @@ func TestRevokeEndsAnOpenSession(t *testing.T) {
 		t.Fatalf("a later call: %v", r)
 	}
 }
+
+// Bitbucket Data Center: a pasted address is made ready for a path, the
+// token is a bearer one, and the probes ask its own REST API.
+func TestBitbucketPresets(t *testing.T) {
+	mcp, _ := Preset("bitbucket")
+	if _, err := FromPreset(mcp, map[string]string{"BITBUCKET_TOKEN": "x"}, nil); err == nil {
+		t.Fatal("no URL, yet it was made")
+	}
+	for in, want := range map[string]string{
+		"https://bb.example.com/":     "https://bb.example.com",
+		"bb.example.com/bitbucket/":   "https://bb.example.com/bitbucket",
+		"env:BB_URL":                  "env:BB_URL",
+		"http://bb.example.com:7990/": "http://bb.example.com:7990",
+	} {
+		c, err := FromPreset(mcp, map[string]string{"BITBUCKET_URL": in, "BITBUCKET_TOKEN": "op://Dev/bb/token"}, []string{"jim"})
+		if err != nil || c.Env["BITBUCKET_URL"] != want || !c.ViaGateway() {
+			t.Fatalf("%s: %+v %v", in, c, err)
+		}
+	}
+	u, hdr, _ := presetProbe(office.Connector{Preset: "bitbucket"}, &Resolved{Env: map[string]string{"BITBUCKET_URL": "https://bb.example.com/bitbucket", "BITBUCKET_TOKEN": "tok"}})
+	if u != "https://bb.example.com/bitbucket/rest/api/1.0/projects?limit=1" || hdr["Authorization"] != "Bearer tok" {
+		t.Fatalf("probe %q %v", u, hdr)
+	}
+	for tool, read := range map[string]bool{"list_pull_requests": true, "get_diff": true, "browse_repository": true, "search": true,
+		"merge_pull_request": false, "approve_pull_request": false, "delete_branch": false, "add_comment": false} {
+		if IsReadTool("bitbucket", tool, hints{}) != read {
+			t.Errorf("%s: read-only should be %v", tool, read)
+		}
+	}
+
+	rest, _ := Preset("bitbucket-api")
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.RequestURI()
+		if r.Header.Get("Authorization") != "Bearer good" {
+			w.WriteHeader(401)
+			return
+		}
+		w.Write([]byte(`{"values":[],"isLastPage":true}`))
+	}))
+	defer srv.Close()
+	c, err := FromPreset(rest, map[string]string{"base_url": srv.URL + "/rest/api/1.0/", "token": "good"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := testRest(c, &Resolved{Token: "good"}); !st.OK || got != "/rest/api/1.0/projects?limit=1" {
+		t.Fatalf("%+v %s", st, got)
+	}
+	if st := testRest(c, &Resolved{Token: "bad"}); st.OK || !strings.Contains(st.Msg, "refused") {
+		t.Fatalf("%+v", st)
+	}
+}

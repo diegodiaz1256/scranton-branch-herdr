@@ -19,6 +19,7 @@ type Field struct {
 	Secret      bool
 	Optional    bool
 	HostOnly    bool     // a bare host: a pasted URL keeps only its host
+	SiteURL     bool     // a site's address: https:// added when missing, no trailing slash
 	Header      bool     // goes into the request headers (remote MCP)
 	Format      string   // e.g. "Bearer %s" (headers)
 	Default     string   // pre-filled value
@@ -53,6 +54,8 @@ type PresetDef struct {
 const docsGitHubPAT = "https://github.com/settings/personal-access-tokens/new"
 
 const docsGitLabPAT = "https://gitlab.com/-/user_settings/personal_access_tokens"
+
+const docsBitbucketToken = "https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html"
 
 // ProbeDef is one read-only HTTPS GET. {NAME} in URL and Headers is the
 // connector's env value NAME (or its field's default); a probe with an
@@ -103,6 +106,16 @@ var Catalog = []PresetDef{
 				Help: "readonly: reads only; modify: creates and edits, never deletes; full (default): everything."}},
 		Probe:    &ProbeDef{URL: "{GITLAB_API_URL}/user", Headers: map[string]string{"PRIVATE-TOKEN": "{GITLAB_PERSONAL_ACCESS_TOKEN}"}},
 		Examples: []string{"List the open issues in <group>/<project> labelled bug.", "Open a merge request from this branch to main."}},
+	{ID: "bitbucket", Name: "Bitbucket (self-hosted)", Desc: "Pull requests, reviews, branches, files and code search on your own Bitbucket Data Center or Server (not bitbucket.org). Needs Node 22 or later.", Transport: "stdio",
+		Command: "npx", Args: []string{"-y", "@garc33/bitbucket-server-mcp-server"}, Docs: docsBitbucketToken,
+		Fields: []Field{
+			{Key: "BITBUCKET_URL", Label: "Bitbucket URL", SiteURL: true, Placeholder: "https://bitbucket.example.com", Help: "Your instance's address, with its context path if it has one; without /rest."},
+			{Key: "BITBUCKET_TOKEN", Label: "HTTP access token", Secret: true, Placeholder: "BBDC-…",
+				Help: "Manage account → HTTP access tokens (a project's or repository's works too): Repository read, or write for pull requests."},
+			{Key: "BITBUCKET_DEFAULT_PROJECT", Label: "Default project (optional)", Optional: true, Placeholder: "PROJ", Help: "The project key used when a call names none."},
+			{Key: "BITBUCKET_READ_ONLY", Label: "Read only (optional)", Optional: true, Placeholder: "true", Help: "true: it can read and search, never create or change."}},
+		Probe:    &ProbeDef{URL: "{BITBUCKET_URL}/rest/api/1.0/projects?limit=1", Headers: map[string]string{"Authorization": "Bearer {BITBUCKET_TOKEN}"}},
+		Examples: []string{"List the open pull requests in <PROJ>/<repo>.", "Open a pull request from this branch to main."}},
 	{ID: "linear", Name: "Linear", Desc: "Linear's hosted MCP server: issues, projects, comments.", Transport: "http",
 		URL: "https://mcp.linear.app/mcp", Docs: "https://linear.app/settings/account/security",
 		Fields: []Field{{Key: "Authorization", Label: "API key", Secret: true, Header: true, Format: "Bearer %s", Placeholder: "lin_api_…",
@@ -150,6 +163,11 @@ var Catalog = []PresetDef{
 		Fields: []Field{
 			{Key: "base_url", Label: "Base URL", Default: "https://gitlab.com/api/v4", Help: "Your instance's https://<host>/api/v4 when self-hosted."},
 			{Key: "token", Label: "Personal access token", Secret: true, Placeholder: "glpat-…", Help: "User settings → Access tokens: scope api (read_api for read only)."}}},
+	{ID: "bitbucket-api", Name: "Bitbucket REST API (self-hosted)", Desc: "Bitbucket Data Center or Server REST 1.0 through the broker (integration_request).", Transport: "rest",
+		Auth: "bearer", Docs: "https://developer.atlassian.com/server/bitbucket/rest/",
+		Fields: []Field{
+			{Key: "base_url", Label: "Base URL", SiteURL: true, Placeholder: "https://bitbucket.example.com/rest/api/1.0", Help: "https://<your host>/rest/api/1.0, after its context path if it has one."},
+			{Key: "token", Label: "HTTP access token", Secret: true, Placeholder: "BBDC-…", Help: "Manage account → HTTP access tokens, with the permissions the agents need."}}},
 	{ID: "linear-api", Name: "Linear GraphQL API", Desc: "api.linear.app/graphql: every call POSTs a query.", Transport: "rest",
 		BaseURL: "https://api.linear.app/graphql", Auth: "header", AuthHeader: "Authorization", Docs: "https://developers.linear.app/docs/graphql/working-with-the-graphql-api",
 		Fields: []Field{{Key: "token", Label: "API key", Secret: true, Placeholder: "lin_api_…", Help: "Sent verbatim in Authorization (no Bearer)."}}},
@@ -224,6 +242,9 @@ func FromPreset(p PresetDef, vals map[string]string, agents []string) (office.Co
 		v = strings.TrimSpace(v)
 		if f.HostOnly {
 			v = cleanHost(v)
+		}
+		if f.SiteURL {
+			v = cleanSite(v)
 		}
 		if v == "" && !f.Optional {
 			return "", fmt.Errorf("%s (%s) is required", f.Label, f.Key)
@@ -366,4 +387,17 @@ func CheckRest(c office.Connector) error {
 func HasPlaceholderHost(base string) bool {
 	u, err := url.Parse(base)
 	return err == nil && regexp.MustCompile(`(?i)(^|\.)your-domain(\.|$)`).MatchString(u.Hostname())
+}
+
+// cleanSite is a site's address as servers want it, ready for a path after
+// it ("bitbucket.example.com/ctx/" -> "https://bitbucket.example.com/ctx").
+// A reference to a secret (env:, op://) stays as it is.
+func cleanSite(v string) string {
+	if v == "" || strings.HasPrefix(v, "env:") || strings.HasPrefix(v, "op://") {
+		return v
+	}
+	if !strings.Contains(v, "://") {
+		v = "https://" + v
+	}
+	return strings.TrimRight(v, "/")
 }

@@ -35,6 +35,7 @@ var readTools = map[string]*regexp.Regexp{
 	// postgres-mcp runs with --access-mode=restricted: execute_sql only reads there.
 	"postgres":     regexp.MustCompile(`(?i)^(execute_sql|explain_query|analyze_[a-z_]+|list_[a-z_]+|get_[a-z_]+)$`),
 	"brave-search": regexp.MustCompile(`(?i)^brave_(web|local|news|image|video)_search$`),
+	"bitbucket":    regexp.MustCompile(`(?i)^browse_repository$`),
 	// Notion's server names its tools API-<verb>-…
 	"notion": regexp.MustCompile(`(?i)^API-(get|retrieve|query|list|post-search)([_-]|$)`),
 }

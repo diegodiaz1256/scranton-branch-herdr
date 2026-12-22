@@ -641,7 +641,7 @@ func applyEdit(c *office.Connector, set map[string]string) error {
 			delete(c.Env, k)
 			continue
 		}
-		if known && f.HostOnly {
+		if known && (f.HostOnly || f.SiteURL) {
 			if fc, err := connect.FromPreset(connect.PresetDef{Transport: "stdio", Command: "x", Fields: []connect.Field{f}}, map[string]string{k: v}, nil); err == nil {
 				v = fc.Env[k]
 			}

@@ -67,6 +67,9 @@ const (
 	AuthHMAC   = "hmac"   // X-SB-Signature: sha256=<hex HMAC of the body>
 	AuthGitHub = "github" // X-Hub-Signature-256 (GitHub's webhook secret)
 	AuthGitLab = "gitlab" // X-Gitlab-Token (GitLab's webhook secret token)
+	// Bitbucket Data Center: X-Hub-Signature, an HMAC-SHA256 with the
+	// webhook's secret.
+	AuthBitbucket = "bitbucket"
 )
 
 // Default vault names.
@@ -310,9 +313,9 @@ func check(h *hive.Hive, t *Trigger) error {
 		switch t.Auth {
 		case "":
 			t.Auth = AuthToken
-		case AuthToken, AuthHMAC, AuthGitHub, AuthGitLab:
+		case AuthToken, AuthHMAC, AuthGitHub, AuthGitLab, AuthBitbucket:
 		default:
-			return errors.New("auth: token, hmac, github or gitlab")
+			return errors.New("auth: token, hmac, github, gitlab or bitbucket")
 		}
 		if t.Auth == AuthToken && t.Token == "" {
 			t.Token = RandomToken()

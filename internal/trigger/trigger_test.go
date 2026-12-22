@@ -736,3 +736,32 @@ func TestWebhookGitLab(t *testing.T) {
 		t.Fatalf("card: %+v", tasks)
 	}
 }
+
+// A Bitbucket Data Center webhook: signed in X-Hub-Signature; its own ping
+// fires nothing; the event and the pull request make the title.
+func TestWebhookBitbucket(t *testing.T) {
+	h := testOffice(t)
+	now := time.Now()
+	bb, err := Add(h, Trigger{ID: "bbhook", Kind: KindWebhook, Auth: AuthBitbucket, Make: MakeTask}, now)
+	if err != nil || bb.Secret == "" {
+		t.Fatalf("add: %+v %v", bb, err)
+	}
+	hd := &Handler{H: h, Now: func() time.Time { return now }}
+	body := `{"eventKey":"pr:opened","pullRequest":{"id":7,"title":"Fix the crash"}}`
+	sig := "sha256=" + Sign(bb.Secret, []byte(body))
+	for _, hdr := range []map[string]string{nil, {"X-Hub-Signature": "sha256=00"}, {"X-Hub-Signature-256": sig}} {
+		if w := post(t, hd, "/hooks/bbhook", body, hdr); w.Code != 401 {
+			t.Fatalf("%v: %d", hdr, w.Code)
+		}
+	}
+	if w := post(t, hd, "/hooks/bbhook", body, map[string]string{"X-Hub-Signature": sig, "X-Event-Key": "diagnostics:ping"}); w.Code != 200 {
+		t.Fatalf("ping: %d", w.Code)
+	}
+	if w := post(t, hd, "/hooks/bbhook", body, map[string]string{"X-Hub-Signature": sig, "X-Event-Key": "pr:opened"}); w.Code != 202 {
+		t.Fatalf("good: %d %s", w.Code, w.Body)
+	}
+	tasks, _ := h.Tasks()
+	if len(tasks) != 1 || !strings.Contains(tasks[0].Title, "pr:opened · Fix the crash") {
+		t.Fatalf("cards: %+v", tasks)
+	}
+}

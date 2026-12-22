@@ -150,6 +150,11 @@ func (s *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse("wrong X-Gitlab-Token")
 			return
 		}
+	case AuthBitbucket:
+		if !VerifySignature(t.Secret, r.Header.Get("X-Hub-Signature"), body) {
+			refuse("bad X-Hub-Signature")
+			return
+		}
 	default:
 		refuse("no authentication set")
 		return
@@ -158,7 +163,10 @@ func (s *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if t.Auth == AuthGitLab {
 		event = r.Header.Get("X-Gitlab-Event") // "Issue Hook", "Merge Request Hook", …
 	}
-	if event == "ping" {
+	if t.Auth == AuthBitbucket {
+		event = r.Header.Get("X-Event-Key") // "pr:opened", "repo:refs_changed", …
+	}
+	if event == "ping" || event == "diagnostics:ping" {
 		reply(w, 200, map[string]any{"ok": true, "result": "pong"})
 		return
 	}
@@ -181,7 +189,7 @@ func (s *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			title += " " + toText(a)
 		}
 	}
-	for _, k := range []string{"issue.title", "pull_request.title", "object_attributes.title", "title", "subject"} {
+	for _, k := range []string{"issue.title", "pull_request.title", "pullRequest.title", "object_attributes.title", "title", "subject"} {
 		if v, ok := Lookup(fields, k); ok && toText(v) != "" {
 			title += " · " + toText(v)
 			break
