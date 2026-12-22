@@ -354,8 +354,11 @@ func rosterText(c *herdr.Client, h *hive.Hive) string {
 			state, pane = a.Status, a.PaneID
 		}
 		mark := ""
+		if w := office.WakeHeldText(h, n); w != "" && (state == "idle" || state == "done") {
+			mark = " [mail waits: " + w + "]"
+		}
 		if n == god {
-			mark = " [orchestrator]"
+			mark = " [orchestrator]" + mark
 		}
 		fmt.Fprintf(&b, "%-12s %-8s %-7s pane=%-7s inbox=%d sandbox=%s role=%q%s\n", n, state, r.Kind, pane, len(h.Pending(n)), r.Sandbox, r.Role, mark)
 	}

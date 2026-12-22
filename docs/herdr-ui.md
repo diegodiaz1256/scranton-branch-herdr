@@ -13,7 +13,7 @@ lives in herdr's sidebar, and one view gathers everything: **Office: manage**.
 | `close` | workspace, pane | Confirm, then stops the office's agents (data stays) |
 | `manage` | workspace, pane | The Office view (below), as a popup |
 | `dashboard` | workspace, pane | The same view live in a tab of its own (stays open) |
-| `orchestrator` | workspace | Starts or resumes the office's god; a toast if it already runs |
+| `orchestrator` | workspace | Starts or resumes the office's god in the office's workspace; a toast if it already runs |
 | `hire` | workspace | Popup: name, engine, role, goal, folder |
 | `message-god` | workspace, selection | Popup with a text box for god; with a selection, sends it as is |
 | `message-agent` | pane, selection | Same, to the agent in the focused pane |

@@ -44,6 +44,7 @@ type agentJSON struct {
 	Pane       string `json:"pane"`
 	Workspace  string `json:"workspace"`
 	Unread     int    `json:"unread"`
+	Held       string `json:"held"`   // why its mail waits though it is idle: dialog, halted, paused, breaker, limit, backoff, draft; "" when it does not
 	Asking     int    `json:"asking"` // its permission requests waiting for you
 	Halted     bool   `json:"halted"` // by you (sb halt)
 	Paused     bool   `json:"paused"`
@@ -129,6 +130,9 @@ func officeStatusJSON(c *herdr.Client, h *hive.Hive) statusJSON {
 		}
 		if l, ok := live[r.Name]; ok {
 			a.HerdrName, a.HerdrState, a.Workspace = office.HerdrName(h, r.Name), l.Status, l.WorkspaceID
+			if l.Status == "idle" || l.Status == "done" {
+				a.Held = office.WakeHeld(h, r.Name)
+			}
 		}
 		st.Agents = append(st.Agents, a)
 	}

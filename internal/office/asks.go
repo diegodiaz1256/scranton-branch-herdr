@@ -44,6 +44,7 @@ type PermAskReq struct {
 	Input map[string]any `json:"input"`
 	Cwd   string         `json:"cwd,omitempty"`
 	Rules []any          `json:"rules,omitempty"` // what "always" would allow
+	Sub   string         `json:"sub,omitempty"`   // the subagent that asks (Claude's agent_id), "" the agent itself
 	Pid   int            `json:"pid"`             // the hook that waits
 	At    time.Time      `json:"at"`
 }
@@ -132,6 +133,15 @@ func askWho() string {
 
 var askEvery = 400 * time.Millisecond // how often the hook looks
 
+// askMax is how long a hook waits at most: a little under the day its CLI
+// gives it (sandbox.ClaudeSettings), so none is left behind for ever.
+var askMax = 23 * time.Hour
+
+// askParent is the hook's parent process. Claude runs a hook through a
+// shell: ending that shell can leave the hook itself running, with a new
+// parent.
+var askParent = os.Getppid
+
 func asksDir(h *hive.Hive) string { return filepath.Join(h.Root, "control", "asks") }
 
 func askPath(h *hive.Hive, id, ext string) string { return filepath.Join(asksDir(h), id+ext) }
@@ -147,7 +157,10 @@ func WaitingAsks(h *hive.Hive) []PermAskReq {
 			continue
 		}
 		if syscall.Kill(r.Pid, 0) == syscall.ESRCH { // answered in its pane, or stopped
-			_ = os.Remove(f)
+			_, answered := askAnswerOf(h, r.ID)
+			if os.Remove(f) == nil && !answered { // (one reader logs it)
+				h.Log(map[string]any{"kind": "permission-over", "agent": r.Agent, "tool": r.Tool, "id": r.ID, "reason": "its hook ended without an answer"})
+			}
 			_ = os.Remove(askPath(h, r.ID, ".answer"))
 			continue
 		}
@@ -178,6 +191,65 @@ func InDialog(h *hive.Hive, name string) bool {
 	return slices.ContainsFunc(WaitingAsks(h), func(r PermAskReq) bool { return r.Agent == name })
 }
 
+// settle ends a request the worker no longer waits on: answered in its own
+// pane. Its hook, if it still runs, sees that and exits.
+func settle(h *hive.Hive, r PermAskReq, seen string) bool {
+	if fileAnswer(h, r.ID, askAnswer{Pane: true, Via: ViaPane}) != nil {
+		return false
+	}
+	h.Log(map[string]any{"kind": "permission-answered", "agent": r.Agent, "tool": r.Tool, "id": r.ID, "via": ViaPane, "seen": seen})
+	return true
+}
+
+// AsksSettled drops agent's requests that a later hook event of its proves
+// over; the CLI may leave the waiting hook running after the human answered
+// in the pane. It returns how many it dropped.
+//   - the tool call ran (or failed): that request, and only that one;
+//   - the turn ended: the agent's own (a background subagent may still ask);
+//   - a prompt went in, the session started, or the CLI says it sits idle at
+//     its prompt: no dialog is open there, so all of them.
+func AsksSettled(h *hive.Hive, agent, event string, p map[string]any) int {
+	sub, _ := p["agent_id"].(string)
+	var over func(PermAskReq) bool
+	one := false
+	switch event {
+	case "PostToolUse", "PostToolUseFailure":
+		tool, _ := p["tool_name"].(string)
+		in, _ := json.Marshal(p["tool_input"])
+		one = true // the same call asked twice: the oldest ran
+		over = func(r PermAskReq) bool {
+			b, _ := json.Marshal(r.Input)
+			return r.Tool == tool && r.Sub == sub && string(b) == string(in)
+		}
+	case "Stop", "StopFailure":
+		over = func(r PermAskReq) bool { return r.Sub == "" }
+	case "SessionStart":
+		if p["source"] == "compact" { // mid-turn
+			return 0
+		}
+		over = func(PermAskReq) bool { return true }
+	case "Notification":
+		if p["notification_type"] != "idle_prompt" {
+			return 0
+		}
+		over = func(PermAskReq) bool { return true }
+	case "UserPromptSubmit":
+		over = func(PermAskReq) bool { return true }
+	default:
+		return 0
+	}
+	n := 0
+	for _, r := range WaitingAsks(h) {
+		if r.Agent == agent && over(r) && settle(h, r, event) {
+			n++
+			if one {
+				break
+			}
+		}
+	}
+	return n
+}
+
 // godCanAsk: is the orchestrator there to ask?
 func godCanAsk(c *herdr.Client, h *hive.Hive, agent string) bool {
 	god := h.Office().Orchestrator
@@ -203,6 +275,7 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 	tool, _ := p["tool_name"].(string)
 	input, _ := p["tool_input"].(map[string]any)
 	cwd, _ := p["cwd"].(string)
+	sub, _ := p["agent_id"].(string)
 	if tool == "" {
 		return nil
 	}
@@ -214,7 +287,8 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 	}
 	var id [6]byte
 	_, _ = rand.Read(id[:])
-	r := PermAskReq{ID: "perm-" + hex.EncodeToString(id[:]), Agent: agent, Tool: tool, Input: input, Cwd: cwd, Rules: allowRules(p["permission_suggestions"]), Pid: os.Getpid(), At: time.Now()}
+	r := PermAskReq{ID: "perm-" + hex.EncodeToString(id[:]), Agent: agent, Tool: tool, Input: input, Cwd: cwd, Rules: allowRules(p["permission_suggestions"]), Sub: sub, Pid: os.Getpid(), At: time.Now()}
+	parent := askParent()
 	if os.MkdirAll(asksDir(h), 0o700) != nil || hive.WriteJSONAtomic(askPath(h, r.ID, ".json"), r) != nil {
 		return nil
 	}
@@ -235,9 +309,7 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 		case <-stop: // answered in its own pane: the CLI ended the hook
 			// Taken by nobody else from now on (a late answer elsewhere is
 			// refused), and logged with where it was given.
-			if fileAnswer(h, r.ID, askAnswer{Pane: true, Via: ViaPane}) == nil {
-				h.Log(map[string]any{"kind": "permission-answered", "agent": agent, "tool": tool, "id": r.ID, "via": ViaPane})
-			}
+			settle(h, r, "the CLI ended the hook")
 			return nil
 		case <-time.After(askEvery):
 		}
@@ -247,6 +319,16 @@ func AskPermission(c *herdr.Client, h *hive.Hive, agent string, p map[string]any
 			}
 			h.Log(map[string]any{"kind": "permission-answered", "agent": agent, "tool": tool, "id": r.ID, "allow": a.Allow, "always": a.Always, "via": a.Via, "by": a.By})
 			return a.decision(r)
+		}
+		if askParent() != parent { // as a signal: the CLI let go of it
+			settle(h, r, "the CLI ended the hook's shell")
+			return nil
+		}
+		if time.Since(r.At) > askMax {
+			if fileAnswer(h, r.ID, askAnswer{Pane: true, Via: "expired"}) == nil {
+				h.Log(map[string]any{"kind": "permission-expired", "agent": agent, "tool": tool, "id": r.ID})
+			}
+			return nil
 		}
 	}
 }

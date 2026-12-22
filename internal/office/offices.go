@@ -47,25 +47,6 @@ func BindOffice(c *herdr.Client, h *hive.Hive, ws string) {
 	_ = h.UpdateOffice(func(o *hive.Office) { o.Workspace = ws })
 }
 
-// officeWorkspace picks the workspace a new agent pane opens in: the one
-// asked for, else the office's own (if herdr still has it and no other open
-// office took it). "" when there is none: the hire then creates one named
-// after the office. It never falls back to the caller's workspace or to
-// "the first one": agents land in the caller's workspace only when the
-// human asked for that (open_tabs ask|close|keep passes it as want).
-func officeWorkspace(c *herdr.Client, h *hive.Hive, want string) string {
-	list, err := c.Workspaces()
-	// A workspace remembered from before a herdr restart may be gone: only
-	// trust it while herdr still lists it.
-	if want != "" && (err != nil || slices.Contains(list, want)) {
-		return want
-	}
-	if ws := h.Office().Workspace; ws != "" && slices.Contains(list, ws) && !otherOfficeIn(c, h, ws) {
-		return ws
-	}
-	return ""
-}
-
 // otherOfficeIn: is ws bound to another office open in this herdr server?
 func otherOfficeIn(c *herdr.Client, h *hive.Hive, ws string) bool {
 	s := Session(c)
@@ -140,8 +121,12 @@ func TakeGo(c *herdr.Client, h *hive.Hive, name string) bool {
 	return id != "" && strings.TrimSpace(string(b)) == id
 }
 
-// SupervisorPane is the pane the running supervisor of name reported, or "".
+// SupervisorPane is the pane the running supervisor of name reported
+// (or the one the human moved it to since, trackPanes), or "".
 func SupervisorPane(h *hive.Hive, name string) string {
+	if r, ok := loadPaneRec(h, name); ok {
+		return r.Pane
+	}
 	b, err := os.ReadFile(PidPath(h, name))
 	if err != nil {
 		return ""
@@ -383,7 +368,15 @@ func Local(h *hive.Hive, a herdr.Agent) (herdr.Agent, bool) {
 	if err != nil {
 		return a, true
 	}
-	return a, a.PaneID != "" && (a.PaneID == s.Pane || a.PaneID == SupervisorPane(h, n))
+	if a.PaneID == "" {
+		return a, false
+	}
+	if a.PaneID == s.Pane || a.PaneID == SupervisorPane(h, n) {
+		return a, true
+	}
+	// Moved to another workspace: a new pane id, the same terminal.
+	r, ok := loadPaneRec(h, n)
+	return a, ok && a.TerminalID == r.Terminal
 }
 
 // LiveAgents is this office's running agents by name.

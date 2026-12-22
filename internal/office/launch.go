@@ -353,6 +353,7 @@ func Claim(c *herdr.Client, h *hive.Hive) []string {
 	if err != nil {
 		return nil
 	}
+	trackPanes(c, h, agents)
 	byPane := map[string]herdr.Agent{}
 	named := map[string]bool{}
 	for _, a := range agents {
@@ -639,18 +640,12 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 		return nil, fmt.Errorf("%s is under /tmp, which the sandbox hides: install sb elsewhere (sb runs agents from ~/.local/bin/sb when it exists)", p)
 	}
 	res := &Result{Name: o.Name, Sandbox: pr.Mode}
-	ws := officeWorkspace(c, h, o.Workspace)
-	if ws == "" {
-		var err error
-		if ws, err = c.WorkspaceCreate(pr.Cwd, h.Name()); err != nil {
-			return nil, err
-		}
-		BindOffice(c, h, ws)
-	} else if old := h.Office().Workspace; old != ws {
-		if list, err := c.Workspaces(); err == nil && !slices.Contains(list, old) {
-			BindOffice(c, h, ws) // its old workspace died with a herdr restart
-		}
+	trigger := orDefault(hive.Clean(os.Getenv(TriggerEnv), 40), map[bool]string{true: "restart", false: "hire"}[resume])
+	ws, err := placeAgent(c, h, o.Workspace, pr.Cwd, trigger+" "+o.Name)
+	if err != nil {
+		return nil, err
 	}
+	_ = os.Remove(paneRecPath(h, o.Name)) // of its last pane
 	// Save first (the supervisor reads it at once), then record the pane.
 	if err := SaveSpec(h, spec); err != nil {
 		return nil, err

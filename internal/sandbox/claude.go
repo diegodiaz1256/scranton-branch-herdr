@@ -71,12 +71,14 @@ func ClaudeSettings(o ClaudeOpts) map[string]any {
 		"sandbox":     sb,
 		"permissions": perms,
 		"hooks": map[string]any{
-			"PreToolUse":       []any{entry("*")},
-			"PostToolUse":      []any{entry("*")},
-			"UserPromptSubmit": []any{entry("")},
-			"Stop":             []any{entry("")},
-			"SessionStart":     []any{entry("")},
-			"Notification":     []any{entry("")},
+			"PreToolUse":  []any{entry("*")},
+			"PostToolUse": []any{entry("*")},
+			// A failed call: its permission request is over too.
+			"PostToolUseFailure": []any{entry("*")},
+			"UserPromptSubmit":   []any{entry("")},
+			"Stop":               []any{entry("")},
+			"SessionStart":       []any{entry("")},
+			"Notification":       []any{entry("")},
 			// A turn that ended on an API error: the breaker's error-storm arm.
 			"StopFailure": []any{entry("")},
 			// It waits for the human: a day.

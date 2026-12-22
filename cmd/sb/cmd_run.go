@@ -213,7 +213,8 @@ func cmdRun(args []string) error {
 		}
 		// sb opens the pane first and records it after: a spec read before
 		// that and saved below would lose it, and nothing finds the agent.
-		if p := os.Getenv("HERDR_PANE_ID"); p != "" {
+		// (Not the pane id it was started with: the human may have moved it.)
+		if p := orDefaultStr(office.SupervisorPane(h, name), os.Getenv("HERDR_PANE_ID")); p != "" {
 			spec.Pane = p
 		}
 		if started && syscall.Access(filepath.Dir(pidFile), 2) == nil {

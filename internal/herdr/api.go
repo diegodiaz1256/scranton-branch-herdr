@@ -13,6 +13,7 @@ type Agent struct {
 	Agent          string            `json:"agent"`
 	Status         string            `json:"agent_status"`
 	PaneID         string            `json:"pane_id"`
+	TerminalID     string            `json:"terminal_id"` // stays when the pane moves (its pane id changes)
 	TabID          string            `json:"tab_id"`
 	WorkspaceID    string            `json:"workspace_id"`
 	Cwd            string            `json:"cwd"`

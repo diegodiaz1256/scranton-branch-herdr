@@ -190,7 +190,9 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 	}
 	switch id {
 	case "orchestrator":
-		office.BindOffice(c, h, p.WorkspaceID)
+		if err := office.AdoptWorkspace(c, h, p.WorkspaceID); err != nil {
+			return err
+		}
 		msg, err := startOrchestrator(c, h, p.WorkspaceID)
 		if err != nil {
 			return err

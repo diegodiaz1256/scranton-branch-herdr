@@ -208,7 +208,11 @@ func StrayTabs(c *herdr.Client, ws, caller string, extra *hive.Hive) ([]StrayTab
 
 // TargetWorkspace is the workspace the office opens its agent tabs in.
 func TargetWorkspace(c *herdr.Client, h *hive.Hive, ws string) string {
-	return officeWorkspace(c, h, ws)
+	got, _, err := officeWorkspace(c, h, ws)
+	if err != nil {
+		return ws
+	}
+	return got
 }
 
 // CloseStray closes the stray tabs; it never closes the last tab of a

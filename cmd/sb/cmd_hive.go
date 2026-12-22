@@ -241,6 +241,7 @@ func cmdHook(args []string) error {
 		}
 	}
 	hook.TurnEnd = office.TurnEnded
+	hook.Settled = office.AsksSettled
 	hook.Checkpoint = func(h *hive.Hive, agent string) {
 		if _, err := office.CheckpointTurn(h, agent); err != nil {
 			h.Log(map[string]any{"kind": "checkpoint-failed", "agent": agent, "error": err.Error()})

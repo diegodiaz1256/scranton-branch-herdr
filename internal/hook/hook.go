@@ -82,6 +82,10 @@ var Checkpoint func(h *hive.Hive, agent string)
 // or not (office.TurnEnded); nil in tests.
 var TurnEnd func(h *hive.Hive, agent string, failed bool)
 
+// Settled is called on the events that can show a permission request is over
+// (office.AsksSettled) and returns how many it dropped; nil in tests.
+var Settled func(h *hive.Hive, agent, event string, p map[string]any) int
+
 // Run handles one hook event: payload in, JSON answer out.
 func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 	raw, _ := io.ReadAll(io.LimitReader(in, MaxPayload+1))
@@ -122,6 +126,10 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		}
 	}
 	reply := func(v map[string]any) error { return writeJSON(out, translate(provider, orig, v)) }
+	// The agent moved on: what it asked is answered (in its own pane).
+	if Settled != nil && Settled(h, env.Agent, event, p) > 0 && event == "Notification" && Router != nil {
+		Router(h) // it is idle: mail that waited for the dialog goes in now
+	}
 	// The human halted this agent mid-turn: the turn ends at its next step.
 	// Only a step inside a turn takes the stamp, never a prompt going in (the
 	// human's own next message must not be eaten) nor a session start.

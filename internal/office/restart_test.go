@@ -164,6 +164,8 @@ func TestRestartAfterSupervisorQuitsOpensOnePane(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch method {
+		case "workspace.create":
+			return map[string]any{"workspace": map[string]any{"workspace_id": "w1"}}
 		case "layout.apply":
 			launched++
 			return map[string]any{"root_pane": map[string]any{"pane_id": "w1:p7"}}

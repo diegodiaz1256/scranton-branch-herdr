@@ -21,7 +21,7 @@ sb send god "Plan the auth refactor and split it between jim and pam"
 sb status                                # roster, herdr state, inbox
 sb memory search "how do we sign tokens"   # semantic with mempalace, else keywords
 sb memory status                         # which mode, and why
-sb connectors catalog                    # presets: GitHub, GitLab, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
+sb connectors catalog                    # presets: GitHub, GitLab, Bitbucket, Linear, Slack, Notion, Sentry, Postgres, REST APIs…
 sb connectors add github --preset github --agent jim   # asks for the token (or --set KEY=op://…)
 sb office list | open <name> | close     # offices of this herdr session
 sb office tabs [own|ask|close|keep]  # open offices apart (default) or in your workspace
@@ -106,8 +106,9 @@ or deny with a note), `sb jump` and the phone, where the worker's own entry
 asks. Its pane shows the same question. Answer in either: the first answer
 wins and closes the other (an answer from the dashboard closes the pane's
 dialog; one in the pane takes the request off the queue), and a late second
-one is refused. The log (`permission-answered`) says where each was
-answered and by whom. The orchestrator keeps working meanwhile. `sb config
+one is refused. A request also leaves the queue as soon as its agent moves on
+(its call ran, its turn ended). The log (`permission-answered`) says where
+each was answered and by whom. The orchestrator keeps working meanwhile. `sb config
 set approvals orchestrator` also opens the question in the orchestrator's
 session (its `human_permission` dialog, as before): that dialog closes by
 itself when you answer elsewhere first. `sb` writes the question, with the
@@ -277,6 +278,13 @@ office.
   or Cancel (Esc). The picker marks running offices `● running`; `c` there
   closes the selected one. `sb office open <name>` keeps the others running;
   `--close-others` closes them first.
+- **An office stays in one workspace.** An agent that starts (a restart, new
+  mail for an offline one) opens in the office's workspace; if herdr no
+  longer has it, in the one where the office's agents run, the
+  orchestrator's first. A new workspace is made only when there is neither.
+  Every change goes in the log (`workspace`: old, new, reason, trigger).
+  Move an agent's pane with `herdr pane move` and sb follows it; when all of
+  them have moved, the office moves too.
 - **Where an office opens.** By default each office opens in a clean
   workspace of its own (its own workspace again when herdr still has it and
   holds only its tabs), never in the one you are in, so shells and old tabs
@@ -466,6 +474,7 @@ sb trigger add webhook --to jim --template "Deploy {{service}} at {{sha}}"   # p
 sb trigger add webhook --auth hmac            # X-SB-Signature: sha256=<hex HMAC-SHA256 of the body>
 sb trigger add webhook --auth github --make task   # GitHub's webhook secret (X-Hub-Signature-256)
 sb trigger add webhook --auth gitlab --make task   # GitLab's secret token (X-Gitlab-Token)
+sb trigger add webhook --auth bitbucket       # Bitbucket Data Center's webhook secret (X-Hub-Signature)
 sb trigger add github --repo acme/app --label agent --to jim      # polled with gh every 2 min
 sb trigger add gitlab --repo acme/web/app --label agent --host gitlab.example.com   # polled with glab
 sb trigger add linear --label agent --team ENG                    # key in the vault: sb secret set LINEAR_API_KEY
@@ -566,7 +575,8 @@ sb avatars --json god jim:"qa tester"   # portraits as 14x14 "#rrggbb" pixels
 0 past 9), `role`, `engine`, `state` (the dashboard's: `offline`, `crashed`,
 `approval`, `HALTED`, `paused`, `breaker`, `limited`, else herdr's `idle`,
 `working`, `blocked`, `done`, `starting`), `herdr_state`, `god`, `live`,
-`pane`, `workspace`, `unread`, `asking`, `halted`, `paused`, `crashed`,
+`pane`, `workspace`, `unread`, `held` (why its mail waits though it is idle:
+`dialog`, `halted`, `paused`, `breaker`, `limit`, `backoff`, `draft`), `asking`, `halted`, `paused`, `crashed`,
 `cost_state`, `sandbox`, `task`, `color` (256-color index), `color_hex` and
 `icon`. `approvals` holds `total`, `permissions` (the workers' permission
 requests: `id`, `agent`, `tool`, `summary`, `at`) and `hires`. In

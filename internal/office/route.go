@@ -152,6 +152,11 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			// Its mail waits: the human has unsent text on its prompt line.
 			tok["sb_line"] = "✎ mail waits until you send or clear your text · " + tok["sb_line"].(string)
 		}
+		line := tok["sb_line"].(string)
+		if len(pending) > 0 && (a.Status == "idle" || a.Status == "done") {
+			tok["sb_line"] = heldLine(WakeHeld(h, name)) + line
+		}
+		hold := func(reason string) { holdWake(c, h, name, a.PaneID, reason, line, len(pending)) }
 		for k, v := range routeTokens(h, name, a, time.Now()) {
 			tok[k] = v
 		}
@@ -169,6 +174,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			}
 		}
 		if len(pending) == 0 {
+			clearHeld(h, name)
 			if h.ChatQueued(name) == 0 {
 				ClearDraftWait(h, name)
 			}
@@ -176,25 +182,32 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		switch a.Status {
 		case "idle", "done":
+			fresh := h.Unseen(name, "nudged", pending)
 			if InDialog(h, name) {
+				if len(fresh) > 0 {
+					hold(HeldDialog)
+				}
 				rep.Waiting = append(rep.Waiting, name)
 				continue
 			}
 			if HumanHalted(h, name) {
+				hold(HeldHalted)
 				continue // the human halted it: its mail waits for the unhalt
 			}
-			fresh := h.Unseen(name, "nudged", pending)
 			if len(fresh) == 0 {
+				clearHeld(h, name)
 				ClearDraftWait(h, name) // nothing waits for its line any more
 				continue                // already woken for these; the inbox stays authoritative
 			}
 			// A halted or provider-limited agent gets no automatic text until
 			// it is lifted (limits.go); the mail stays unread, not "nudged".
 			if HoldAuto(c, h, name, a, time.Now()) {
+				hold(autoHeld(h, name))
 				rep.Waiting = append(rep.Waiting, name)
 				continue
 			}
 			if NudgeBackoff(h, name, time.Now()) > 0 {
+				hold(HeldBackoff)
 				rep.Waiting = append(rep.Waiting, name) // its last turn failed: its supervisor retries
 				continue
 			}
@@ -207,11 +220,19 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 				continue
 			}
 			if !woken {
-				continue // another pass did it
+				switch { // held at the last moment, or another pass did it
+				case InDialog(h, name):
+					hold(HeldDialog)
+				case DraftWaiting(h, name):
+					hold(HeldDraft)
+				}
+				continue
 			}
+			clearHeld(h, name)
 			h.Log(map[string]any{"kind": "wake", "agent": name, "pending": len(pending)})
 			rep.Woken = append(rep.Woken, name)
 		default:
+			clearHeld(h, name) // busy: its hook steers the mail in
 			rep.Waiting = append(rep.Waiting, name)
 		}
 	}
@@ -402,7 +423,7 @@ func startForMail(h *hive.Hive, name string) bool {
 		return false
 	}
 	cmd := exec.Command(HireBin, "restart", name)
-	cmd.Env = append(os.Environ(), "SB_HIVE="+h.Root)
+	cmd.Env = append(os.Environ(), "SB_HIVE="+h.Root, TriggerEnv+"=start-for-mail")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		h.Log(map[string]any{"kind": "wake-failed", "agent": name, "error": err.Error()})
