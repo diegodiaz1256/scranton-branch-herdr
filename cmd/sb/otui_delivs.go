@@ -67,6 +67,11 @@ type delivState struct {
 
 	links []string // the preview's hyperlinks as drawn (zones plink:N)
 	back  []string // files a link was followed from (Backspace)
+
+	raw              bool // the source instead of the formatted text
+	wantSrc, wantOff int  // after r: the source line to show, and how far down
+	synced           *string
+	syncedN          int
 }
 
 // ---- Author ----
@@ -80,6 +85,10 @@ func (m *tuiModel) delivAuthor(d deliverable) string {
 		if r := m.rowByName(s); r != nil {
 			return r.Name
 		}
+	}
+	// Who the document, or its task's card, says; only an agent of the office.
+	if r := m.rowByName(m.docWriter(d)); r != nil {
+		return r.Name
 	}
 	if o := m.h.Office().Orchestrator; o != "" {
 		return o
@@ -159,17 +168,39 @@ func (m *tuiModel) delivSync(d deliverable, lines []string) {
 		dv.lines, dv.src = nil, nil
 		return
 	}
+	defer func() {
+		if dv.wantSrc > 0 { // r: the same place in the other view
+			dv.cur = lineOf(dv.src, dv.wantSrc)
+			m.prevTop = max(dv.cur-dv.wantOff, 0)
+			dv.wantSrc = 0
+		}
+	}()
+	if len(lines) > 0 && dv.synced == &lines[0] && dv.syncedN == len(lines) {
+		return // the same drawing as before
+	}
+	dv.synced, dv.syncedN = nil, 0
+	if len(lines) > 0 {
+		dv.synced, dv.syncedN = &lines[0], len(lines)
+	}
 	dv.lines = make([]string, len(lines))
 	for i, l := range lines {
 		dv.lines[i] = ansi.Strip(l)
 	}
 	switch strings.ToLower(fileExt(d.Path)) {
 	case ".md", ".markdown", ".html", ".htm":
-		dv.rendered = true
+		dv.rendered = !dv.raw
 	default:
 		dv.rendered = false
 	}
-	dv.src = previewSourceMap(lines, m.delivText(d).text)
+	dv.src = nil
+	for _, p := range m.previews { // a text shown as it is knows its lines
+		if p.src != nil && len(p.lines) == len(lines) && len(lines) > 0 && &p.lines[0] == &lines[0] {
+			dv.src = p.src
+		}
+	}
+	if dv.src == nil {
+		dv.src = previewSourceMap(lines, m.delivText(d).text)
+	}
 }
 
 // delivRange: the marked lines (or the cursor line), first and last.

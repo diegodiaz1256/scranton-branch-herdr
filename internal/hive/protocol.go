@@ -64,6 +64,8 @@ var protocolDocs = []protocolDoc{
 			"- Deliverables for the human go in `research/<ticket>/` or `research/<yyyy-mm-dd>-<topic>/`: one main\n" +
 			"  document per folder; when you report, give its deliverable link as a Markdown link (`[name](http://sb.localhost/<office>/research/...)`,\n" +
 			"  see your instructions): the human Ctrl+clicks it to open it in the Deliverables view.\n" +
+			"  Start that document with front matter the view shows: `status:` (draft, needs review, outdated), `author:`\n" +
+			"  (you), and `task:`, `ticket:`, `mr:` when there are.\n" +
 			"- Any other URL for the human (a PR, a pipeline, a page) is a Markdown link with a short text too: a bare\n" +
 			"  URL that wraps opens cut when they click it.\n" +
 			"- Inside a deliverable, cite another file of the office as a Markdown link too, never as a bare\n" +

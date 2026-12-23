@@ -109,7 +109,7 @@ dialog closes it (not when it would lose what you typed). `:` or Ctrl+K opens a 
 | 2 Activity | every agent's turns, tool calls, refusals and mail, newest first | Enter focus that agent · m message it |
 | 3 Conversations | hive mail threads (waiting / answered / note, ● unread by you) and the selected thread as message bubbles, with a reply box. Opening one marks it read | Enter read · r reply as you · n new (to an agent or everyone) · u next unread · M mark all read · ← back |
 | 4 Tasks | `tasks.json` as a board: To do, Doing, Blocked, Done (one column at a time in a narrow window). A card that waits for your answer says so | ←→ column · ↑↓ card · Enter open · n new · e edit · w assign · `<` `>` or drag move · t move to a status · d cancel · R replace · r answer its question · / search title, who, status · f filter by status · Esc clears |
-| 5 Deliverables | files under `research/`, newest first, with a preview: Markdown and HTML as formatted text, images as pixels | → focus the preview: ↑↓ line cursor · space marks a range · c comments the lines · R sends all comments on the file to its author as one message (the file path, the lines and the quoted text; for rendered Markdown or HTML it says the line numbers are matched back to the source) · A ask its author about the file (chat opens with the path cited; the author is the agent whose folder it is in, else the orchestrator) · Enter open (a pager pane beside; `.html`, `.pdf`, images with the desktop app) · o desktop app · d folder · / search the path and the text of text files (first MiB; ¶ marks a text-only match, the preview jumps to the first matching line) · f filter by type · F by folder (an agent's, or research) · v order (newest, name, size) · Esc clears · H git history of the file (when its folder is in a git repository): commits with date, author and message, ↑↓ Enter shows that version in the preview |
+| 5 Deliverables | files under `research/`, a group per topic folder (its main document first), with a preview: Markdown and HTML as formatted text, images as pixels. See "Reading deliverables" below | → focus the preview: ↑↓ line cursor · space marks a range · c comments the lines · R sends all comments on the file to its author as one message (the file path, the lines and the quoted text; for rendered Markdown or HTML it says the line numbers are matched back to the source) · A ask its author about the file (chat opens with the path cited; the author is the agent whose folder it is in, else the orchestrator) · Enter open the way you chose for its type (none: a split beside; `.html`, `.pdf`, images with the desktop app) · w open with… · z full screen · r source or formatted · T contents · t status · D what changed · * pin · . show the working files · Enter ← → on a folder close or open it · o desktop app · d folder · / search the path and the text of text files (first MiB; ¶ marks a text-only match, the preview jumps to the first matching line) · f filter by type · F by folder (an agent's, or research) · v order (topics, newest, name, size) · Esc clears · H git history of the file (when its folder is in a git repository): commits with date, author and message, ↑↓ Enter shows that version in the preview |
 | 6 Hires | **Approvals** on top: the workers' permission requests waiting for you (oldest first; the same requests the worker's pane, and with `approvals orchestrator` the orchestrator's `human_permission` dialog, ask: the first answer wins), then the waiting hire requests. The badge counts both; the Agents view shows a `⚑ N approval(s) waiting` line and the agent's pill reads `approval` | l allow the oldest once · L always allow (the rules Claude Code suggested, for that agent's session) · d deny (with a note for the agent) · v the whole request · y approve · n reject (reason) · e edit role, engine, folder, worktree · Y approve all |
 | 7 Cost / Limits | the plans' 5-hour and weekly usage windows; spend today and in total per agent, breaker and limit state | Enter go to the agent · h halt |
 | 8 Memory | the shared memory with a search box. With the box empty it opens on **Top**: the concepts the office knows most about (names that recur across agents' `memory.md`, what they remembered and `research/`) and the memories that tie the most of them together, pinned ones first. **Map** is the same knowledge as a graph: concepts linked when they share a note (braille lines), agents (◆) and documents (▪) beside what they mention, the picked concept's links and who knows it in a card. With a concept picked, only its links and the strong ties between other concepts are drawn, and lines stop short of the words. **Newest** is the newest remembered items. A search lists its results; each shows its day, agent and source (a remembered item or the file it came from), and a badge says `[semantic]` (MemPalace) or `[keyword]` (full text, with why); on the map the concepts it names turn green | / search · Enter read · v Top / Map / Newest · on the map ←→↑↓ pick a concept (or click it), Enter its notes and related concepts · n remember something |
@@ -134,12 +134,67 @@ A change to a task card is written to `tasks.json` as it is on disk at that
 moment (only that card, whole or not at all), and the agents it concerns and
 the orchestrator are told by hive mail.
 
+### Reading deliverables
+
+**Open with.** `w` lists the ways to open the selected file: the preview, the
+full screen, a split to the right or below, a new tab, a web browser, an editor
+(`SB_EDITOR`, else VS Code), the desktop's app. `a` (Always) keeps the choice
+for the file's type. Enter and a Ctrl+clicked deliverable link use it from then
+on; `x` in the menu forgets it. The choices are yours, for every office:
+`open-with.json` in sb's state folder. The browser is `$BROWSER`, else the
+first one found; it shows a Markdown file as plain text.
+
+**The reader.** Full screen, a split and a tab show the same view as the
+preview: formatted Markdown and HTML, links, line comments, history. `/` finds
+text in the document (`n` and `N` go to the next and previous match), `T` lists
+its headings, and a long document has its contents beside it when the window is
+110 columns or wider. `r` switches between the formatted text and the source
+and stays at the same place, in the preview too. `q` closes it. In a pane of
+its own, it asks first when comments were not sent. `sb view FILE` opens it
+from a shell for an office's file; other files, folders and text over 1 MiB go
+to `$PAGER` (`sb view --pager` always does).
+
+**The list.** Each topic folder is a group that Enter, ← and → open and close.
+Its main document comes first: a README, index or main file, one named like
+the folder, a report or a summary, else the newest document. `*` pins a file on
+top. Working files (data such as JSON and YAML, logs, scripts and source code)
+are left out, and the title says how many: `.` shows them, and a search or a
+filter always looks at every file.
+
+**New and changed.** `●` marks a file made since you first looked at the list
+and never opened, `~` one that changed since you last opened it. `D` shows what
+changed, line by line (text files up to 512 KiB). What you opened, pinned and
+marked is kept beside the office's connectors, where no agent can read it.
+
+**What is known of a document.** The line under its path has its status, who
+wrote it, its task card, ticket and merge request. `t` sets the status: draft,
+needs review, approved or outdated, and can tell the author. An approved
+document that changes goes back to "needs review". A document can say these
+things itself, in a Markdown file's front matter or an HTML page's `<meta
+name="status" content="draft">`; your status wins:
+
+```markdown
+---
+status: needs review
+author: jim
+task: T-12
+ticket: ABC-34
+mr: https://git.example.com/team/app/-/merge_requests/7
+---
+```
+
+Without them, the author is the agent whose folder it is in or who has the
+task; the task is the card whose deliverable is that file or folder; the
+ticket is a key such as `ABC-34` in the folder's name; the merge request is the
+first one the document links to.
+
 **Deliverable links.** Agents print each file they hand you as
 `http://sb.localhost/<office>/research/...` (or `.../agents/<id>/...`), the
 path from the office's hive. `sb://<office>/...` links are understood too; in
 WSL, `sb links install` registers `sb://` with Windows for your user (no
 administrator), so one pasted in Win+R or a browser opens the office. Ctrl+click it in the agent's pane and this view
-opens on Deliverables with that file selected and previewed. herdr makes
+opens on Deliverables with that file selected and previewed, or the way you
+chose for its type (Open with, above). herdr makes
 OSC 8 hyperlinks and plain `http(s)://` URLs Ctrl+clickable, and sends a
 click whose URL matches a plugin's `[[link_handlers]]` pattern to that
 plugin: sb's (`herdr-plugin.toml`) takes `sb.localhost`, `sb://` and

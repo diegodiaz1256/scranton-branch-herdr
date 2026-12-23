@@ -402,8 +402,8 @@ title = "Office dashboard"
 placement = "tab"
 command = ["./bin/sb", "manage", "--dashboard"]
 
-# The dashboard's file viewer: a deliverable in $PAGER (less), beside the
-# active pane. q closes it.
+# A deliverable alone, formatted (the reader); other files and folders in
+# $PAGER (less). Beside the active pane. q closes it.
 [[panes]]
 id = "viewer"
 title = "Deliverable"

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -119,14 +120,14 @@ func dashKey(v *dashView, k string, e dashEnv) bool {
 		d := v.Delivs[i]
 		switch k {
 		case "\r", "\n":
-			if isRich(d.Path) {
-				e.setStatus(openSystem(d.Path))
-				return false
+			how := orDefaultStr(openPref(d.Path), defaultHow(d.Path))
+			if how == howPreview {
+				how = howRight
 			}
-			if err := openViewer(e.c, d.Path); err != nil {
+			if msg, err := openWith(e.c, e.h, d.Path, how, pluginCtx{}); err != nil {
 				e.setStatus("open: " + err.Error() + " · " + d.Path)
 			} else {
-				e.setStatus("opened " + d.Rel + " in a pane (q closes it)")
+				e.setStatus(msg)
 			}
 		case "o":
 			e.setStatus(openSystem(d.Path))
@@ -332,12 +333,6 @@ func openSystem(p string) string {
 	return "no desktop opener (wslview, explorer.exe, xdg-open): " + p
 }
 
-// openViewerTab opens the viewer on a file or folder in a tab of its own:
-// the whole screen.
-func openViewerTab(c *herdr.Client, p string) error {
-	return openPluginTab(c, map[string]any{"plugin_id": pluginID(), "entrypoint": "viewer", "placement": "tab", "focus": true, "env": map[string]string{"SB_VIEW": p}}, "file")
-}
-
 // openEditor opens a file in the human's editor app: SB_EDITOR, else VS
 // Code (code; in WSL it opens the file through its WSL extension), else
 // Cursor. It returns the status line.
@@ -418,15 +413,22 @@ func openViewer(c *herdr.Client, p string) error {
 // cmdView is the viewer pane: a file in $PAGER (less), a folder's listing.
 func cmdView(args []string) error {
 	p := os.Getenv("SB_VIEW")
-	if len(args) > 0 {
-		p = args[0]
+	for _, a := range args {
+		if a != "--pager" {
+			p = a
+		}
 	}
 	if p == "" {
-		return errors.New("usage: sb view FILE|FOLDER")
+		return errors.New("usage: sb view [--pager] FILE|FOLDER")
 	}
 	st, err := os.Stat(p)
 	if err != nil {
 		return err
+	}
+	if abs, err := filepath.Abs(p); err == nil && !plainUI() && !slices.Contains(args, "--pager") {
+		if h := readerFor(abs); h != nil {
+			return runReader(h, abs)
+		}
 	}
 	pager := orDefaultStr(os.Getenv("PAGER"), "less")
 	if _, err := exec.LookPath(strings.Fields(pager)[0]); err != nil {

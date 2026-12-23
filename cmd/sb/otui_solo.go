@@ -153,6 +153,11 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 	case "deliverable": // sb open: a deliverable link was clicked
 		m.wantDeliv = target
 		return m.setNav(navDelivs)
+	case "read": // sb view: a document alone
+		m.rd.alone = true
+		cmd := m.setNav(navDelivs)
+		m.rd.on, m.rd.path, m.prevOpen = true, target, true
+		return cmd
 	case "office":
 		return m.openOffices("")
 	case "jump": // cmd_jump.go

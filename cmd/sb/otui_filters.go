@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -21,7 +20,7 @@ import (
 )
 
 // Deliverables' orders (v cycles them).
-var delivSorts = []string{"newest", "name", "size"}
+var delivSorts = []string{"topics", "newest", "name", "size"}
 
 // viewFilters is what the human narrowed the views to.
 type viewFilters struct {
@@ -157,11 +156,12 @@ func delivTypeOf(d deliverable) string {
 // delivs: the deliverables shown, searched, filtered and in order.
 func (m *tuiModel) delivs() []deliverable {
 	q := strings.ToLower(strings.TrimSpace(m.vf.delivIn.Value()))
-	if q == "" && m.vf.delivType == "" && m.vf.delivAgent == "" && m.vf.delivSort == 0 {
-		return m.d.Delivs
-	}
 	var out []deliverable
+	filtered := m.delivFiltered()
 	for _, d := range m.d.Delivs {
+		if !filtered && !m.dl.all && m.workingHidden(d) {
+			continue
+		}
 		if m.vf.delivType != "" && delivTypeOf(d) != m.vf.delivType {
 			continue
 		}
@@ -180,12 +180,7 @@ func (m *tuiModel) delivs() []deliverable {
 		}
 		out = append(out, d)
 	}
-	switch delivSorts[m.vf.delivSort%len(delivSorts)] {
-	case "name":
-		sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Rel) < strings.ToLower(out[j].Rel) })
-	case "size":
-		sort.SliceStable(out, func(i, j int) bool { return out[i].Size > out[j].Size })
-	}
+	sortDelivs(out, delivSorts[m.vf.delivSort%len(delivSorts)])
 	return out
 }
 
@@ -212,11 +207,14 @@ func (m *tuiModel) delivValues(of func(deliverable) string) []string {
 	return sortedMapKeys(seen)
 }
 
-// delivSelected: the selected deliverable, if any.
+// delivSelected: the selected deliverable, if any: the one being read, a
+// folder's main document when its head is selected.
 func (m *tuiModel) delivSelected() *deliverable {
-	l := m.delivs()
-	if i := m.sel[navDelivs]; i >= 0 && i < len(l) {
-		return &l[i]
+	if m.rd.on {
+		return m.readerDoc()
+	}
+	if r := m.delivRow(); r != nil {
+		return &r.d
 	}
 	return nil
 }

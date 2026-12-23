@@ -150,15 +150,20 @@ func (m *tuiModel) View() string {
 		}
 		return strings.Join(out, "\n")
 	}
-	lines := []string{m.header(W)}
-	sw := sidebarW(W)
-	bh := H - 3
-	side := m.sidebar(0, 1, sw, bh)
-	main := m.mainView(sw, 1, W-sw, bh)
-	for i := 0; i < bh; i++ {
-		lines = append(lines, side[i]+main[i])
+	var lines []string
+	if m.rd.on {
+		lines = m.viewReader(W, H)
+	} else {
+		lines = append(lines, m.header(W))
+		sw := sidebarW(W)
+		bh := H - 3
+		side := m.sidebar(0, 1, sw, bh)
+		main := m.mainView(sw, 1, W-sw, bh)
+		for i := 0; i < bh; i++ {
+			lines = append(lines, side[i]+main[i])
+		}
+		lines = append(lines, m.footer(W)...)
 	}
-	lines = append(lines, m.footer(W)...)
 	if m.modal != nil {
 		box, x0, y0 := m.renderModal(W, H)
 		for i, b := range box {
@@ -489,11 +494,20 @@ func (m *tuiModel) bindings() (own, always []key.Binding) {
 	case navTasks:
 		b = []key.Binding{kb("←→↑↓", "card"), kb("⏎", "open"), kb("/", "search"), kb("f", "status"), kb("n", "new"), kb("e", "edit"), kb("w", "assign"), kb("< >", "move"), kb("t", "move to"), kb("d", "cancel")}
 	case navDelivs:
-		b = []key.Binding{kb("⏎", "open"), kb("/", "search"), kb("f", "type"), kb("F", "folder"), kb("v", "sort"), kb("H", "history"), kb("→", "scroll it"), kb("o", "system app"), kb("d", "folder")}
+		b = []key.Binding{kb("⏎", "open"), kb("w", "open with"), kb("z", "full screen"), kb("→", "read"), kb("/", "search"), kb("t", "status"), kb("D", "changes"), kb("*", "pin"), kb(".", "all files"), kb("f", "type"), kb("F", "folder"), kb("v", "sort"), kb("H", "history")}
 		if m.histOpen() {
 			b = []key.Binding{kb("↑↓", "commit"), kb("⏎", "show version"), kb("H", "close"), kb("space", "scroll")}
 		} else if m.prevOpen {
-			b = []key.Binding{kb("↑↓", "scroll"), kb("←", "back"), kb("⏎", "open"), kb("o", "system app")}
+			b = []key.Binding{kb("↑↓", "scroll"), kb("←", "back"), kb("z", "full screen"), kb("r", "source"), kb("T", "contents"), kb("c", "comment"), kb("w", "open with"), kb("D", "changes")}
+		}
+		if m.rd.on && !m.histOpen() {
+			b = []key.Binding{kb("q", "close"), kb("/", "find"), kb("n N", "next"), kb("r", "source"), kb("T", "contents"), kb("c", "comment"), kb("R", "send"), kb("t", "status"), kb("D", "changes"), kb("w", "open with"), kb("H", "history")}
+			if m.dv.raw {
+				b[3] = kb("r", "formatted")
+			}
+		}
+		if m.rd.on {
+			return b, []key.Binding{kb("?", "help")}
 		}
 	case navHires:
 		if len(m.d.Hires) > 0 {
@@ -1042,17 +1056,30 @@ type preview struct {
 	mod   time.Time
 	w     int
 	lines []string
+	src   []int // the source line of each, when it is known exactly
 }
 
 // filePreview draws the first lines of a file: Markdown and HTML as text,
 // an image as pixels, the rest as it is.
 func (m *tuiModel) filePreview(d deliverable, w, h int) []string {
-	if p, ok := m.previews[d.Path]; ok && p.mod.Equal(d.ModTime) && p.w == w {
+	key, most := d.Path, previewLines
+	if m.rd.on {
+		key, most = key+"\x00read", readerMax
+	}
+	raw := m.dv.raw && hasSource(d.Path)
+	if raw {
+		key += "\x00raw"
+	}
+	if p, ok := m.previews[key]; ok && p.mod.Equal(d.ModTime) && p.w == w {
 		return p.lines
 	}
-	const most = 2000
 	var lines []string
-	switch ext := strings.ToLower(fileExt(d.Path)); ext {
+	var src []int
+	ext := strings.ToLower(fileExt(d.Path))
+	if raw {
+		ext = ""
+	}
+	switch ext {
 	case ".html", ".htm":
 		for _, l := range htmlPreview(d.Path, most) {
 			lines = append(lines, wrapText(hive.Clean(l, 4000), w, 0)...)
@@ -1071,32 +1098,19 @@ func (m *tuiModel) filePreview(d deliverable, w, h int) []string {
 		case ext == ".md" || ext == ".markdown":
 			lines = mdDoc(string(b), w, m.delivLinker(d))
 		default:
-			for _, l := range strings.Split(strings.ReplaceAll(string(b), "\t", "    "), "\n") {
-				if len(lines) > most {
-					break
-				}
-				l = strings.TrimRight(hive.Clean(l, 4000), " ")
-				if l == "" {
-					lines = append(lines, "")
-				}
-				for l != "" {
-					part := ansi.Truncate(l, w, "")
-					if part == "" {
-						break
-					}
-					lines = append(lines, part)
-					l = l[len(part):]
-				}
-			}
+			lines, src = plainLines(string(b), w, most)
 		}
 	}
 	if len(lines) > most {
-		lines = append(lines[:most], stFaint.Render("… Enter opens the whole file"))
+		lines = append(lines[:most], stFaint.Render("… z reads the whole file"))
+		if src != nil {
+			src = append(src[:most], 0)
+		}
 	}
 	if len(m.previews) > 40 {
 		m.previews = map[string]preview{}
 	}
-	m.previews[d.Path] = preview{d.ModTime, w, lines}
+	m.previews[key] = preview{d.ModTime, w, lines, src}
 	return lines
 }
 
@@ -1108,7 +1122,7 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 		}
 		return panel("Deliverables", w, h, body, true, 1)
 	}
-	ds := m.delivs()
+	ds, files := m.delivRows(), len(m.delivs())
 	searching := m.vf.delivFocus || m.delivFiltered()
 	side := w >= 90
 	lw, lh := w, h
@@ -1131,16 +1145,12 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 		if len(ds) == 0 {
 			body = append(body, stDim.Render("  nothing matches: Esc clears"))
 		}
+	} else if len(ds) == 0 {
+		body = append(body, stDim.Render("  only working files: . shows them"))
 	}
 	top := listTop(sel, len(ds), room)
 	for i := top; i < min(top+room, len(ds)); i++ {
-		d := ds[i]
-		meta := fit(strings.TrimSuffix(since(d.ModTime, m.clock), " ago"), 5) + fit(humanSize(d.Size), 7)
-		lead := "  "
-		if searching && m.delivContentOnly(d) {
-			lead = stGold.Render("¶ ") // found by its text, not its path
-		}
-		line := lead + stFaint.Render(meta) + clipLeft(hive.Clean(d.Rel, 400), cw-14)
+		line := m.delivLine(ds[i], cw, searching)
 		if i == sel {
 			line = selLine(line, cw)
 		}
@@ -1149,8 +1159,10 @@ func (m *tuiModel) viewDelivs(x0, y0, w, h int) []string {
 	}
 	m.z.add(x0, y0, lw, lh, "scroll:list")
 	title := fmt.Sprintf("Deliverables · %d", len(m.d.Delivs))
-	if len(ds) != len(m.d.Delivs) {
-		title = fmt.Sprintf("Deliverables · %d of %d", len(ds), len(m.d.Delivs))
+	if n := m.delivHidden(); n > 0 {
+		title = fmt.Sprintf("Deliverables · %d · %d hidden (.)", files, n)
+	} else if files != len(m.d.Delivs) {
+		title = fmt.Sprintf("Deliverables · %d of %d", files, len(m.d.Delivs))
 	}
 	if m.vf.delivSort != 0 {
 		title += " · by " + delivSorts[m.vf.delivSort]
@@ -1177,21 +1189,37 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 		return m.histPanel(d, x0, y0, w, h)
 	}
 	cw := w - 4
-	btns, zs := flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"o", "System app", "dbtn:o", false}, {"d", "Folder", "dbtn:d", false}, {"H", "History", "dbtn:H", false}, {"A", "Ask", "dbtn:A", false}}, cw)
+	var btns []string
+	var zs []bz
+	if !m.rd.on { // the reader's keys are in the footer
+		btns, zs = flowButtons([]btnSpec{{"⏎", "Open", "dbtn:enter", true}, {"w", "Open with", "dbtn:w", false}, {"z", "Full screen", "dbtn:z", false}, {"t", "Status", "dbtn:t", false}, {"H", "History", "dbtn:H", false}, {"A", "Ask", "dbtn:A", false}}, cw)
+	}
 
 	head := humanSize(d.Size) + " · " + since(d.ModTime, m.clock) + " · "
 	body := []string{stDim.Render(head + clipLeft(hive.Clean(tilde(d.Path), 400), cw-vw(head))), ""}
 	if q := strings.TrimSpace(m.vf.delivIn.Value()); q != "" {
 		body[1] = stFaint.Render(clip(m.delivMatchNote(d), cw))
 	} else if n := len(m.dv.comments[d.Path]); n > 0 {
-		body[1] = stGold.Render(fmt.Sprintf("✎ %d comment(s) waiting: R sends them to %s", n, m.delivAuthor(d)))
+		body[1] = stGold.Render(clip(fmt.Sprintf("✎ %d comment(s) waiting: R sends them to %s", n, m.delivAuthor(d)), cw))
+	}
+	if l := m.docMetaLine(d); l != "" {
+		l = ansi.Truncate(l, cw, "…")
+		if body[1] == "" {
+			body[1] = l
+		} else if h > 14 {
+			body = append(body[:1:1], l, body[1])
+		}
 	}
 	room := max(h-2-len(btns)-1-len(body), 1)
 	gut := 0
 	if m.delivCommentable(d) {
 		gut = 2 // the cursor and comment marks
 	}
-	lines := m.filePreview(d, cw-gut, room)
+	pw := cw - gut
+	if hasSource(d.Path) && !m.dv.raw {
+		pw = min(pw, readerWidth)
+	}
+	lines := m.filePreview(d, pw, room)
 	m.delivSync(d, lines)
 	m.delivJump(d, lines)
 	m.prevMax = max(len(lines)-room, 0)
@@ -1200,15 +1228,19 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 		m.prevTop = clampInt(m.prevTop, m.dv.cur-room+1, m.dv.cur)
 	}
 	top := clampInt(m.prevTop, 0, m.prevMax)
-	shown := lines[top:min(top+room, len(lines))]
-	for i := top; i < min(top+room, len(lines)); i++ {
+	shown := append([]string{}, lines[top:min(top+room, len(lines))]...)
+	ly := len(body)
+	for i := range shown {
+		if m.rd.on {
+			shown[i] = markFound(shown[i], m.rd.q)
+		}
 		if gut > 0 {
-			body = append(body, m.delivGutter(d, i)+lines[i])
+			body = append(body, m.delivGutter(d, top+i)+shown[i])
 			continue
 		}
-		body = append(body, lines[i])
+		body = append(body, shown[i])
 	}
-	for len(body) < room+2 {
+	for len(body) < room+ly {
 		body = append(body, "")
 	}
 	rule := ""
@@ -1229,10 +1261,14 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 	m.z.add(x0, y0, w, h, "scroll:preview")
 	m.z.add(x0, y0, w, h, "preview")
 	m.dv.links = m.dv.links[:0]
-	m.linkZones(x0+2+gut, y0+1+2, shown) // after "preview": a click on a link wins
+	m.linkZones(x0+2+gut, y0+1+ly, shown) // after "preview": a click on a link wins
 	m.addZones(x0+2, y0+1+len(body), zs)
 	body = append(body, btns...)
-	return panel(hive.Clean(d.Rel, 200), w, h, body, m.prevOpen, 1)
+	title := hive.Clean(d.Rel, 200)
+	if m.dv.raw && hasSource(d.Path) {
+		title += " · source"
+	}
+	return panel(title, w, h, body, m.prevOpen, 1)
 }
 
 // ---- Hires ----

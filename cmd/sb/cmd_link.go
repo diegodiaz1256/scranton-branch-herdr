@@ -331,20 +331,19 @@ func openLink(c *herdr.Client, raw string, p pluginCtx) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if d, found := findDeliverable(loadDeliverables(h, 300), filepath.Join(h.Root, rel)); found {
-			// The whole screen: the dashboard, in a tab of its own, on that
-			// file (the popup was too small to read a document in).
-			env := map[string]string{"SB_DASHBOARD": "1", "SB_VIEW": "deliverable", "SB_TARGET": d.Path, "SB_HIVE": h.Root}
-			params := map[string]any{"plugin_id": pluginID(), "entrypoint": "dashboard", "placement": "tab", "focus": true, "env": env}
-			if p.WorkspaceID != "" {
-				params["workspace_id"] = p.WorkspaceID
-			}
-			if err := openPluginTab(c, params, "file"); err != nil {
-				if err := openPopup(c, "manage", p, map[string]string{"SB_VIEW": "deliverable", "SB_TARGET": d.Path, "SB_HIVE": h.Root}); err != nil {
-					return "", err
-				}
-			}
-			return "", nil
+		file := filepath.Join(h.Root, rel)
+		_, listed := findDeliverable(loadDeliverables(h, 300), file)
+		// Where the human said its type opens; else in the preview, when the
+		// Deliverables list has it.
+		how := openPref(file)
+		if how == "" && listed {
+			how = howPreview
+		}
+		if how == howPreview && !listed {
+			how = howRight
+		}
+		if how != "" {
+			return openWith(c, h, file, how, p)
 		}
 	}
 	// Not in a Deliverables list: pictures and documents in their app,

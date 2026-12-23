@@ -306,16 +306,35 @@ func (m *tuiModel) followLink(raw string) tea.Cmd {
 // showDeliv selects a deliverable and opens its preview. false: it is not
 // in the list (the status says why).
 func (m *tuiModel) showDeliv(p string) bool {
-	for i, d := range m.delivs() {
-		if filepath.Clean(d.Path) == filepath.Clean(p) {
-			m.sel[navDelivs], m.prevOpen, m.prevTop = i, true, 0
-			m.vf.hist = nil
+	p = filepath.Clean(p)
+	if m.rd.on { // any file there is, listed or not
+		if _, err := deliverableAt(m.h, p); err == nil {
+			m.rd.path, m.prevOpen, m.prevTop, m.vf.hist = p, true, 0, nil
 			return true
 		}
 	}
+	for _, d := range m.delivs() {
+		if filepath.Clean(d.Path) != p {
+			continue
+		}
+		if !m.selDelivRow(d.Path) { // in a closed folder
+			for _, r := range m.delivRows() {
+				if r.head && r.folded && (r.topic == topicOfDeliv(d) || r.topic == pinnedTopic) {
+					m.foldTopic(r.topic, false)
+				}
+			}
+			m.selDelivRow(d.Path)
+		}
+		m.prevOpen, m.prevTop = true, 0
+		m.vf.hist = nil
+		return true
+	}
 	rel, _ := filepath.Rel(m.h.Root, p)
 	name := hive.Clean(filepath.ToSlash(rel), 200)
-	if _, ok := findDeliverable(m.d.Delivs, p); ok {
+	if d, ok := findDeliverable(m.d.Delivs, p); ok && !m.delivFiltered() && m.workingHidden(d) {
+		m.dl.all = true // a working file, asked for by name
+		return m.showDeliv(p)
+	} else if ok {
 		m.status = name + " is hidden by the filter (Esc clears it)"
 	} else if _, err := os.Stat(p); err != nil {
 		m.status = "no such file: " + name

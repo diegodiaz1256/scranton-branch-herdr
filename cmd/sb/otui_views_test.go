@@ -187,6 +187,7 @@ func TestTUIDelivsSearchFilterSort(t *testing.T) {
 		t.Fatalf("filter line:\n%s", out)
 	}
 	m.Update(tkey("esc"))
+	m.Update(tkey("v")) // newest
 	m.Update(tkey("v"))
 	if l := m.delivs(); !strings.HasPrefix(l[0].Rel, "2026-12-11-报告/report-0") {
 		t.Fatalf("by name: %s", l[0].Rel)

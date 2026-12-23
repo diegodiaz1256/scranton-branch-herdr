@@ -209,6 +209,10 @@ type tuiModel struct {
 
 	// Searches, filters, the graph and file history (otui_filters.go).
 	vf viewFilters
+	// Deliverables: topics, pins and statuses (otui_docs.go), the document
+	// alone (otui_reader.go).
+	dl docsView
+	rd readerView
 
 	// Secrets (otui_secrets.go).
 	sv secretsView
@@ -224,6 +228,7 @@ func newTUIModel(c *herdr.Client, h *hive.Hive, ctx pluginCtx, dash bool) *tuiMo
 	m.memIn.Placeholder = "search what the office knows"
 	m.vf = newViewFilters()
 	m.sv = newSecretsView()
+	m.rd = newReaderView()
 	if h != nil {
 		m.ld = newLoader(c, h)
 		m.d.Session = h.Name()
@@ -314,7 +319,7 @@ func (m *tuiModel) listLen(nav int) int {
 	case navConvs:
 		return len(m.d.Threads)
 	case navDelivs:
-		return len(m.delivs())
+		return len(m.delivRows())
 	case navHires:
 		return len(m.d.Hires)
 	case navCost:
@@ -403,7 +408,7 @@ func (m *tuiModel) moveSel(d int) {
 
 func (m *tuiModel) setNav(n int) tea.Cmd {
 	m.nav = clampInt(n, 0, nNav-1)
-	m.convOpen, m.replying, m.prevOpen = false, false, false
+	m.convOpen, m.replying, m.prevOpen, m.rd.on = false, false, false, false
 	m.reply.Blur()
 	if m.nav == navTasks && m.selCard() == nil {
 		for i, col := range m.kanban() { // an empty column is no place to start
@@ -411,6 +416,11 @@ func (m *tuiModel) setNav(n int) tea.Cmd {
 				m.taskCol = i
 				break
 			}
+		}
+	}
+	if m.nav == navDelivs && m.h != nil {
+		if _, err := os.Stat(office.DocsPath(m.h)); err != nil { // the first look: what is there is not news
+			m.updateDocs(func(*office.Docs) {})
 		}
 	}
 	if m.nav == navSkills {
@@ -442,7 +452,7 @@ func fileExt(p string) string {
 
 // typing: a text box has the keys.
 func (m *tuiModel) typing() bool {
-	return (m.nav == navConvs && m.replying) || (m.nav == navMemory && m.memFocus) ||
+	return m.rd.finding || (m.nav == navConvs && m.replying) || (m.nav == navMemory && m.memFocus) ||
 		(m.nav == navTasks && m.vf.taskFocus) || (m.nav == navDelivs && m.vf.delivFocus) || (m.nav == navSecrets && m.sv.focus)
 }
 
@@ -450,6 +460,7 @@ func (m *tuiModel) typing() bool {
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	was := m.status
 	cmd := m.update(msg)
+	m.noteOpened()
 	if m.status != was {
 		m.statusAt = m.clock
 	}
@@ -484,6 +495,12 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		if m.solo { // one dialog: what it needs was read at the start
 			return tick()
 		}
+		if m.rd.alone { // the document is read as it is on disk; the office can wait
+			if m.clock.Second()%10 == 0 {
+				return tea.Batch(m.reload(), tick())
+			}
+			return tick()
+		}
 		if m.dash && m.self != nil && m.modal == nil && !m.busy && m.self.changed() {
 			m.reexec = true
 			return tea.Quit
@@ -498,6 +515,8 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 			m.status = "up to date"
 		}
 		m.clampSel()
+	case docDiffMsg:
+		m.docDiffDone(msg)
 	case dataMsg:
 		if msg.gen != m.gen {
 			return nil
@@ -636,8 +655,8 @@ func (m *tuiModel) setData(d tuiData) {
 	if p := m.selHire(); p != nil {
 		hire = p.Name
 	}
-	if l, i := m.delivs(), m.sel[navDelivs]; i > 0 && i < len(l) {
-		deliv = l[i].Path
+	if l, i := m.delivRows(), m.sel[navDelivs]; i > 0 && i < len(l) {
+		deliv = l[i].rowKey()
 	}
 	if id, _, ok := m.selConn(); ok {
 		conn = id
@@ -668,13 +687,14 @@ func (m *tuiModel) setData(d tuiData) {
 			m.sel[navHires] = i
 		}
 	}
-	for i, x := range m.delivs() {
-		if x.Path == deliv {
-			m.sel[navDelivs] = i
+	if deliv != "" {
+		m.selDelivRow(deliv)
+	}
+	if _, ok := findDeliverable(m.d.Delivs, m.wantDeliv); ok && m.wantDeliv != "" {
+		if !m.showDeliv(m.wantDeliv) {
+			m.prevOpen = false
 		}
-		if m.wantDeliv != "" && x.Path == m.wantDeliv {
-			m.sel[navDelivs], m.prevOpen, m.prevTop, m.wantDeliv = i, m.nav == navDelivs, 0, ""
-		}
+		m.prevOpen, m.wantDeliv = m.prevOpen && m.nav == navDelivs, ""
 	}
 	for i, t := range d.Threads {
 		if t.ID == conv {
@@ -798,6 +818,11 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	}
 	if m.typing() {
 		return m.typingKey(msg)
+	}
+	if m.rd.on {
+		if cmd, ok := m.readerKey(k); ok {
+			return cmd
+		}
 	}
 	if m.nav == navMemory && m.memEffView() == memMap {
 		if cmd, ok := m.memViewKey(k); ok {
@@ -1053,6 +1078,9 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		if k == "backspace" && m.prevOpen && !m.histOpen() && m.linkBack() {
 			return nil, true
 		}
+		if cmd, ok := m.docsKey(k); ok {
+			return cmd, true
+		}
 		if cmd, ok := m.delivReviewKey(k); ok {
 			return cmd, true
 		}
@@ -1061,7 +1089,7 @@ func (m *tuiModel) viewKey(k string) (tea.Cmd, bool) {
 		}
 		switch k {
 		case "right", "l":
-			m.prevOpen = len(m.delivs()) > 0
+			m.prevOpen = m.delivSelected() != nil
 			return nil, true
 		case "left", "h":
 			m.prevOpen = false
@@ -1163,6 +1191,9 @@ func (m *tuiModel) rowByName(name string) *manageRow {
 // typingKey: a text box (reply, memory search) has the keys.
 func (m *tuiModel) typingKey(msg tea.KeyMsg) tea.Cmd {
 	k := msg.String()
+	if m.rd.on {
+		return m.findTypingKey(msg)
+	}
 	if m.nav == navTasks || m.nav == navDelivs {
 		return m.filterTypingKey(msg)
 	}
@@ -1459,19 +1490,24 @@ func (m *tuiModel) openHire() {
 }
 
 // delivAction: Enter opens (viewer pane, or the system app for rich
-// files), z the viewer full screen (its own tab), e an editor (VS Code),
+// files; the human's choice for the type first), w the "open with" menu, z
+// the reader (otui_reader.go), r the source, T the contents, e an editor,
 // o the system app, d the folder, y copies the text, p the path.
 func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
 	switch k {
 	case "z":
-		return m.run(func() statusMsg {
-			if err := openViewerTab(m.c, d.Path); err != nil {
-				return failed("open: " + err.Error() + " · " + d.Path)
-			}
-			return statusMsg{text: "opened " + d.Rel + " full screen, in its own tab (q closes it)"}
-		}), true
+		return m.openAs(d, howFull), true
+	case "w":
+		m.openWithMenu(d)
+		return nil, true
+	case "r":
+		m.toggleSource(d)
+		return nil, true
+	case "T":
+		m.openContents(d)
+		return nil, true
 	case "e":
-		return m.run(func() statusMsg { return statusMsg{text: openEditor(d.Path)} }), true
+		return m.openAs(d, howEditor), true
 	case "y":
 		if text, ok := m.delivMarkedText(d); ok {
 			// A range marked in the preview: only those lines.
@@ -1504,17 +1540,9 @@ func (m *tuiModel) delivAction(k string, d deliverable) (tea.Cmd, bool) {
 			return statusMsg{text: "copied the path: " + d.Path}
 		}), true
 	case "enter":
-		return m.run(func() statusMsg {
-			if isRich(d.Path) {
-				return statusMsg{text: openSystem(d.Path)}
-			}
-			if err := openViewer(m.c, d.Path); err != nil {
-				return failed("open: " + err.Error() + " · " + d.Path)
-			}
-			return statusMsg{text: "opened " + d.Rel + " in a pane (q closes it)"}
-		}), true
+		return m.openDefault(d), true
 	case "o":
-		return m.run(func() statusMsg { return statusMsg{text: openSystem(d.Path)} }), true
+		return m.openAs(d, howApp), true
 	case "d":
 		return m.run(func() statusMsg {
 			if err := openViewer(m.c, dirOf(d.Path)); err != nil {
@@ -1659,7 +1687,13 @@ func helpText() []string {
 		"  / f               search title, who, status · filter by status (Esc clears)",
 		"",
 		"Deliverables",
-		"  Enter z e o d     open · full screen · in an editor (VS Code) · system app · its folder",
+		"  Enter w           open it as you chose for its type · open with… (preview, full screen, split, tab, browser, editor, app; a: always)",
+		"  z e o d           full screen · in an editor (VS Code) · system app · its folder",
+		"  Enter ← → (topic) open or close a folder · * pin a file · . show the working files (data, logs, scripts)",
+		"  ● ~ · D           new · changed since you last opened it · what changed",
+		"  t                 its status: draft, needs review, approved, outdated",
+		"  r T               the source or the formatted text · its contents (headings)",
+		"  full screen       / n N find in the document · q or ← back",
 		"  y p               copy its text (the marked lines, if any) · copy its path",
 		"  → Space           scroll the preview · ← back to the list",
 		"  / f F v           search path and text · filter by type · by folder · order (Esc clears)",

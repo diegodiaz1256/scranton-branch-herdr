@@ -259,13 +259,26 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 		if m.sel[navDelivs] != i {
 			m.prevTop = 0
 		}
+		again := m.sel[navDelivs] == i
 		m.sel[navDelivs], m.prevOpen = i, false
+		if r := m.delivRow(); r != nil && r.head {
+			if again && !double {
+				m.foldTopic(r.topic, !r.folded)
+			}
+			return nil
+		}
 		if double {
 			cmd, _ := m.viewKey("enter")
 			return cmd
 		}
 	case "fin", "hist":
 		return m.filterClick(kind, i, double)
+	case "toc":
+		if d := m.delivSelected(); d != nil {
+			if hs := docHeads(d.Path, m.delivText(*d).text); i < len(hs) {
+				m.goHead(hs[i])
+			}
+		}
 	case "preview":
 		m.prevOpen = true
 	case "plink":
