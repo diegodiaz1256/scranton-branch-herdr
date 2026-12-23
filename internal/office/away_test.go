@@ -1,6 +1,8 @@
 package office
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -48,5 +50,36 @@ func TestAway(t *testing.T) {
 	}
 	if v, back, _ := Visited(h, now.Add(2*time.Hour+time.Minute)); back || !v.Since.Equal(last) {
 		t.Fatalf("%+v", v)
+	}
+}
+
+// Field report: an agent that ended its work without mail, and one that
+// waited for a permission, were not in the report.
+func TestAwayWithoutMail(t *testing.T) {
+	h := reasonHive(t)
+	h.EndTurn("jim", 0, "")
+	h.EndTurn("pam", 1, "npm test") // it still runs something
+	h.EndTurn("god", 0, "")
+	at := time.Now()
+	old := func(e map[string]any, d time.Duration) {
+		e["ts"] = at.Add(-d).UTC().Format(time.RFC3339Nano)
+		b, _ := json.Marshal(e)
+		f, err := os.OpenFile(h.LogPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write(append(b, '\n'))
+		f.Close()
+	}
+	old(map[string]any{"kind": "permission-asked", "agent": "pam", "tool": "Bash", "id": "p1"}, 10*time.Minute)
+	old(map[string]any{"kind": "permission-asked", "agent": "pam", "tool": "Edit", "id": "p2"}, 5*time.Minute)
+	old(map[string]any{"kind": "permission-answered", "agent": "pam", "tool": "Edit", "id": "p2"}, 5*time.Minute-10*time.Second)
+	old(map[string]any{"kind": "permission-answered", "agent": "pam", "tool": "Bash", "id": "p1"}, 4*time.Minute)
+	r := Away(h, at.Add(-time.Hour), time.Now(), nil)
+	if len(r.Finished) != 1 || r.Finished[0].Agent != "jim" {
+		t.Fatalf("%+v", r.Finished)
+	}
+	if len(r.Blocked) != 1 || r.Blocked[0].Text != "waited 6 min for a permission: Bash" {
+		t.Fatalf("%+v", r.Blocked)
 	}
 }

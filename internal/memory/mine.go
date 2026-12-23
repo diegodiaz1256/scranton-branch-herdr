@@ -379,6 +379,7 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 
 	wings := loadWings(h)
 	m := &miner{h: h, p: p, st: &st, rep: &rep, end: time.Now().Add(MineBudget)}
+	cannot := p.writable()
 	busy := false
 	st.Waiting, st.Truncated = 0, nil
 	files := map[string]map[string]string{}
@@ -395,12 +396,16 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 	}
 	st.Files = files
 	for _, w := range wings {
-		if !busy {
+		if !busy && cannot == nil {
 			busy = m.wing(w)
 		}
 		st.Waiting += len(w.notes) - len(st.Files[w.wing])
 	}
 	lastErr := m.lastErr
+	if cannot != nil { // also when there was nothing new to mine
+		lastErr = cannot.Error()
+		rep.Errors["palace"] = lastErr
+	}
 	newest, n = Reap(p.Path, time.Now())
 	rep.Reaped += n
 	rep.Quarantined = !before.IsZero() && newest.After(before)

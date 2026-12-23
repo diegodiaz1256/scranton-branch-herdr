@@ -72,6 +72,9 @@ func runMemory(args []string) error {
 		for w, e := range rep.Errors {
 			fmt.Printf("error in %s: %s\n", w, hive.Clean(e, 300))
 		}
+		if len(rep.Errors) > 0 {
+			return errors.New("not everything was indexed")
+		}
 		return nil
 	case "condense":
 		return condenseMemory(h, args[1:])

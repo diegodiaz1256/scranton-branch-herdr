@@ -230,7 +230,7 @@ func bindLogged(c *herdr.Client, h *hive.Hive, ws, action, why, trigger string) 
 }
 
 // MovePane moves a running agent's pane to workspace ws (a tab of its own
-// there). Nothing restarts: the process, its session and its mail go on.
+// there; ws "": a new workspace). Nothing restarts: the process, its session and its mail go on.
 func MovePane(c *herdr.Client, h *hive.Hive, name, ws string) error {
 	live, err := LiveAgents(c, h)
 	if err != nil {
@@ -243,7 +243,7 @@ func MovePane(c *herdr.Client, h *hive.Hive, name, ws string) error {
 	if a.WorkspaceID == ws {
 		return nil
 	}
-	pane, err := c.PaneMoveToTab(a.PaneID, ws, DisplayName(h, name))
+	pane, ws, err := c.PaneMoveToTab(a.PaneID, ws, DisplayName(h, name))
 	if err != nil {
 		return err
 	}

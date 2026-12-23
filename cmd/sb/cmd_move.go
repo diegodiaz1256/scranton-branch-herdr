@@ -61,18 +61,7 @@ func moveAgent(c *herdr.Client, h *hive.Hive, name, where string) (string, error
 			return "", errors.New("the office has no workspace now")
 		}
 	case "new":
-		if a, err := office.LiveAgents(c, h); err != nil {
-			return "", err
-		} else if _, ok := a[name]; !ok {
-			return "", fmt.Errorf("%s does not run", name) // before a workspace is made for it
-		}
-		r, err := h.Role(name)
-		if err != nil {
-			return "", err
-		}
-		if ws, err = c.WorkspaceCreate(r.Cwd, office.DisplayName(h, name)); err != nil {
-			return "", err
-		}
+		// ws "": herdr makes it for the pane, with nothing else in it.
 	default:
 		if hasKey(labels, where) {
 			ws = where

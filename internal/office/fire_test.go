@@ -81,3 +81,18 @@ func TestHumanMailToastOnce(t *testing.T) {
 		t.Fatal("escape reached the toast")
 	}
 }
+
+// Field report: from a shell outside herdr, "dev is not a hive agent", when
+// dev was in another office than the one opened last.
+func TestFireNamesTheOtherOffice(t *testing.T) {
+	c, _, a, b := twoOffices(t)
+	if err := a.EnsureAgent(hive.Role{Name: "dev", Kind: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fire(c, b, "dev"); err == nil || !strings.Contains(err.Error(), "SB_OFFICE=acme") {
+		t.Fatal(err)
+	}
+	if _, err := Fire(c, b, "nobody"); err == nil || !strings.Contains(err.Error(), "not an agent of office beta") {
+		t.Fatal(err)
+	}
+}

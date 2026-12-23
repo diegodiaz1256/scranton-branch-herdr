@@ -91,7 +91,8 @@ type AwayReport struct {
 	Decisions []WaitItem `json:"decisions"`
 	Pushes    []AwayItem `json:"pushes"`
 	Team      []AwayItem `json:"team"`
-	Mail      int        `json:"mail_for_you"` // unread now
+	Mail      int        `json:"mail_for_you"`            // unread now
+	Subjects  []string   `json:"mail_subjects,omitempty"` // of the last ones
 	// Cost of the agents still here. Unknown without a visit to count from.
 	CostKnown bool               `json:"cost_known"`
 	CostUSD   float64            `json:"cost_usd"`
@@ -101,10 +102,10 @@ type AwayReport struct {
 }
 
 type awayEvent struct {
-	Kind, From, Agent, Act, Subject, Repo, Branch, Base, URL, Action, Reason, Limit, Until, Why, Ts string
-	Refs                                                                                            []string
-	Allowed                                                                                         bool
-	Delivered                                                                                       []string
+	ID, Tool, Kind, From, Agent, Act, Subject, Repo, Branch, Base, URL, Action, Reason, Limit, Until, Why, Ts string
+	Refs                                                                                                      []string
+	Allowed                                                                                                   bool
+	Delivered                                                                                                 []string
 }
 
 const awayLogMax = 16 << 20
@@ -117,6 +118,7 @@ func Away(h *hive.Hive, since, now time.Time, costFrom map[string]float64) AwayR
 	first := true
 	// One line per agent and problem, the last one: a retry is not news.
 	blocked := map[string]AwayItem{}
+	asked, reported := map[string]AwayItem{}, map[string]bool{}
 	for _, l := range bytes.Split(log, []byte("\n")) {
 		var e awayEvent
 		// An unknown shape in one field must not hide the event: only what
@@ -145,10 +147,19 @@ func Away(h *hive.Hive, since, now time.Time, costFrom map[string]float64) AwayR
 			switch {
 			case len(e.Delivered) == 0:
 			case e.Act == "done":
+				reported[who] = true
 				r.Finished = append(r.Finished, it("%s", orStr(e.Subject, "(no subject)")))
 			case e.Act == "refuse":
 				block("refuse/"+e.Subject, it("could not: %s", e.Subject))
 			}
+		case "permission-asked":
+			asked[e.ID] = it("%s", e.Tool)
+		case "permission-answered", "permission-answered-human", "permission-expired":
+			if a, ok := asked[e.ID]; ok && at.Sub(a.At) >= time.Minute {
+				a.Text = fmt.Sprintf("waited %d min for a permission: %s", int(at.Sub(a.At).Minutes()), a.Text)
+				blocked[a.Agent+"/ask/"+e.ID] = a
+			}
+			delete(asked, e.ID)
 		case "merged":
 			r.Pushes = append(r.Pushes, it("merged %s into %s", e.Branch, e.Base))
 		case "pr-opened":
@@ -184,6 +195,14 @@ func Away(h *hive.Hive, since, now time.Time, costFrom map[string]float64) AwayR
 			r.Team = append(r.Team, it("temp done and archived (%s)", e.Why))
 		}
 	}
+	// Work asked for in an agent's own pane, or at its hire, ends without mail.
+	god := h.Office().Orchestrator
+	for _, n := range h.Members() {
+		if t := h.LastTurn(n); n != god && !reported[n] && t.Background == 0 && t.Ended.After(since) && !t.Ended.After(now) {
+			r.Finished = append(r.Finished, AwayItem{At: t.Ended, Agent: n, Text: "ended its turn, with no report"})
+		}
+	}
+	slices.SortStableFunc(r.Finished, func(a, b AwayItem) int { return a.At.Compare(b.At) })
 	r.Blocked = append(r.Blocked, slices.Collect(maps.Values(blocked))...)
 	slices.SortFunc(r.Blocked, func(a, b AwayItem) int {
 		if c := a.At.Compare(b.At); c != 0 {
@@ -192,7 +211,11 @@ func Away(h *hive.Hive, since, now time.Time, costFrom map[string]float64) AwayR
 		return strings.Compare(a.Agent+a.Text, b.Agent+b.Text)
 	})
 	r.Decisions = append(r.Decisions, Waiting(h)...)
-	r.Mail = len(h.Pending("human"))
+	mail := h.Pending("human")
+	r.Mail = len(mail)
+	for _, m := range mail[max(0, len(mail)-10):] {
+		r.Subjects = append(r.Subjects, hive.Clean(m.From, 32)+": "+hive.Clean(m.Subject, 160))
+	}
 	if costFrom != nil {
 		r.CostKnown, r.CostBy = true, map[string]float64{}
 		for n, v := range costNow(h) {

@@ -15,7 +15,7 @@ func TestGather(t *testing.T) {
 	o.Workspace = "w1"
 	_ = h.SetOffice(o)
 	where := map[string]string{"god": "w1", "jim": "w2", "pam": "w1"}
-	zoomed := true
+	zoomed, pane := true, map[string]string{"god": "w1:god", "jim": "w2:jim", "pam": "w1:pam"}
 	var dest map[string]any
 	c, calls := fakeSock(t, func(method string, p map[string]any) any {
 		switch method {
@@ -24,7 +24,7 @@ func TestGather(t *testing.T) {
 		case "agent.list":
 			var l []any
 			for n, ws := range where {
-				l = append(l, map[string]any{"name": HerdrName(h, n), "pane_id": ws + ":" + n, "terminal_id": "t" + n, "workspace_id": ws, "agent_status": "working"})
+				l = append(l, map[string]any{"name": HerdrName(h, n), "pane_id": pane[n], "terminal_id": "t" + n, "workspace_id": ws, "agent_status": "working"})
 			}
 			return map[string]any{"agents": l}
 		case "pane.zoom":
@@ -32,11 +32,16 @@ func TestGather(t *testing.T) {
 			return map[string]any{}
 		case "pane.move":
 			if zoomed {
-				return map[string]any{"changed": false, "reason": "zoomed_tab"}
+				return map[string]any{"type": "pane_move", "move_result": map[string]any{"changed": false, "reason": "zoomed_tab"}}
 			}
 			dest = p["destination"].(map[string]any)
-			where["jim"] = "w1"
-			return map[string]any{"changed": true, "pane": map[string]any{"pane_id": "w1:p9"}}
+			ws := "w1"
+			if dest["type"] == "new_workspace" {
+				ws = "w7"
+			}
+			where["jim"], pane["jim"] = ws, ws+":p9"
+			// As herdr 0.9.5 answers.
+			return map[string]any{"type": "pane_move", "move_result": map[string]any{"changed": true, "previous_pane_id": p["pane_id"], "pane": map[string]any{"pane_id": ws + ":p9", "workspace_id": ws}}}
 		}
 		return map[string]any{}
 	})
@@ -59,6 +64,13 @@ func TestGather(t *testing.T) {
 	}
 	if moved, _, err := Gather(c, h); err != nil || len(moved) != 0 {
 		t.Fatal("moved again", moved, err)
+	}
+	// A workspace of its own: herdr makes it with the pane, so no empty shell.
+	if err := MovePane(c, h, "jim", ""); err != nil || dest["type"] != "new_workspace" {
+		t.Fatal(err, dest)
+	}
+	if s, _ := LoadSpec(h, "jim"); s.Pane != "w7:p9" {
+		t.Fatal(s.Pane)
 	}
 }
 

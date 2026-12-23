@@ -149,6 +149,9 @@ func awayLines(r office.AwayReport) []awayLine {
 	items("Team", r.Team)
 	if r.Mail > 0 {
 		out = append(out, awayLine{}, awayLine{"Unread mail for you: " + strconv.Itoa(r.Mail), true})
+		for _, s := range r.Subjects {
+			out = append(out, awayLine{"  " + s, false})
+		}
 	}
 	if r.CostKnown && r.CostUSD >= 0.005 {
 		out = append(out, awayLine{}, awayLine{fmt.Sprintf("Cost: $%.2f", r.CostUSD), true})

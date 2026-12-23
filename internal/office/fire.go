@@ -21,7 +21,7 @@ func Fire(c *herdr.Client, h *hive.Hive, name string) (string, error) {
 		return "", fmt.Errorf("agent name %q must match [a-z][a-z0-9_-]{0,31}", name)
 	}
 	if _, err := h.Role(name); err != nil {
-		return "", fmt.Errorf("%s is not a hive agent", name)
+		return "", NotHere(c, h, name)
 	}
 	MarkStopped(h, name) // its supervisor must not start it again
 	if a, _ := LiveAgent(c, h, name); a != nil && a.PaneID != "" {
@@ -77,4 +77,19 @@ func StopAll(c *herdr.Client, h *hive.Hive) ([]string, error) {
 	}
 	h.Log(map[string]any{"kind": "stop-all", "agents": stopped})
 	return stopped, nil
+}
+
+// NotHere says that this office has no such agent, and which one has: a
+// shell outside herdr talks to the office opened last.
+func NotHere(c *herdr.Client, h *hive.Hive, name string) error {
+	s := Session(c)
+	for _, of := range hive.ListOffices(s) {
+		n := of.Name
+		if o := (&hive.Hive{Root: hive.OfficeRoot(s, n)}); o.Root != h.Root {
+			if _, err := o.Role(name); err == nil {
+				return fmt.Errorf("%s is not an agent of office %s, it is in %s: run this in its workspace, or with SB_OFFICE=%s", name, h.Name(), n, n)
+			}
+		}
+	}
+	return fmt.Errorf("%s is not an agent of office %s", name, h.Name())
 }

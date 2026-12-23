@@ -253,6 +253,9 @@ var MineTimeout = 10 * time.Minute
 // Mine files dir into the palace under wing (mempalace dedups, so mining
 // again is safe).
 func (p *Palace) Mine(dir, wing string) error {
+	if err := p.writable(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), MineTimeout)
 	defer cancel()
 	_, err := p.run(ctx, true, "mine", dir, "--wing", wing, "--agent", wing)
@@ -260,6 +263,30 @@ func (p *Palace) Mine(dir, wing string) error {
 		return ErrBusy
 	}
 	return err
+}
+
+// writable: MemPalace can end well with a palace it could not write, so sb
+// looks first. A palace not made yet is writable when its folder is.
+func (p *Palace) writable() error {
+	const w, x = 2, 1 // W_OK, X_OK
+	no := func(path string) error {
+		return fmt.Errorf("the palace cannot be written: no permission on %s", path)
+	}
+	st, err := os.Stat(p.Path)
+	if err != nil {
+		return nil // MemPalace makes it, or says why not
+	}
+	if st.IsDir() && syscall.Access(p.Path, w|x) != nil {
+		return no(p.Path)
+	}
+	ents, _ := os.ReadDir(p.Path)
+	for _, e := range ents {
+		f := filepath.Join(p.Path, e.Name())
+		if (e.Type().IsRegular() || e.IsDir()) && errors.Is(syscall.Access(f, w), syscall.EACCES) {
+			return no(f)
+		}
+	}
+	return nil
 }
 
 var errTimedOut = errors.New("timed out")

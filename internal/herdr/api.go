@@ -290,38 +290,52 @@ func (c *Client) WaitOutput(pane, match string, timeout time.Duration) error {
 }
 
 // PaneMoveToTab moves a running pane to a new tab of workspace ws. A pane
-// that goes to another workspace gets a new id: returned.
-func (c *Client) PaneMoveToTab(pane, ws, label string) (string, error) {
+// that goes to another workspace gets a new id: returned, with the workspace
+// it is in. ws "": a new workspace of its own, called label.
+func (c *Client) PaneMoveToTab(pane, ws, label string) (id, in string, err error) {
 	dest := map[string]any{"type": "new_tab", "workspace_id": ws}
+	if ws == "" {
+		dest = map[string]any{"type": "new_workspace"}
+	}
 	if label != "" {
 		dest["label"] = label
 	}
-	var r struct {
-		Changed bool   `json:"changed"`
-		Reason  string `json:"reason"`
-		Pane    struct {
-			ID string `json:"pane_id"`
-		} `json:"pane"`
+	var res struct {
+		Move struct {
+			Changed bool   `json:"changed"`
+			Reason  string `json:"reason"`
+			Pane    struct {
+				ID string `json:"pane_id"`
+				WS string `json:"workspace_id"`
+			} `json:"pane"`
+		} `json:"move_result"`
 	}
+	r := &res.Move
 	move := func() error {
-		return c.Call("pane.move", map[string]any{"pane_id": pane, "destination": dest, "focus": false}, &r)
+		return c.Call("pane.move", map[string]any{"pane_id": pane, "destination": dest, "focus": false}, &res)
 	}
-	err := move()
+	err = move()
 	if err == nil && !r.Changed && r.Reason == "zoomed_tab" {
 		if err = c.Call("pane.zoom", map[string]any{"pane_id": pane, "mode": "off"}, nil); err == nil {
 			err = move()
 		}
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !r.Changed {
-		return "", errors.New("herdr did not move the pane: " + r.Reason)
+		if r.Reason == "" {
+			r.Reason = "it gave no reason"
+		}
+		return "", "", errors.New("herdr did not move the pane: " + r.Reason)
 	}
 	if r.Pane.ID == "" {
-		return pane, nil
+		r.Pane.ID = pane
 	}
-	return r.Pane.ID, nil
+	if r.Pane.WS == "" {
+		r.Pane.WS = ws
+	}
+	return r.Pane.ID, r.Pane.WS, nil
 }
 
 // PaneClose closes a pane.

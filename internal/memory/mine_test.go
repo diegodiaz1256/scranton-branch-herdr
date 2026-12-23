@@ -140,3 +140,33 @@ func TestMineWaitsForThePalaceLock(t *testing.T) {
 		t.Fatalf("%v %+v", err, rep)
 	}
 }
+
+// Field report: a palace it had no permission to write read as mined.
+func TestMineSaysThePalaceIsReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	scriptedMempalace(t, "")
+	h := newHive(t)
+	res := filepath.Join(h.Root, "research")
+	_ = os.MkdirAll(res, 0o755)
+	_ = os.WriteFile(filepath.Join(res, "a.md"), []byte("one"), 0o644)
+	p := OpenPalace(h.Root)
+	if rep, err := MinePass(h, p); err != nil || len(rep.Mined) != 1 {
+		t.Fatalf("%v %+v", err, rep)
+	}
+	if err := os.Chmod(p.Path, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(p.Path, 0o755)
+	_ = os.WriteFile(filepath.Join(res, "a.md"), []byte("two"), 0o644)
+	rep, err := MinePass(h, p)
+	st := LoadState(h.Root)
+	if err != nil || len(rep.Mined) != 0 || !strings.Contains(rep.Errors["palace"], "cannot be written") || st.FailingSince.IsZero() || st.Waiting != 1 {
+		t.Fatalf("%v %+v %+v", err, rep, st)
+	}
+	_ = os.Chmod(p.Path, 0o755)
+	if rep, err := MinePass(h, p); err != nil || len(rep.Mined) != 1 || !LoadState(h.Root).FailingSince.IsZero() {
+		t.Fatalf("%v %+v", err, rep)
+	}
+}
