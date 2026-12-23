@@ -77,6 +77,7 @@ On each running agent's pane (besides the sidebar's `sb_role`, `sb_line`,
 | `sb_engine` | claude, codex, gemini, opencode, pi… |
 | `sb_state` | `crashed`, `approval`, `HALTED`, `paused`, else herdr's (`idle`, `working`, `blocked`, `done`, `starting`) |
 | `sb_asking` | its permission requests waiting for you |
+| `sb_reason` | why it does not move: `waiting for tests`, `waiting for you`, `waiting for <agent>`, `usage limit until 15:00`…; not set when it works or has nothing to wait for |
 | `sb_icon` | its avatar glyph (Nerd Font, or ASCII with `SB_ICONS=ascii`) |
 | `sb_avatar_color` | its name color, `#rrggbb` |
 | `sb_avatar` | its 14x14 portrait: `14x14;#c0,#c1,…;` then one key per pixel, row by row, the key being the palette index in `0-9a-zA-Z` (`.` transparent); in parts (above) |

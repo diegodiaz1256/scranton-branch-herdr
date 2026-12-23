@@ -62,9 +62,17 @@ Secrets an agent may use but never see: Setup → Secrets & runners (below).
 **Updating sb.** After `./scripts/build.sh --install`, running processes still
 run the old binary. Supervisors switch to the new one at their agent's next
 start, the dashboard and the connector gateway on their own; to apply it at
-once run **Office: apply the sb update** (or `sb update`): idle agents restart
-with their session resumed, old gateways and dashboards reload, busy agents
-update at their next start. The sidebar marks an agent still on an old sb.
+once run **Office: apply the sb update** (or `sb update`): free agents restart
+with their session resumed, old gateways and dashboards reload. The sidebar
+marks an agent still on an old sb.
+
+A restart keeps an agent's session, not what runs at that moment. An agent is
+not free while it works, waits for your answer, runs a command in the
+background (tests, a server) or has your unsent text on its prompt line; then
+you choose, for each one: *now*, *when it is free*, or *leave it* (it updates
+at its next start). `sb update --check` says what holds each agent,
+`--when-free` and `--leave` answer for all, `--now NAME` restarts one whatever
+it loses. `r` on an agent of the dashboard offers the same.
 
 **Your shell's environment.** herdr inherits the shell it was started from,
 every export of `~/.zshrc` included. Agents do not: they get the system's
@@ -90,6 +98,14 @@ or any hire while "Hire without asking" is off, waits in your review with the
 access shown (Edit takes it out before you approve). An agent's sandbox is
 never among them. A change applies at once, without a restart. Mail to an
 agent that is not running starts it, resumed.
+
+From a shell: `sb office settings` shows the office's settings, and flags
+change them: `--power fire=on,docker=off` (start, edit, pause, fire, folders,
+perms, docker, git, all), `--rules TEXT`, `--rules-file FILE` (`-` is stdin)
+or `--add-rule LINE` for the house rules, `--auto-hires on|off`, `--agent-cap`
+and `--office-cap` in USD, `--breaker steer|halt|stop`, `--graceful on|off`,
+`--usage-alerts 80,95`, and `--json`. Nothing is saved if one value is wrong.
+An agent can read them, never change them.
 
 **Without sandbox.** In an agent's edit form, Sandbox → Off, or `sb edit
 <name> --no-sandbox --confirm <name>` (Claude Code only, you only: the
@@ -285,6 +301,10 @@ office.
   Every change goes in the log (`workspace`: old, new, reason, trigger).
   Move an agent's pane with `herdr pane move` and sb follows it; when all of
   them have moved, the office moves too.
+- **Moving agents.** `sb move <name> <workspace | here | office | new>`, or
+  *Move … to another workspace* in the agent's menu, moves the running pane:
+  no restart, and what it runs goes on. **Office: gather** (`sb office
+  gather`) brings every agent back to the office's workspace.
 - **Where an office opens.** By default each office opens in a clean
   workspace of its own (its own workspace again when herdr still has it and
   holds only its tabs), never in the one you are in, so shells and old tabs
@@ -579,7 +599,9 @@ sb avatars --json god jim:"qa tester"   # portraits as 14x14 "#rrggbb" pixels
 `herdr_name` (herdr's, `<office>_<name>`), `display`, `number` (its Alt+N,
 0 past 9), `role`, `engine`, `state` (the dashboard's: `offline`, `crashed`,
 `approval`, `HALTED`, `paused`, `breaker`, `limited`, else herdr's `idle`,
-`working`, `blocked`, `done`, `starting`), `herdr_state`, `god`, `live`,
+`working`, `blocked`, `done`, `starting`), `reason` (why it does not move:
+`waiting for tests`, `waiting for you`, `waiting for pam`, `usage limit until
+15:00`…; `""` when it works or has nothing to wait for), `herdr_state`, `god`, `live`,
 `pane`, `workspace`, `unread` (all in its inbox), `mail` (the same by state:
 `new`, `seen`, `in_progress`, and `waiting_for`), `held` (why its mail waits though it is idle:
 `dialog`, `halted`, `paused`, `breaker`, `limit`, `backoff`, `draft`), `asking`, `halted`, `paused`, `crashed`,

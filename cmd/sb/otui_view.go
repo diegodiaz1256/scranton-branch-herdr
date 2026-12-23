@@ -666,6 +666,11 @@ func (m *tuiModel) rosterRow(r manageRow, c rosterCols) string {
 	doing := stDim.Render(hive.Clean(r.Task, 200))
 	if d := m.d.Now[r.Name].doing(m.clock); d != "" && r.Live {
 		doing = fg(colWorking).Render("▸ " + hive.Clean(d, 200))
+	} else if r.Why != "" {
+		doing = stGold.Render("◷ " + hive.Clean(r.Why, 100))
+		if r.Task != "" {
+			doing += stDim.Render(" · " + hive.Clean(r.Task, 200))
+		}
 	} else if r.Task == "" {
 		if n := m.d.Now[r.Name]; n.LastReply != "" {
 			doing = stFaint.Render("“" + hive.Clean(n.LastReply, 200) + "”")
@@ -888,6 +893,9 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 		cost += " " + fg(colBlocked).Render(ci.State+" "+hive.Clean(ci.Reason, 80))
 	}
 	body = append(body, kv("Cost", cost, lw))
+	if r.Why != "" {
+		body = append(body, kv("Why", stGold.Render(hive.Clean(r.Why, 100)), lw))
+	}
 	inbox := orDefaultStr(r.Mail.Detail(), "empty")
 	if r.Queued > 0 {
 		inbox += fmt.Sprintf(", %d typed in when idle", r.Queued)

@@ -229,6 +229,75 @@ func bindLogged(c *herdr.Client, h *hive.Hive, ws, action, why, trigger string) 
 	BindOffice(c, h, ws)
 }
 
+// MovePane moves a running agent's pane to workspace ws (a tab of its own
+// there). Nothing restarts: the process, its session and its mail go on.
+func MovePane(c *herdr.Client, h *hive.Hive, name, ws string) error {
+	live, err := LiveAgents(c, h)
+	if err != nil {
+		return err
+	}
+	a, ok := live[name]
+	if !ok {
+		return fmt.Errorf("%s does not run", name)
+	}
+	if a.WorkspaceID == ws {
+		return nil
+	}
+	pane, err := c.PaneMoveToTab(a.PaneID, ws, DisplayName(h, name))
+	if err != nil {
+		return err
+	}
+	h.Log(map[string]any{"kind": "pane-moved", "agent": name, "old": a.PaneID, "new": pane, "workspace": ws, "by": "sb"})
+	if r, ok := loadPaneRec(h, name); ok { // as trackPanes, but the office stays where it is
+		r.Pane = pane
+		_ = hive.WriteJSONAtomic(paneRecPath(h, name), r)
+	}
+	if s, err := LoadSpec(h, name); err == nil {
+		s.Pane = pane
+		_ = SaveSpec(h, s)
+	}
+	return nil
+}
+
+// Strays are the live agents outside the office's workspace, and that
+// workspace ("" when herdr no longer has it).
+func Strays(c *herdr.Client, h *hive.Hive) (names []string, ws string, err error) {
+	live, err := LiveAgents(c, h)
+	if err != nil {
+		return nil, "", err
+	}
+	ws, _, err = officeWorkspace(c, h, "")
+	if err != nil || ws == "" {
+		return nil, ws, err
+	}
+	for _, n := range Order(h) {
+		if a, ok := live[n]; ok && a.WorkspaceID != "" && a.WorkspaceID != ws {
+			names = append(names, n)
+		}
+	}
+	return names, ws, nil
+}
+
+// Gather brings them back. failed: name: why.
+func Gather(c *herdr.Client, h *hive.Hive) (moved []string, failed map[string]error, err error) {
+	names, ws, err := Strays(c, h)
+	if err != nil {
+		return nil, nil, err
+	}
+	failed = map[string]error{}
+	for _, n := range names {
+		if err := MovePane(c, h, n, ws); err != nil {
+			failed[n] = err
+			continue
+		}
+		moved = append(moved, n)
+	}
+	if len(moved) > 0 && ws != h.Office().Workspace {
+		bindLogged(c, h, ws, "rebind", wsAgents, "gather")
+	}
+	return moved, failed, nil
+}
+
 // AdoptWorkspace binds the office to ws (where the human is) only when it
 // has no workspace of its own: opening the orchestrator from elsewhere must
 // not send the agents that start later away from the running ones.

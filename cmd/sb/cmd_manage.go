@@ -55,6 +55,8 @@ type manageRow struct {
 	// Crashed: its CLI keeps exiting and its supervisor waits.
 	Asking  int
 	Crashed bool
+	// Why: what it waits for, when it does not move (office.StateReason).
+	Why string
 }
 
 // manageNote is one recent message for the human.
@@ -98,6 +100,7 @@ func manageRowsCost(c *herdr.Client, h *hive.Hive, costs map[string]office.CostI
 		}
 		if a, ok := live[n]; ok {
 			row.State, row.Pane, row.Live = a.Status, a.PaneID, true
+			row.Why = office.StateReason(h, n, a.Status, time.Now())
 		}
 		rows = append(rows, row)
 	}

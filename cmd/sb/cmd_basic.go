@@ -30,6 +30,7 @@ func registerAll() {
 	registerPhoneCmds()
 	registerQuickCmds()
 	registerQuickwinCmds() // doctor, worktrees
+	registerMoveCmds()
 	registerReviewCmds()
 }
 

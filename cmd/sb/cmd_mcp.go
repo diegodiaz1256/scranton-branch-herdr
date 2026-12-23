@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -367,8 +368,11 @@ func rosterText(c *herdr.Client, h *hive.Hive) string {
 			state, pane = a.Status, a.PaneID
 		}
 		mark := ""
+		if w := office.StateReason(h, n, state, time.Now()); w != "" {
+			mark = " [" + w + "]"
+		}
 		if w := office.WakeHeldText(h, n); w != "" && (state == "idle" || state == "done") {
-			mark = " [mail waits: " + w + "]"
+			mark += " [mail waits: " + w + "]"
 		}
 		if n == god {
 			mark = " [orchestrator]" + mark

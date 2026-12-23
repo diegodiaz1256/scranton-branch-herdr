@@ -715,5 +715,6 @@ func Recycle(h *hive.Hive, name string) error {
 	if err != nil {
 		return err
 	}
+	_ = WhenFree(h, name, false) // done now
 	return syscall.Kill(pid, syscall.SIGUSR2)
 }

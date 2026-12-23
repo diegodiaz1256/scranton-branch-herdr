@@ -25,7 +25,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list [--json] | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list [--json] | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--power NAME=on|off] [--rules TEXT|--rules-file FILE] [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] … | gather | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -99,6 +99,17 @@ func cmdOffice(args []string) error {
 		return nil
 	case "tabs":
 		return cmdOfficeTabs(args)
+	case "gather":
+		_, h, err := openHive()
+		if err != nil {
+			return err
+		}
+		msg, err := gatherOffice(c, h)
+		if err != nil {
+			return err
+		}
+		fmt.Println(msg)
+		return nil
 	case "settings":
 		return cmdOfficeSettings(args) // cmd_rolemodels.go
 	case "rename":

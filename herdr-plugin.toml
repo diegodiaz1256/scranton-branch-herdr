@@ -57,6 +57,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "apply-update"]
 
 [[actions]]
+id = "gather"
+title = "Office: gather (move every agent's pane back to the office's workspace, still running)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "gather"]
+
+[[actions]]
 id = "dashboard"
 title = "Office: dashboard (live, in its own tab: agents, activity, conversations, tasks)"
 contexts = ["workspace", "pane"]

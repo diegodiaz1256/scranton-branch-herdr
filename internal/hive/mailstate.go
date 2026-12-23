@@ -129,7 +129,8 @@ func (c MailCount) Detail() string {
 // Turn is how an agent's last turn ended.
 type Turn struct {
 	Ended      time.Time `json:"ended"`
-	Background int       `json:"background"` // jobs still running, whose end wakes it
+	Background int       `json:"background"`     // jobs still running, whose end wakes it
+	What       string    `json:"what,omitempty"` // the first one, as the CLI names it
 }
 
 func (h *Hive) turnPath(name string) string {
@@ -137,12 +138,12 @@ func (h *Hive) turnPath(name string) string {
 }
 
 // EndTurn records the end of a turn (the Stop hook).
-func (h *Hive) EndTurn(name string, background int) {
+func (h *Hive) EndTurn(name string, background int, what string) {
 	if !NameRe.MatchString(name) {
 		return
 	}
 	_ = os.MkdirAll(filepath.Join(h.Root, ".wake"), 0o755)
-	_ = h.writeJSON(h.turnPath(name), Turn{Ended: time.Now().UTC(), Background: background})
+	_ = h.writeJSON(h.turnPath(name), Turn{Ended: time.Now().UTC(), Background: background, What: Clean(what, 200)})
 }
 
 // ForgetTurn: the CLI (re)started, its background jobs are gone.

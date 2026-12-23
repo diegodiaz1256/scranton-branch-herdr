@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,7 @@ import (
 )
 
 func registerQuickwinCmds() {
-	register("doctor", "check this machine for sb: sandbox, herdr, plugin link, keys, engines and logins, sb build, gateway, stale supervisors (--json)", cmdDoctor)
+	register("doctor", "check this machine for sb: sandbox, herdr, plugin link, keys, engines and logins, sb build, gateway, memory, stale asks, split offices, connectors; --fix repairs what it can (--json)", cmdDoctor)
 	register("worktrees", "list every agent worktree and branch (merged? dirty? age, agent fired?); --prune [--yes] removes the merged, clean ones of fired agents", cmdWorktrees)
 }
 
@@ -44,6 +45,8 @@ type docCheck struct {
 	Level  string `json:"level"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
+	// repair does the fix (sb doctor --fix); it says what it did.
+	repair func() (string, error)
 }
 
 // minHerdr is herdr-plugin.toml's min_herdr_version.
@@ -60,6 +63,7 @@ type doctorEnv struct {
 	configDir string // herdr's (plugins.json, config.toml)
 	probe     func() (sandbox.Kind, error)
 	offices   func() []*hive.Hive // the offices to look into
+	client    *herdr.Client       // nil: herdr is not asked about the agents
 }
 
 func realDoctorEnv() doctorEnv {
@@ -76,7 +80,7 @@ func realDoctorEnv() doctorEnv {
 			out, err := exec.Command("herdr", "--version").Output()
 			return strings.TrimSpace(string(out)), err
 		},
-		ping: c.Ping,
+		ping: c.Ping, client: c,
 		probe: func() (sandbox.Kind, error) {
 			k, _ := sandbox.Available()
 			if k == sandbox.None {
@@ -95,8 +99,14 @@ func realDoctorEnv() doctorEnv {
 }
 
 func cmdDoctor(args []string) error {
-	asJSON := len(args) > 0 && args[0] == "--json"
+	asJSON := slices.Contains(args, "--json")
+	office.HireBin = sbBin()
 	checks := runDoctor(realDoctorEnv())
+	if slices.Contains(args, "--fix") && !asJSON {
+		if repairDoctor(os.Stdout, checks) > 0 {
+			checks = runDoctor(realDoctorEnv())
+		}
+	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -134,6 +144,37 @@ func printDoctor(w io.Writer, checks []docCheck) {
 		}
 	}
 	fmt.Fprintf(w, "\n%d failed, %d warning(s)\n", fails, warns)
+	if n := len(repairable(checks)); n > 0 {
+		fmt.Fprintf(w, "sb doctor --fix repairs %d of them\n", n)
+	}
+}
+
+// repairable are the checks sb can fix by itself.
+func repairable(checks []docCheck) []docCheck {
+	var out []docCheck
+	for _, c := range checks {
+		if c.repair != nil && c.Level != docOK {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// repairDoctor does those fixes and says how each went.
+func repairDoctor(w io.Writer, checks []docCheck) int {
+	list := repairable(checks)
+	for _, c := range list {
+		msg, err := c.repair()
+		if err != nil {
+			fmt.Fprintf(w, "✗ %-22s %v\n", c.Name, err)
+			continue
+		}
+		fmt.Fprintf(w, "✓ %-22s %s\n", c.Name, msg)
+	}
+	if len(list) > 0 {
+		fmt.Fprintln(w)
+	}
+	return len(list)
 }
 
 func runDoctor(e doctorEnv) []docCheck {
@@ -141,6 +182,7 @@ func runDoctor(e doctorEnv) []docCheck {
 	add := func(name, level, detail, fix string) {
 		out = append(out, docCheck{Name: name, Level: level, Detail: detail, Fix: fix})
 	}
+	repair := func(f func() (string, error)) { out[len(out)-1].repair = f }
 
 	// The OS sandbox: bwrap with user namespaces, or sandbox-exec.
 	switch k, err := e.probe(); {
@@ -282,10 +324,21 @@ func runDoctor(e doctorEnv) []docCheck {
 			}
 		}
 		if len(manual) > 0 {
-			add("supervisors "+name, docWarn, "run a replaced sb and cannot reload: "+strings.Join(manual, ", "), "q in each pane, then start it again (or Office: apply the sb update)")
+			add("supervisors "+name, docWarn, "run a replaced sb and cannot reload: "+strings.Join(manual, ", "), "sb update --when-free   (or q in each pane, then start it again)")
 		} else if len(stale) > 0 {
-			add("supervisors "+name, docInfo, "reload the new sb at their next start: "+strings.Join(stale, ", "), "Office: apply the sb update")
+			add("supervisors "+name, docInfo, "reload the new sb at their next start: "+strings.Join(stale, ", "), "sb update --when-free")
 		}
+		if len(manual)+len(stale) > 0 && e.client != nil {
+			repair(func() (string, error) {
+				return office.ApplyUpdate(e.client, h, func(s office.StaleAgent) string {
+					if len(s.Blockers) > 0 {
+						return office.UpdateLater
+					}
+					return office.UpdateNow
+				}).String(), nil
+			})
+		}
+		doctorOffice(e, h, add, repair)
 	}
 	return out
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,7 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
-var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "closing-time", "limits-clear", "policy",
+var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "gather", "closing-time", "limits-clear", "policy",
 	"approvals", "jump", "next", "restart", "restart-force", "approval-allow", "approval-deny", "hire-approve", "hire-reject", "office-open",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
@@ -257,7 +258,21 @@ func runAction(c *herdr.Client, h *hive.Hive, id string, p pluginCtx) error {
 	case "dashboard":
 		return openDashboard(c, p)
 	case "apply-update":
-		toast(c, "sb update", applyUpdate(c, h))
+		// What a restart would lose is the human's to weigh: the popup asks
+		// when there is something.
+		if stale, err := office.StaleAgents(c, h); err == nil && slices.ContainsFunc(stale, func(s office.StaleAgent) bool { return len(s.Blockers) > 0 }) {
+			if openPopup(c, "ask", p, map[string]string{"SB_POPUP": "update"}) == nil {
+				return nil
+			}
+		}
+		toast(c, "sb update", applyUpdate(c, h, nil))
+		return nil
+	case "gather":
+		msg, err := gatherOffice(c, h)
+		if err != nil {
+			return err
+		}
+		toast(c, "Office: gather", msg)
 		return nil
 	case "closing-time":
 		return startClosingJob(c, h) // its toasts say how it goes

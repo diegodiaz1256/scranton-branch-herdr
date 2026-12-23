@@ -29,7 +29,7 @@ func forgetHive(t *testing.T) (*hive.Hive, *herdr.Client, *fakeHerdr, hive.Messa
 	if !strings.Contains(hook.Steer(h, "jim", "PostToolUse"), m.ID) {
 		t.Fatal("not shown")
 	}
-	h.EndTurn("jim", 0)
+	h.EndTurn("jim", 0, "")
 	c, f := startFake(t, map[string]string{"god": "idle", "jim": "idle", "pam": "working"})
 	return h, c, f, m
 }
@@ -80,7 +80,7 @@ func TestMailInProgressIsNotWoken(t *testing.T) {
 	})
 	t.Run("background job", func(t *testing.T) {
 		h, c, f, _ := forgetHive(t)
-		h.EndTurn("jim", 1)
+		h.EndTurn("jim", 1, "")
 		quiet(t, c, h)
 		f.mu.Lock()
 		f.status["pam"] = "idle" // the whole floor idle: jim's job still runs

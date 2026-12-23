@@ -194,7 +194,17 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		if event == "Stop" {
 			// Claude Code lists the jobs that run on after the turn.
 			jobs, _ := p["background_tasks"].([]any)
-			h.EndTurn(env.Agent, len(jobs))
+			what := ""
+			for _, j := range jobs {
+				if m, ok := j.(map[string]any); ok && what == "" {
+					for _, k := range []string{"command", "description", "name"} {
+						if s, _ := m[k].(string); s != "" && what == "" {
+							what = s
+						}
+					}
+				}
+			}
+			h.EndTurn(env.Agent, len(jobs), what)
 		}
 		if event == "Stop" && TurnEnd != nil {
 			TurnEnd(h, env.Agent, false)

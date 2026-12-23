@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -22,8 +23,10 @@ import (
 
 const jsonVersion = 1
 
-func printJSON(v any) error {
-	enc := json.NewEncoder(os.Stdout)
+func printJSON(v any) error { return printJSONTo(os.Stdout, v) }
+
+func printJSONTo(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }
@@ -40,6 +43,7 @@ type agentJSON struct {
 	// done, starting). HerdrState is herdr's alone ("" offline).
 	State      string         `json:"state"`
 	HerdrState string         `json:"herdr_state"`
+	Reason     string         `json:"reason"` // why it does not move: "waiting for tests", "usage limit until 15:00"; "" when it does or has nothing to wait for
 	God        bool           `json:"god"`
 	Live       bool           `json:"live"`
 	Pane       string         `json:"pane"`
@@ -148,7 +152,7 @@ func officeStatusJSON(c *herdr.Client, h *hive.Hive) statusJSON {
 	for _, r := range manageRows(c, h) {
 		av := avatar.For(r.Name, r.Role, r.Engine, r.God, mode)
 		a := agentJSON{Name: r.Name, Display: office.DisplayName(h, r.Name), Role: r.Role, Engine: r.Engine,
-			State: rowState(r), God: r.God, Live: r.Live, Pane: r.Pane, Unread: r.Unread, Mail: r.Mail, Asking: r.Asking,
+			State: rowState(r), Reason: r.Why, God: r.God, Live: r.Live, Pane: r.Pane, Unread: r.Unread, Mail: r.Mail, Asking: r.Asking,
 			Halted: r.HumanHalted, Paused: r.Paused, Crashed: r.Crashed, CostState: r.CostState, Sandbox: r.Sandbox,
 			Task: r.Task, Color: av.Color, ColorHex: av.ColorHex(), Icon: av.Icon}
 		if i := slices.Index(order, r.Name); i >= 0 && i < 9 {

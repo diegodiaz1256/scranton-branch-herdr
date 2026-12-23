@@ -74,11 +74,16 @@ func agentTokens(h *hive.Hive, name string, a herdr.Agent, asking int, now time.
 		engine = orDefault(r.Kind, "claude")
 	}
 	av := AvatarOf(h, name)
+	var reason any // unset when there is none
+	if s := StateReason(h, name, a.Status, now); s != "" {
+		reason = s
+	}
 	return map[string]any{
 		"sb_name":         name,
 		"sb_engine":       engine,
 		"sb_state":        agentState(h, name, a.Status, asking, now),
 		"sb_asking":       strconv.Itoa(asking),
+		"sb_reason":       reason,
 		"sb_icon":         av.Icon,
 		"sb_avatar_color": av.ColorHex(),
 	}

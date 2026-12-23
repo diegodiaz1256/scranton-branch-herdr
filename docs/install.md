@@ -24,6 +24,12 @@ herdr plugin link ~/.local/share/scranton-branch-herdr    # once
 sb doctor
 ```
 
+`sb doctor` checks the machine (sandbox, herdr, plugin link, keys, engines and
+logins, this build) and each office: its memory index, agents on an old sb,
+approvals that wait too long or belong to an agent that no longer runs, agents
+outside the office's workspace, and failing connectors. Each problem comes with
+its fix; `sb doctor --fix` does the ones that need no decision of yours.
+
 `sh install.sh --version v0.2.0` installs a given release, and `--dir DIR`
 picks another folder. Running it again updates in place (the previous
 folder is kept as `<dir>.old` until the next update), so the plugin link

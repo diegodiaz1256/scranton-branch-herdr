@@ -2,6 +2,7 @@ package herdr
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -286,6 +287,41 @@ func (c *Client) WaitOutput(pane, match string, timeout time.Duration) error {
 		"pane_id": pane, "source": "recent", "match": map[string]any{"type": "substring", "value": match},
 		"timeout_ms": timeout.Milliseconds(),
 	}, nil, timeout+5*time.Second)
+}
+
+// PaneMoveToTab moves a running pane to a new tab of workspace ws. A pane
+// that goes to another workspace gets a new id: returned.
+func (c *Client) PaneMoveToTab(pane, ws, label string) (string, error) {
+	dest := map[string]any{"type": "new_tab", "workspace_id": ws}
+	if label != "" {
+		dest["label"] = label
+	}
+	var r struct {
+		Changed bool   `json:"changed"`
+		Reason  string `json:"reason"`
+		Pane    struct {
+			ID string `json:"pane_id"`
+		} `json:"pane"`
+	}
+	move := func() error {
+		return c.Call("pane.move", map[string]any{"pane_id": pane, "destination": dest, "focus": false}, &r)
+	}
+	err := move()
+	if err == nil && !r.Changed && r.Reason == "zoomed_tab" {
+		if err = c.Call("pane.zoom", map[string]any{"pane_id": pane, "mode": "off"}, nil); err == nil {
+			err = move()
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if !r.Changed {
+		return "", errors.New("herdr did not move the pane: " + r.Reason)
+	}
+	if r.Pane.ID == "" {
+		return pane, nil
+	}
+	return r.Pane.ID, nil
 }
 
 // PaneClose closes a pane.

@@ -131,8 +131,11 @@ herdr y su socket, que el plugin esté enlazado a esta copia y activado, los
 atajos, cada motor en el PATH y si existe su archivo de sesión (solo mira si
 está, nunca lo lee), que el `sb` del PATH y el de los agentes
 (`~/.local/bin/sb`) sean esta compilación, la pasarela de conectores de cada
-oficina y los supervisores que siguen con un sb viejo. Cada fallo trae el
-comando que lo arregla. `sb doctor --json` da lo mismo para scripts. La
+oficina y los agentes que siguen con un sb viejo. De cada oficina mira
+también el índice de memoria, los permisos que llevan mucho esperando o son
+de un agente que ya no corre, los agentes fuera de su espacio de trabajo y
+los conectores que fallan. Cada fallo trae el comando que lo arregla, y
+`sb doctor --fix` hace los que no piden una decisión tuya. `sb doctor --json` da lo mismo para scripts. La
 vista Setup del panel enseña las mismas comprobaciones.
 
 ## macOS

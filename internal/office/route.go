@@ -79,6 +79,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	notifyHuman(c, h)
 	if h.CanRoute() {
 		ScheduleAttend(c, HireBin)    // attend.go: something waits for the human
+		ScheduleWhenFree(h, HireBin)  // updatewait.go: agents that restart when free
 		UsageAlerts(c, h, time.Now()) // usagealerts.go
 	}
 	tasks := currentTasks(h)
@@ -150,6 +151,12 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			// Its supervisor predates the self-update: the new sb (its
 			// sandbox, its environment) applies only after q and a start.
 			tok["sb_line"] = "⟳ sb updated: Office: apply the sb update · " + tok["sb_line"].(string)
+		}
+		if a.Status == "idle" || a.Status == "done" {
+			// Not done: it waits for its tests, another agent, the human.
+			if why := StateReason(h, name, a.Status, time.Now()); strings.HasPrefix(why, "waiting for ") && asks[name] == 0 {
+				tok["sb_line"] = "◷ " + why + " · " + tok["sb_line"].(string)
+			}
 		}
 		if DraftWaiting(h, name) {
 			// Its mail waits: the human has unsent text on its prompt line.

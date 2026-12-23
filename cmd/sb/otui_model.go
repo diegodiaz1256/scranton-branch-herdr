@@ -515,6 +515,8 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 			m.status = "up to date"
 		}
 		m.clampSel()
+	case staleMsg:
+		m.updateLoaded(msg)
 	case docDiffMsg:
 		m.docDiffDone(msg)
 	case dataMsg:
@@ -1304,18 +1306,36 @@ func (m *tuiModel) agentAction(k string, r manageRow) tea.Cmd {
 				return nil
 			}
 		}
-		if r.State != "idle" && r.State != "done" {
-			m.status = cn + " is " + hive.Clean(r.State, 12) + ": restart it when it is idle"
-			return nil
-		}
-		m.modal = newConfirm("Restart "+cn, "Restart "+cn+" and continue its session?", func(m *tuiModel) tea.Cmd {
+		now := func(m *tuiModel) tea.Cmd {
 			return m.run(func() statusMsg {
 				if err := office.Recycle(m.h, name); err != nil {
 					return failed("restart: " + err.Error())
 				}
 				return statusMsg{text: name + " is restarting, resuming its session", reload: true}
 			})
-		})
+		}
+		if m.c != nil {
+			if lost := office.RestartBlockers(m.c, m.h, name, herdr.Agent{PaneID: r.Pane, Status: r.State}); len(lost) > 0 {
+				m.modal = newMenu("Restart "+cn+": "+strings.Join(lost, "; "), []menuItem{
+					{"When it is free: nothing is lost", "", func(m *tuiModel) tea.Cmd {
+						return m.run(func() statusMsg {
+							if err := office.WhenFree(m.h, name, true); err != nil {
+								return failed("restart: " + err.Error())
+							}
+							office.ScheduleWhenFree(m.h, sbBin())
+							return statusMsg{text: name + " restarts as soon as it is free"}
+						})
+					}},
+					{"Now: that is lost, its session goes on", "", now},
+					{"Not now", "", func(m *tuiModel) tea.Cmd { _ = office.WhenFree(m.h, name, false); return nil }},
+				})
+				return nil
+			}
+		} else if r.State != "idle" && r.State != "done" {
+			m.status = cn + " is " + hive.Clean(r.State, 12) + ": restart it when it is idle"
+			return nil
+		}
+		m.modal = newConfirm("Restart "+cn, "Restart "+cn+" and continue its session?", now)
 		m.modal.ok = "Restart"
 	case "f":
 		m.modal = newConfirm("Fire "+cn, "Fire "+cn+"? Closes its pane and archives its folder.", func(m *tuiModel) tea.Cmd {
@@ -1610,6 +1630,8 @@ func (m *tuiModel) paletteItems() []menuItem {
 			return nil
 		}},
 		menuItem{"Runs and proposals waiting for you", "V", func(m *tuiModel) tea.Cmd { m.setNav(navSecrets); m.setVaultTab(vtRequests); return nil }},
+		menuItem{"Apply the sb update: who restarts now, later or not", "", func(m *tuiModel) tea.Cmd { return m.openUpdate() }},
+		menuItem{"Gather the office: every agent's pane back in its workspace", "", func(m *tuiModel) tea.Cmd { return m.gather() }},
 		menuItem{"Stop every agent", "x", func(m *tuiModel) tea.Cmd { return m.globalKey("x") }},
 		menuItem{"Closing time: agents save their work, then the office closes", "", func(m *tuiModel) tea.Cmd { return m.closingTime() }},
 		menuItem{"Keys and help", "?", func(m *tuiModel) tea.Cmd { m.modal = newText("Keys", helpText()); return nil }},
@@ -1637,6 +1659,7 @@ func (m *tuiModel) agentMenu(r manageRow) []menuItem {
 		{"Edit " + cn + " (role, engine, model, permissions, instructions)", "e", act("e")},
 		{"What " + cn + " may use (connectors, skills)", "A", act("A")},
 		{"Restart " + cn + " (session)", "r", act("r")},
+		{"Move " + cn + " to another workspace (it keeps running)", "", func(m *tuiModel) tea.Cmd { return m.openMoveAgent(r.Name) }},
 		{"Inbox of " + cn, "i", act("i")},
 		{"Fire " + cn, "f", act("f")},
 	}
