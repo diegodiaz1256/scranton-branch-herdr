@@ -91,10 +91,14 @@ func TestGoTokenIsOneShotPerServer(t *testing.T) {
 		t.Fatal("token taken twice")
 	}
 	_ = WriteGo(c, h, "god")
-	// The server restarts: a new socket.
-	_ = os.Remove(sock)
-	_ = os.WriteFile(sock+".x", nil, 0o600)
-	_ = os.Rename(sock+".x", sock)
+	// The server restarts: a new socket. The old file is kept aside, so its
+	// inode cannot be reused within the same clock tick (the same identity).
+	if err := os.Rename(sock, sock+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if TakeGo(c, h, "god") {
 		t.Fatal("a token from an earlier server counted")
 	}
