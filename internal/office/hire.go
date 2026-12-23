@@ -472,8 +472,14 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 		return nil, err
 	}
 	role := hive.Role{Name: o.Name, Kind: o.Kind, Role: o.Role, Goal: o.Goal, Cwd: cwd, Orchestrator: o.Orchestrator, Sandbox: mode, Auto: o.Auto, Args: o.Args, Instructions: o.Instructions}
+	_, known := h.Role(o.Name)
 	if err := h.EnsureAgent(role); err != nil {
 		return nil, err
+	}
+	if known != nil {
+		if err := seedNewAgentGit(h, o.Name); err != nil {
+			return nil, err
+		}
 	}
 	dir := h.AgentDir(o.Name)
 	home, _ := os.UserHomeDir()

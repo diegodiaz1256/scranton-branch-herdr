@@ -25,7 +25,7 @@ import (
 )
 
 func registerOfficeCmds() {
-	register("office", "offices: list [--json] | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--power NAME=on|off] [--rules TEXT|--rules-file FILE] [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] … | gather | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
+	register("office", "offices: list [--json] | open <name> | new <name> --project DIR | tabs [own|ask|close|keep] | close [name] [--graceful|--now|--cancel] [--timeout 5m] | graceful [on|off] [--timeout SECS] | rename <old> <new> [--close] | settings [--power NAME=on|off] [--rules TEXT|--rules-file FILE] [--god|--hire|--temp ENGINE=MODEL/EFFORT,...] … | gather | template [list|save|show|apply|rm] | project [list|add DIR|remove DIR] | current | export <name> [-o FILE] | import <file|app-office> [--name N] [--project DIR]", cmdOffice)
 }
 
 func cmdOffice(args []string) error {
@@ -66,9 +66,10 @@ func cmdOffice(args []string) error {
 		ws := fs.String("workspace", os.Getenv("HERDR_WORKSPACE_ID"), "herdr workspace to bind it to")
 		noGod := fs.Bool("no-orchestrator", false, "open it without starting its orchestrator")
 		closeOthers := fs.Bool("close-others", false, "close the offices that run now (by default they keep running)")
+		tmpl := fs.String("template", "", "new: set it up as this template (sb office template list)")
 		tabs := fs.String("tabs", "", "own (a workspace of its own, the default) | ask | close | keep: where it opens and what happens to the tabs open there")
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-			return fmt.Errorf("usage: sb office %s <name> [--project DIR]", sub)
+			return fmt.Errorf("usage: sb office %s <name> [--project DIR] [--template T]", sub)
 		}
 		name := args[0]
 		if err := fs.Parse(args[1:]); err != nil {
@@ -79,6 +80,18 @@ func cmdOffice(args []string) error {
 		}
 		if sub == "open" && !hive.OfficeExists(s, name) && *project == "" {
 			return fmt.Errorf("no office %q: sb office new %s --project DIR", name, name)
+		}
+		if *tmpl != "" {
+			if hive.OfficeExists(s, name) {
+				return fmt.Errorf("office %s exists: sb office template apply %s %s", name, *tmpl, name)
+			}
+			notes, err := newFromTemplate(s, name, *project, *tmpl)
+			if err != nil {
+				return err
+			}
+			for _, n := range notes {
+				fmt.Println("  to do:", n)
+			}
 		}
 		if *closeOthers {
 			for _, live := range office.RunningOffices(c) {
@@ -99,6 +112,8 @@ func cmdOffice(args []string) error {
 		return nil
 	case "tabs":
 		return cmdOfficeTabs(args)
+	case "template", "templates":
+		return cmdOfficeTemplate(os.Stdout, s, args)
 	case "gather":
 		_, h, err := openHive()
 		if err != nil {

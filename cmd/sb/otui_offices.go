@@ -400,6 +400,13 @@ func (m *tuiModel) openNewOffice() {
 	fields := []field{textField("Name", name, "a-z, 0-9, _ - (up to 32)"), textField("Project folder", folder, "~/code/my-project"),
 		toggleField("Start it now", true, "its orchestrator starts in a pane of its own")}
 	fields[1].hint = "Where its agents work. ~ is your home folder."
+	if ts := transfer.Templates(); len(ts) > 0 {
+		names := []string{"none"}
+		for _, t := range ts {
+			names = append(names, t.Name)
+		}
+		fields = append(fields, withHint(selectField("Template", names, "none"), "policy, models, connectors, git rules and settings of another office (sb office template save)"))
+	}
 	m.modal = newForm("New office", fields, func(m *tuiModel, v []string) tea.Cmd {
 		bad := func(i int, s string) tea.Cmd { m.modal.err = s; m.modal.focusField(i); return nil }
 		if !hive.NameRe.MatchString(v[0]) {
@@ -414,6 +421,19 @@ func (m *tuiModel) openNewOffice() {
 		dir := expandPath(v[1], base)
 		if !isDir(dir) {
 			return bad(1, dir+" is not a folder.")
+		}
+		if len(v) > 3 && v[3] != "none" && m.c != nil {
+			notes, err := newFromTemplate(office.Session(m.c), v[0], dir, v[3])
+			if err != nil {
+				return bad(3, err.Error())
+			}
+			if len(notes) > 0 {
+				m.modal = newConfirm("Office "+v[0]+" is set up", "Left for you: "+strings.Join(notes, " · "), func(m *tuiModel) tea.Cmd {
+					return m.askOpenOffice(v[0], dir, v[2] == "y")
+				})
+				m.modal.ok = "Open it"
+				return nil
+			}
 		}
 		return m.askOpenOffice(v[0], dir, v[2] == "y")
 	})

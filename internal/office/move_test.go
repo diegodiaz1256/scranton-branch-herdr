@@ -61,3 +61,28 @@ func TestGather(t *testing.T) {
 		t.Fatal("moved again", moved, err)
 	}
 }
+
+// A new agent starts with the office's rules for new agents; one with rules
+// of its own keeps them.
+func TestSeedNewAgentGit(t *testing.T) {
+	h := reasonHive(t)
+	r := GitRule{Host: "git.example.com", Repo: "team/app", Mode: GitRead}
+	if err := SetNewAgentGit(h, []GitRule{r}); err != nil {
+		t.Fatal(err)
+	}
+	own := GitRule{Host: "git.example.com", Repo: "other/x", Mode: GitRead}
+	if err := SetGitRules(h, "pam", []GitRule{own}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"jim", "pam"} {
+		if err := seedNewAgentGit(h, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g := GitRules(h, "jim"); len(g) != 1 || g[0].Repo != "team/app" {
+		t.Fatalf("%+v", g)
+	}
+	if g := GitRules(h, "pam"); len(g) != 1 || g[0].Repo != "other/x" {
+		t.Fatalf("%+v", g)
+	}
+}

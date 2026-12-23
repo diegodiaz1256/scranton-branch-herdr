@@ -138,6 +138,32 @@ func SetGitRules(h *hive.Hive, agent string, rules []GitRule) error {
 	return SaveAccess(h, a)
 }
 
+// SetNewAgentGit sets the rules a new agent starts with.
+func SetNewAgentGit(h *hive.Hive, rules []GitRule) error {
+	defer h.Lock("access")()
+	a := LoadAccess(h)
+	a.GitNew = slices.Clone(rules)
+	h.Log(map[string]any{"kind": "git-rules-new", "count": len(rules)})
+	return SaveAccess(h, a)
+}
+
+// SetSSHHosts sets where SSH through the office signs.
+func SetSSHHosts(h *hive.Hive, hosts []string) error {
+	defer h.Lock("access")()
+	a := LoadAccess(h)
+	a.SSHHosts = slices.Clone(hosts)
+	return SaveAccess(h, a)
+}
+
+// seedNewAgentGit gives them to an agent that is hired for the first time.
+func seedNewAgentGit(h *hive.Hive, agent string) error {
+	a := LoadAccess(h)
+	if len(a.GitNew) == 0 || len(a.Git[agent]) > 0 {
+		return nil
+	}
+	return SetGitRules(h, agent, slices.Clone(a.GitNew))
+}
+
 var (
 	gitSegRe   = regexp.MustCompile(`^[A-Za-z0-9._+*@-]+$`)
 	gitRefGlob = regexp.MustCompile(`^[A-Za-z0-9._/*<>@+-]+$`)

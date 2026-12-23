@@ -62,6 +62,8 @@ type AccessSettings struct {
 	Docker   DockerSettings `json:"docker,omitempty"` // dockeraccess.go
 	// Git: each agent's git-over-SSH rules (gitssh.go), by agent name.
 	Git map[string][]GitRule `json:"git,omitempty"`
+	// GitNew: the rules a new agent starts with (<agent> in refs is its name).
+	GitNew []GitRule `json:"git_new,omitempty"`
 }
 
 func accessPath(h *hive.Hive) string    { return filepath.Join(SecretsDir(h), "access.json") }
@@ -97,6 +99,13 @@ func SaveAccess(h *hive.Hive, a AccessSettings) error {
 	}
 	if err := a.Docker.Check(); err != nil {
 		return err
+	}
+	for i, r := range a.GitNew {
+		c, err := r.Check()
+		if err != nil {
+			return fmt.Errorf("git rule of new agents: %w", err)
+		}
+		a.GitNew[i] = c
 	}
 	for ag, rs := range a.Git {
 		for i, r := range rs {
