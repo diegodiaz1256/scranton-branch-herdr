@@ -305,6 +305,10 @@ when it gave one, and how long it has waited: `l` allow, `a` always, `d`
 deny (with a note), `v` the whole request, `g` go to the agent. In a shell:
 `sb waiting` (`--json` for scripts).
 
+**While you were away.** `W` in the dashboard (Office: what happened while I
+was away, `sb away`) lists it by what needs you first: decisions, blocked,
+finished, pushes and merges, team and cost.
+
 **Until you answer.** An approval is told again after 2, 5 and 15 minutes,
 then every 15; several that are due share one notice.
 

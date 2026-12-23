@@ -305,6 +305,30 @@ office.
   *Move … to another workspace* in the agent's menu, moves the running pane:
   no restart, and what it runs goes on. **Office: gather** (`sb office
   gather`) brings every agent back to the office's workspace.
+- **While you were away.** `sb away` (`W` in the dashboard, *Office: what
+  happened while I was away*) says what the office did since your last visit:
+  the decisions that wait for you, who is blocked and why, what was finished,
+  the pushes and merges, who came and went, and the cost per agent. An hour
+  without a key or click in the dashboard is an absence; when you come back its status line says it
+  in short. `--since 3h` (or `2d`, `09:00`) counts from another moment,
+  without the cost; `--json` is for scripts. Pushes are the ones that went
+  through the office's git access, merges and pull requests the ones sb made.
+- **Office templates.** Set one office up, then start others like it:
+
+  ```sh
+  sb office template save web --git-from jim   # from this workspace's office
+  sb office template list · show web · rm web
+  sb office new shop --project ~/shop --template web
+  sb office template apply web shop            # to one that exists
+  ```
+
+  A template keeps the settings (god powers, house rules, models, caps), the
+  policy, the connectors and, with `--git-from`, an agent's git rules, which
+  every new agent then starts with (its own name takes the place of that
+  agent's in branch names). Secrets stay out: `env:` and `op://` references
+  go along, and it says which values to set again. A grant to a named agent
+  does not go along; everyone's and the orchestrator's do. The *New office*
+  form offers the templates too.
 - **Where an office opens.** By default each office opens in a clean
   workspace of its own (its own workspace again when herdr still has it and
   holds only its tabs), never in the one you are in, so shells and old tabs

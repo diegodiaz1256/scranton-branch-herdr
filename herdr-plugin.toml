@@ -87,6 +87,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "keys"]
 
 [[actions]]
+id = "away"
+title = "Office: what happened while I was away"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "away"]
+
+[[actions]]
 id = "approvals"
 title = "Office: approvals (everything that waits for you, in every open office)"
 contexts = ["workspace", "pane"]
@@ -459,6 +465,15 @@ placement = "popup"
 width = 110
 height = "70%"
 command = ["./bin/sb", "popup", "approvals"]
+
+# Office: what happened while I was away.
+[[panes]]
+id = "away"
+title = "While you were away"
+placement = "popup"
+width = 110
+height = "70%"
+command = ["./bin/sb", "popup", "away"]
 
 # Office: go to an agent (Alt+J): every agent, type to filter.
 [[panes]]

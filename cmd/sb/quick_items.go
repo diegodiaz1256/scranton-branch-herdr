@@ -304,6 +304,7 @@ func (m *tuiModel) quickOffice(target string) []qItem {
 	})
 	add("import", "Import an office…", "", func(m *tuiModel) tea.Cmd { return m.openImport() })
 	add("close", "Close office "+hive.Clean(name, 24)+"…", "", modal(func(m *tuiModel) { m.confirmCloseOffice(name); m.modal.back = nil }))
+	add("away", "What happened while I was away", "", after("away"))
 	add("apply-update", "Apply the sb update (idle agents restart resumed)", "", after("apply-update"))
 	add("open-link", "Open a file or link…", "", modal(func(m *tuiModel) { m.openLinkForm(target) }))
 	add("keys", "Keys: the Alt shortcuts", "Alt+K", modal(func(m *tuiModel) { m.modal = newText("Shortcuts", keysLines()) }))

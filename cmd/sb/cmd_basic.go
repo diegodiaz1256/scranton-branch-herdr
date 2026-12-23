@@ -31,6 +31,7 @@ func registerAll() {
 	registerQuickCmds()
 	registerQuickwinCmds() // doctor, worktrees
 	registerMoveCmds()
+	registerAwayCmds()
 	registerReviewCmds()
 }
 

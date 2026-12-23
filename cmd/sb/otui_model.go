@@ -172,7 +172,9 @@ type tuiModel struct {
 	lastClickT time.Time
 	hiresMode  bool
 	started    time.Time
-	inflight   int // approvals running
+	inflight   int       // approvals running
+	visitAt    time.Time // the last visit written (cmd_away.go)
+	touched    bool      // a key or a click since then
 	loadedOnce bool
 	again      bool   // load once more after the running one
 	project    string // the office's folder
@@ -484,31 +486,10 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	case tea.WindowSizeMsg:
 		m.w, m.ht = msg.Width, msg.Height
 	case tickMsg:
-		m.clock = time.Time(msg)
-		if m.waitingOpen() {
-			if cmd := m.loadWaiting(); m.solo {
-				return tea.Batch(cmd, tick())
-			} else {
-				return tea.Batch(cmd, m.reload(), tick())
-			}
+		if cmd := m.visited(); cmd != nil {
+			return tea.Batch(cmd, m.ticked(msg))
 		}
-		if m.solo { // one dialog: what it needs was read at the start
-			return tick()
-		}
-		if m.rd.alone { // the document is read as it is on disk; the office can wait
-			if m.clock.Second()%10 == 0 {
-				return tea.Batch(m.reload(), tick())
-			}
-			return tick()
-		}
-		if m.dash && m.self != nil && m.modal == nil && !m.busy && m.self.changed() {
-			m.reexec = true
-			return tea.Quit
-		}
-		if cmd := m.followWorkspace(); cmd != nil {
-			return tea.Batch(cmd, tick())
-		}
-		return tea.Batch(m.reload(), tick())
+		return m.ticked(msg)
 	case machineMsg:
 		m.machine = msg.items
 		if m.status == "looking again…" {
@@ -638,12 +619,49 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 			m.memErr = msg.err.Error()
 		}
 		m.clampSel()
+	case awayMsg:
+		m.awayRead(msg)
+	case visitMsg:
+		if msg.short != "" && m.modal == nil && m.status == "" {
+			m.status, m.bad = msg.short, false
+		}
 	case tea.MouseMsg:
+		m.touched = m.touched || msg.Action != tea.MouseActionMotion
 		return m.mouse(msg)
 	case tea.KeyMsg:
+		m.touched = true
 		return m.key(msg)
 	}
 	return nil
+}
+
+// ticked is one second of the clock.
+func (m *tuiModel) ticked(msg tickMsg) tea.Cmd {
+	m.clock = time.Time(msg)
+	if m.waitingOpen() {
+		if cmd := m.loadWaiting(); m.solo {
+			return tea.Batch(cmd, tick())
+		} else {
+			return tea.Batch(cmd, m.reload(), tick())
+		}
+	}
+	if m.solo { // one dialog: what it needs was read at the start
+		return tick()
+	}
+	if m.rd.alone { // the document is read as it is on disk; the office can wait
+		if m.clock.Second()%10 == 0 {
+			return tea.Batch(m.reload(), tick())
+		}
+		return tick()
+	}
+	if m.dash && m.self != nil && m.modal == nil && !m.busy && m.self.changed() {
+		m.reexec = true
+		return tea.Quit
+	}
+	if cmd := m.followWorkspace(); cmd != nil {
+		return tea.Batch(cmd, tick())
+	}
+	return tea.Batch(m.reload(), tick())
 }
 
 // setData takes a new snapshot. Each view keeps what is selected, not its
@@ -954,6 +972,8 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 		return m.approveAll()
 	case "!":
 		return m.openWaiting()
+	case "W":
+		return m.openAway()
 	case "P":
 		return m.toggleOfficePause()
 	}
@@ -1676,6 +1696,7 @@ func helpText() []string {
 		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
 		"  :                 every action, type to filter",
 		"  !                 approvals: everything that waits for you, in every open office",
+		"  W                 what happened while you were away",
 		"  a                 hire an agent",
 		"  i                 your next unread message",
 		"  N                 new conversation",
