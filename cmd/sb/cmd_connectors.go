@@ -28,6 +28,9 @@ const connectorsUsage = `usage:
   sb connectors edit <id> [--set KEY=VALUE]... [--method M]... [--host H]...
   sb connectors grant <id> <agent|*>... [--read-only|--read-write]   (a new grant is read-only)
   sb connectors revoke <id> <agent>...
+  sb connectors versions                    the package version each one runs, and the newest
+  sb connectors update <id> [VERSION] [--yes]   move to another version: tested, and back if it fails
+  sb connectors unpin <id>                  always its newest version
   sb connectors test <id> · show <id> · remove <id> · sync · log [n]
 A secret value is the value itself, env:NAME (read where the gateway runs) or
 a 1Password reference op://vault/item/field (op read when used). Missing
@@ -236,6 +239,39 @@ func connectorsCmd(h *hive.Hive, args []string, out io.Writer) error {
 		return nil
 	case "sync":
 		return syncConnectors(h)
+	case "versions":
+		return connectorVersions(h, m, out)
+	case "update", "pin":
+		yes := slices.Contains(args, "--yes")
+		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--yes" })
+		if err := need(1); err != nil {
+			return err
+		}
+		c, err := get()
+		if err != nil {
+			return err
+		}
+		v := ""
+		if len(args) > 1 {
+			v = args[1]
+		}
+		return connectorUpdate(h, args[0], c, v, yes, out)
+	case "unpin":
+		if err := need(1); err != nil {
+			return err
+		}
+		c, err := get()
+		if err != nil {
+			return err
+		}
+		if c, err = connect.Unpin(c); err != nil {
+			return err
+		}
+		if err := saveConnector(h, args[0], &c); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s runs its newest version each time it starts\n", args[0])
+		return nil
 	case "log":
 		n := 30
 		if len(args) > 0 {
@@ -358,6 +394,13 @@ func connectorDetail(h *hive.Hive, id string, c office.Connector) []string {
 	}
 	out := []string{name, "  kind:    " + c.Kind(), "  target:  " + connectorTarget(c), "  agents:  " + grantText(c),
 		"  status:  " + state + orDefaultStr(" · "+detail, "")}
+	if p, ok := connect.PackageOf(c); ok {
+		v := "its newest version, each time (sb connectors update " + id + " pins it)"
+		if p.Pinned() {
+			v = p.Version + " (u, or sb connectors update " + id + ", moves it)"
+		}
+		out = append(out, "  version: "+p.Name+" "+v)
+	}
 	if tested {
 		out = append(out, "  tested:  "+st.At.Local().Format("2006-01-02 15:04"))
 	}
@@ -552,6 +595,10 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 			return err
 		}
 	}
+	pinned := ""
+	if !edit {
+		c, pinned = pinNew(c)
+	}
 	if err := saveConnector(h, id, &c); err != nil {
 		return err
 	}
@@ -563,6 +610,9 @@ func connectorsAdd(h *hive.Hive, m map[string]office.Connector, edit bool, id st
 	fmt.Fprintf(out, "%s %s (%s, %s): %s", verb, id, c.Kind(), grantText(c), state)
 	if state != "ready" {
 		fmt.Fprintf(out, " · %s", detail)
+	}
+	if pinned != "" {
+		fmt.Fprintf(out, "\n%s", pinned)
 	}
 	if !edit && !*readWrite {
 		fmt.Fprintf(out, "\nread-only; to let an agent change things: sb connectors grant %s <agent|*> --read-write", id)

@@ -107,6 +107,8 @@ func (m *tuiModel) connKey(k string) (tea.Cmd, bool) {
 			}
 			return statusMsg{text: fmt.Sprintf("test %s %s: %s", id, mark, hive.Clean(s.Msg, 200)), reload: true}
 		}), true
+	case "u":
+		return m.checkConnVersion(id, c), true
 	case "d", "-", "delete":
 		m.removeConnector(id)
 	default:
@@ -311,6 +313,7 @@ func (m *tuiModel) openPresetForm(p connect.PresetDef) {
 		}
 		m.connCat = false
 		return m.run(func() statusMsg {
+			c, _ := pinNew(c)
 			if err := saveConnector(m.h, id, &c); err != nil {
 				return failed("connector: " + err.Error())
 			}
@@ -566,7 +569,7 @@ func (m *tuiModel) viewConns(x0, y0, w, h int) []string {
 			}
 		} else {
 			btns = append(btns, btnSpec{"e", "Edit", "cbtn:e", false}, btnSpec{"g", "Grants", "cbtn:g", false},
-				btnSpec{"t", "Test", "cbtn:t", false}, btnSpec{"d", "Remove", "cbtn:d", false})
+				btnSpec{"t", "Test", "cbtn:t", false}, btnSpec{"u", "Version", "cbtn:u", false}, btnSpec{"d", "Remove", "cbtn:d", false})
 			body = append(body, stFaint.Render("  "+fit("ID", 18)+fit("KIND", 7)+fit("STATE", 16)+fit("AGENTS", 18)+"TARGET"))
 		}
 		btns = append(btns, btnSpec{"v", "Catalog", "cbtn:v", false})

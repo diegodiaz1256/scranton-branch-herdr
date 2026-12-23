@@ -44,6 +44,9 @@ type PresetDef struct {
 	// that starts but cannot reach its API (a token refused, a CA not
 	// trusted) does not pass.
 	Probe *ProbeDef
+	// More: what the server keeps out of its first tool list and what
+	// opens it, for agents (<id> is the connector's).
+	More string
 	// REST
 	BaseURL    string
 	Auth       string
@@ -103,7 +106,10 @@ var Catalog = []PresetDef{
 				Help: "User settings → Access tokens: scope api (read_api for read only)."},
 			{Key: "GITLAB_API_URL", Label: "API URL", Default: "https://gitlab.com/api/v4", Help: "Your instance's /api/v4 when self-hosted."},
 			{Key: "GITLAB_PERMISSION_MODE", Label: "Permission mode (optional)", Optional: true, Placeholder: "modify",
-				Help: "readonly: reads only; modify: creates and edits, never deletes; full (default): everything."}},
+				Help: "readonly: reads only; modify: creates and edits, never deletes; full (default): everything."},
+			{Key: "GITLAB_TOOLSETS", Label: "Tool sets (optional)", Optional: true, Placeholder: "core,pipelines,milestones,wiki",
+				Help: "What it lists from the start; empty: the core set, and discover_tools opens the others for a session."}},
+		More:     "it lists only its core tools at first; pipelines, milestones, wiki and others exist: its discover_tools lists them and opens one for your session. To have them always, the human runs sb connectors edit <id> --set GITLAB_TOOLSETS=core,pipelines",
 		Probe:    &ProbeDef{URL: "{GITLAB_API_URL}/user", Headers: map[string]string{"PRIVATE-TOKEN": "{GITLAB_PERSONAL_ACCESS_TOKEN}"}},
 		Examples: []string{"List the open issues in <group>/<project> labelled bug.", "Open a merge request from this branch to main."}},
 	{ID: "bitbucket", Name: "Bitbucket (self-hosted)", Desc: "Pull requests, reviews, branches, files and code search on your own Bitbucket Data Center or Server (not bitbucket.org). Needs Node 22 or later.", Transport: "stdio",

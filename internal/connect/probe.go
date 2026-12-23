@@ -95,9 +95,9 @@ func test(h *hive.Hive, id string, timeout time.Duration) Status {
 	case "rest":
 		st = testRest(c, res)
 	case "http":
-		st = testRemote(c, res, timeout)
+		st = testRemote(h, id, c, res, timeout)
 	default:
-		st = testStdio(h, c, res, timeout)
+		st = testStdio(h, id, c, res, timeout)
 		if st.OK {
 			st = withAPIProbe(h, c, res, st, timeout)
 		}
@@ -139,7 +139,7 @@ const initMsg = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protoc
 const initedMsg = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
 const listMsg = `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
 
-func testStdio(h *hive.Hive, c office.Connector, res *Resolved, timeout time.Duration) Status {
+func testStdio(h *hive.Hive, id string, c office.Connector, res *Resolved, timeout time.Duration) Status {
 	cwd, _ := os.Getwd()
 	cmd := exec.Command(c.Command, SubstCwd(c.Args, cwd)...)
 	cmd.Env = ServerEnv(h, c, res)
@@ -177,6 +177,7 @@ func testStdio(h *hive.Hive, c office.Connector, res *Resolved, timeout time.Dur
 		if n < 0 {
 			return Status{Msg: names}
 		}
+		saveSeen(h, id, seenFrom(orStr(c.Preset, id), b))
 		return Status{OK: true, Msg: fmt.Sprintf("%d tool(s): %s", n, names)}
 	case <-time.After(timeout):
 		return Status{Msg: fmt.Sprintf("no answer in %s (first start of npx/uvx downloads it: try again) %s", timeout, lastLines(stderr.String()))}
@@ -191,7 +192,7 @@ func lastLines(s string) string {
 	return strings.Join(l, " | ")
 }
 
-func testRemote(c office.Connector, res *Resolved, timeout time.Duration) Status {
+func testRemote(h *hive.Hive, id string, c office.Connector, res *Resolved, timeout time.Duration) Status {
 	s := &remote{url: c.URL, headers: res.Headers, client: &http.Client{Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	r := s.forward(c.URL, []byte(initMsg), json.RawMessage("1"), true)
@@ -199,10 +200,12 @@ func testRemote(c office.Connector, res *Resolved, timeout time.Duration) Status
 		return Status{Msg: msg}
 	}
 	s.forward(c.URL, []byte(initedMsg), nil, false)
-	n, names := toolNames(s.forward(c.URL, []byte(listMsg), json.RawMessage("2"), true))
+	list := s.forward(c.URL, []byte(listMsg), json.RawMessage("2"), true)
+	n, names := toolNames(list)
 	if n < 0 {
 		return Status{Msg: names}
 	}
+	saveSeen(h, id, seenFrom(orStr(c.Preset, id), list))
 	return Status{OK: true, Msg: fmt.Sprintf("%d tool(s): %s", n, names)}
 }
 

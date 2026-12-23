@@ -43,7 +43,7 @@ const maxRunnerOutput = 200 << 10
 
 // RunnerRequest is what an agent's runner tool sends.
 type RunnerRequest struct {
-	Op          string   `json:"op"` // list | run | propose
+	Op          string   `json:"op"` // list | run | propose | connectors
 	Name        string   `json:"name,omitempty"`
 	Command     string   `json:"command,omitempty"`
 	Secrets     []string `json:"secrets,omitempty"`
@@ -367,6 +367,8 @@ func (g *Gateway) serveRunners(agent string, in *bufio.Reader, out io.Writer) {
 		text = RunnerList(g.H, agent)
 	case "run":
 		text, err = RunnerRun(g.H, agent, req.Name)
+	case "connectors": // seen.go
+		text, err = ConnectorTools(g.H, agent)
 	case "propose":
 		text, err = RunnerPropose(g.H, agent, req)
 	default:

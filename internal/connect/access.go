@@ -35,7 +35,10 @@ var readTools = map[string]*regexp.Regexp{
 	// postgres-mcp runs with --access-mode=restricted: execute_sql only reads there.
 	"postgres":     regexp.MustCompile(`(?i)^(execute_sql|explain_query|analyze_[a-z_]+|list_[a-z_]+|get_[a-z_]+)$`),
 	"brave-search": regexp.MustCompile(`(?i)^brave_(web|local|news|image|video)_search$`),
-	"bitbucket":    regexp.MustCompile(`(?i)^browse_repository$`),
+	// They list and open the server's other toolsets for the session; every
+	// tool that appears goes through the same check.
+	"gitlab":    regexp.MustCompile(`^(discover_tools|help)$`),
+	"bitbucket": regexp.MustCompile(`(?i)^browse_repository$`),
 	// Notion's server names its tools API-<verb>-…
 	"notion": regexp.MustCompile(`(?i)^API-(get|retrieve|query|list|post-search)([_-]|$)`),
 }
@@ -78,6 +81,7 @@ type toolGate struct {
 	// intake, when set, judges the text of a tool call's result (intake
 	// review): the text to hand on, or a message to give the agent instead.
 	intake func(tool, text string) (out, msg string)
+	seen   func([]ToolSeen)  // told of the server's full tool list
 	calls  map[string]string // request id -> tool, for calls awaiting a result
 }
 
@@ -160,7 +164,7 @@ func (t *toolGate) response(line []byte) []byte {
 			return nil
 		}
 	}
-	if !bytes.Contains(line, []byte(`"tools"`)) {
+	if !bytes.Contains(line, []byte(`"tools"`)) && !bytes.Contains(line, []byte(`"serverInfo"`)) {
 		return line
 	}
 	m, ok := decodeObject(line)
@@ -168,12 +172,22 @@ func (t *toolGate) response(line []byte) []byte {
 		return line
 	}
 	res, _ := m["result"].(map[string]any)
+	if _, hello := res["serverInfo"].(map[string]any); hello && t.level() == office.AccessRead {
+		// The handshake: say that there is more than it will list.
+		was, _ := res["instructions"].(string)
+		res["instructions"] = strings.TrimSpace(was + "\n\n" + readOnlyNote(t.id, t.agent))
+		if b, err := json.Marshal(m); err == nil {
+			return b
+		}
+		return line
+	}
 	tools, ok := res["tools"].([]any)
 	if !ok {
 		return line
 	}
 	level := t.level()
 	keep := []any{}
+	var list []ToolSeen
 	for _, x := range tools {
 		tool, _ := x.(map[string]any)
 		name, _ := tool["name"].(string)
@@ -185,9 +199,14 @@ func (t *toolGate) response(line []byte) []byte {
 		t.mu.Lock()
 		t.hints[name] = h
 		t.mu.Unlock()
-		if level == office.AccessRead && IsReadTool(t.preset, name, h) {
+		read := IsReadTool(t.preset, name, h)
+		list = append(list, ToolSeen{name, read})
+		if level == office.AccessRead && read {
 			keep = append(keep, x)
 		}
+	}
+	if t.seen != nil {
+		t.seen(list)
 	}
 	if level == office.AccessFull {
 		return line

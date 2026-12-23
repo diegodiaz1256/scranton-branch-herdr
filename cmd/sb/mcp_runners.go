@@ -64,6 +64,11 @@ func runnerTools(h *hive.Hive, self string) []mcp.Tool {
 			Handler: func(a map[string]any) (string, error) {
 				return runnerCall(h, self, connect.RunnerRequest{Op: "list"})
 			}},
+		{Name: "connector_tools", Description: "What the office's connectors (GitHub, GitLab, Jira, REST APIs…) can do and you do not see: tools hidden by a read-only grant, connectors not given to you, toolsets a server keeps closed, and what the human runs to open each. Call it before saying that an integration cannot do something, and before a workaround.",
+			InputSchema: mcp.Obj(nil, map[string]any{}),
+			Handler: func(a map[string]any) (string, error) {
+				return runnerCall(h, self, connect.RunnerRequest{Op: "connectors"})
+			}},
 		{Name: "runner_run", Description: "Run a runner by name, in your folder, with its secrets set. You get its exit code and output, every secret masked as ***. You cannot change its command or add arguments. The human may be asked to approve it first (especially after you changed files).",
 			InputSchema: mcp.Obj([]string{"name"}, map[string]any{"name": mcp.Str("the runner's name (runner_list)")}),
 			Ask: func(a map[string]any) (string, error) {

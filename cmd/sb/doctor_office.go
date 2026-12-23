@@ -88,6 +88,20 @@ func doctorOffice(e doctorEnv, h *hive.Hive, add func(name, level, detail, fix s
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
+		if p, ok := connect.PackageOf(conns[id]); ok && !p.Pinned() {
+			c := conns[id]
+			add("version "+id+" "+name, docInfo, "runs the newest "+p.Name+" each time it starts", "sb connectors update "+id+"   (pins the version)")
+			repair(func() (string, error) {
+				v, err := latestVersion(p, 30*time.Second)
+				if err != nil {
+					return "", err
+				}
+				if c, err = connect.WithVersion(c, v); err != nil {
+					return "", err
+				}
+				return "pinned to " + v, saveConnector(h, id, &c)
+			})
+		}
 		st, ok := tested[id]
 		switch word, why := connect.State(conns[id], st, ok); word {
 		case "failing":

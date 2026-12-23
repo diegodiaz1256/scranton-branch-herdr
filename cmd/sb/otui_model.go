@@ -515,6 +515,8 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 			m.status = "up to date"
 		}
 		m.clampSel()
+	case connVersionMsg:
+		m.connVersion(msg)
 	case staleMsg:
 		m.updateLoaded(msg)
 	case docDiffMsg:

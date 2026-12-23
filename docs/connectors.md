@@ -21,6 +21,7 @@ sb connectors add api --rest https://api.example.com/v1 --token op://Dev/api/key
 sb connectors add my --secret API_KEY=... --env REGION=eu -- npx -y some-mcp-server
 sb connectors grant gh pam · revoke gh jim · edit gh --set KEY=VALUE
 sb connectors grant gh pam --read-only         # pam may look, not change (--read-write undoes it)
+sb connectors versions · update gh             # the package version each one runs
 sb connectors test gh · show gh · list · log · remove gh
 ```
 
@@ -57,6 +58,24 @@ sb connectors test gh · show gh · list · log · remove gh
   level. A keyless
   stdio server runs inside the agent's own sandbox, so there the filter
   steers the agent rather than fencing it.
+- **Tools an agent does not see.** Every agent has `connector_tools`: per
+  connector of the office, what a read-only grant hides (by name), which
+  connectors exist and are not given to it, and toolsets the server itself
+  keeps closed (GitLab lists its core tools only; its `discover_tools` opens
+  the others for a session, `GITLAB_TOOLSETS` for good), each with the command
+  you would run. A server behind a read-only grant also says so when it
+  starts. The names come from the last list the server gave (a session, or
+  `sb connectors test`).
+- **Pinned versions.** A connector that runs an npm or PyPI package (`npx`,
+  `uvx`) is pinned to the newest version of the day it is added; without that,
+  each start would run whatever was published last, with your key. `sb
+  connectors versions` shows what each one runs and what is newer. `sb
+  connectors update <id> [VERSION]` (`u` in the dashboard) says from what to
+  what and whether it is a big step, asks, tests the new one and goes back if
+  it fails. `sb connectors unpin <id>` follows the newest again. Connectors
+  added before this are not pinned: `sb doctor` lists them and `sb doctor
+  --fix` pins them. The version is looked up with your `npm` (its registry) or
+  on pypi.org; nothing is installed for that.
 - **REST broker.** REST connectors reach the agents as one MCP server,
   `sb-integrations`: `integration_list` and
   `integration_request(integration, method, path, body, headers)`. sb adds

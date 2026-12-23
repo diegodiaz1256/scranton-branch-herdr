@@ -166,7 +166,11 @@ func (g *Gateway) handle(conn net.Conn) {
 	}
 	if !ok || !c.Allowed(agent) || c.Kind() == "rest" {
 		g.log(map[string]any{"agent": agent, "connector": hi.Connector, "allowed": false, "why": "not granted"})
-		refuse(fmt.Sprintf("connector %q is not granted to %s", hi.Connector, agent))
+		why := fmt.Sprintf("connector %q is not granted to %s", hi.Connector, agent)
+		if ok && c.Kind() != "rest" {
+			why += ": ask the human (" + grantCmd(hi.Connector, agent, "[--read-only|--read-write]") + ")"
+		}
+		refuse(why)
 		return
 	}
 	res, err := ResolveAll(c)
@@ -189,6 +193,7 @@ func (g *Gateway) handle(conn net.Conn) {
 	writeLine(conn, map[string]any{"ok": true})
 	gate := newToolGate(hi.Connector, agent, c, liveLevel(g.H, agent, hi.Connector))
 	gate.granted = granted
+	gate.seen = func(l []ToolSeen) { saveSeen(g.H, hi.Connector, l) }
 	// Intake review: a rule `from connector` holds a tool result for the
 	// human (opt-in by rule; without a policy it passes).
 	gate.intake = func(tool, text string) (string, string) {
