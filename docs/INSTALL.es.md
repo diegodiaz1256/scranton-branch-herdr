@@ -552,20 +552,29 @@ interruptor *Own worktree* del formulario) trabaja en su propia rama
 `sb/kim/work`. Como corre en un sandbox, no puede fusionar ni hacer push:
 eso lo haces tú.
 
-En el panel, la vista **Changes** (`C`) muestra cada agente con worktree:
-commits por delante y por detrás de su base, líneas, archivos, lo que aún no
-ha confirmado, la petición de merge de god, el estado de CI de su pull
-request y los conflictos con otros agentes. Enter abre sus archivos y otra
+En el panel, la vista **Changes** (`C`) muestra cada repositorio de la oficina
+y, debajo, sus ramas: la de cada checkout con los agentes que trabajan en él
+(no hace falta worktree de sb), las de los worktrees, las enviadas por el
+acceso git de la oficina, las usadas hace poco y las que tienen un merge
+request abierto. De cada una: commits por delante y por detrás de su base,
+líneas, archivos, lo que falta por confirmar o por enviar, la petición de merge
+de god, los conflictos con otros agentes y su pull request o merge request
+(pipeline, aprobaciones, hilos abiertos y qué lo bloquea), lo abriera quien lo
+abriera. Al final, qué agentes no salen y por qué. GitHub se lee con `gh`;
+GitLab con `glab` o con el token de un conector GitLab. Hace falta tener sesión
+en tu host (`glab auth login --hostname H`): a otros hosts no se pregunta. Se
+leen cada minuto con la vista abierta, o con `r`; `o` abre el elegido en el
+navegador. Enter abre sus archivos y otra
 vez Enter el diff (lado a lado con 140 columnas o más; `s` cambia). En el
 diff: ↑↓ se mueven, espacio marca un rango, `c` escribe un comentario y `R`
 envía todos los comentarios al agente en un solo mensaje (archivo:línea, las
 líneas citadas y tu comentario), o como nota en su turno si está trabajando.
-`m` fusiona, `p` abre un pull request, `t` solo prueba el resultado, `X`
+`m` fusiona, `p` abre un pull request o merge request, `t` solo prueba el resultado, `X`
 rechaza la petición de god, `u` repite la preparación del worktree y `K`
 muestra los checkpoints de cada turno.
 
 ```sh
-sb merge kim --squash --test "go test ./..."   # o --rebase, o --pr (gh)
+sb merge kim --squash --test "go test ./..."   # o --rebase, o --pr (gh o glab)
 sb merge kim --test mis-tests --cleanup        # un runner por su nombre; luego borra worktree y rama
 sb merge kim --ask-description                 # pide a kim que escriba PR.md en su carpeta
 sb merge requests | reject kim | overlaps | pr-checks kim
@@ -574,8 +583,8 @@ sb merge requests | reject kim | overlaps | pr-checks kim
 El merge se prueba primero en un worktree temporal: si hay conflictos se
 listan y no se mueve nada; si no, se ejecutan los tests ahí y, si fallan,
 se detiene (salvo `--force`). Solo entonces avanza la base (fast-forward).
-Con `--pr` se hace push de la rama y `gh pr create`; sb consulta
-`gh pr checks` cada minuto. Tras un merge, las tarjetas de esa rama quedan
+Con `--pr` se hace push de la rama y se abre el pull request con `gh`, o el
+merge request en GitLab con `glab` o el conector. Tras un merge, las tarjetas de esa rama quedan
 hechas y god recibe el aviso. god solo puede *pedir* un merge
 (`merge_request`); lo apruebas tú en Changes.
 

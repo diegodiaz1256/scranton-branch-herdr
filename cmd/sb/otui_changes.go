@@ -1,15 +1,18 @@
 package main
 
-// Office TUI: the Changes view. Every agent with a worktree: its branch
-// against the base (commits ahead and behind, lines, files, what is not
-// committed). Enter opens its files, Enter again a file's diff (side by
+// Office TUI: the Changes view. Every repository of the office: the branch
+// of each checkout and who works there, the agents' worktrees, the branches
+// pushed, each against its base (commits ahead and behind, lines, files,
+// what is not committed) and with its merge request. Enter opens its files, Enter again a file's diff (side by
 // side when the screen is wide). In the diff the human marks lines, writes
 // comments, and sends them all to the agent as one message (a note mid-turn
 // when it is working).
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -32,7 +35,7 @@ const (
 // changesView is the view's own state.
 type changesView struct {
 	level   int
-	agent   string // the agent whose files or diff are open
+	agent   string // the row whose files or diff are open (BranchStatus.Key)
 	file    int    // the selected file (level files)
 	path    string // the file whose diff is open
 	diff    []office.DiffFile
@@ -43,7 +46,7 @@ type changesView struct {
 	mark    int // the other end of a marked range (-1: none)
 	top     int
 	split   int // 0 auto, 1 side by side, 2 unified
-	// comments waiting to be sent, by agent
+	// comments waiting to be sent, by row (its Key: the agent of a worktree)
 	comments map[string][]office.LineComment
 	lastTest string // the last test asked for (merge, PR, test forms)
 }
@@ -90,7 +93,7 @@ func (m *tuiModel) changesMsg(msg tea.Msg) bool {
 func (m *tuiModel) selChange() *office.BranchStatus {
 	if m.ch.level != chAgents && m.ch.agent != "" {
 		for i := range m.d.Rev.Changes {
-			if m.d.Rev.Changes[i].Agent == m.ch.agent {
+			if m.d.Rev.Changes[i].Key() == m.ch.agent {
 				return &m.d.Rev.Changes[i]
 			}
 		}
@@ -174,13 +177,20 @@ func (cv *changesView) buildRows(split bool) {
 }
 
 // openDiff reads a file's diff.
-func (m *tuiModel) openDiff(agent, path string) tea.Cmd {
+func (m *tuiModel) openDiff(s office.BranchStatus, path string) tea.Cmd {
+	agent := s.Key()
 	m.ch.level, m.ch.agent, m.ch.path = chDiff, agent, path
 	m.ch.loading, m.ch.diff, m.ch.rows, m.ch.diffErr = true, nil, nil, ""
 	m.ch.cursor, m.ch.top, m.ch.mark = 0, 0, -1
 	h := m.h
 	return func() tea.Msg {
-		txt, err := office.FileDiff(h, agent, "", path)
+		var txt string
+		var err error
+		if s.Kind == "" {
+			txt, err = office.FileDiff(h, agent, "", path) // as it is now
+		} else {
+			txt, err = office.RowDiff(s, path)
+		}
 		return diffMsg{agent: agent, path: path, files: office.ParseDiff(txt), err: err}
 	}
 }
@@ -273,7 +283,12 @@ func (m *tuiModel) openComment() {
 		m.status = "pick a line of the diff (space marks a range)"
 		return
 	}
-	agent := m.ch.agent
+	row := m.selChange()
+	if row == nil || row.Agent == "" {
+		m.status = "no agent works on this branch: nobody to send a comment to"
+		return
+	}
+	key, agent := m.ch.agent, row.Agent
 	m.modal = newForm("Comment on "+hive.Clean(c.Where(), 80), []field{areaField("Comment", "", "what the agent should change here")}, func(m *tuiModel, v []string) tea.Cmd {
 		if strings.TrimSpace(v[0]) == "" {
 			m.modal.err = "Write the comment."
@@ -283,18 +298,23 @@ func (m *tuiModel) openComment() {
 		if m.ch.comments == nil {
 			m.ch.comments = map[string][]office.LineComment{}
 		}
-		m.ch.comments[agent] = append(m.ch.comments[agent], *c)
+		m.ch.comments[key] = append(m.ch.comments[key], *c)
 		m.ch.mark = -1
 		m.modal = nil
-		m.status = fmt.Sprintf("%d comment(s) for %s waiting: R sends them", len(m.ch.comments[agent]), agent)
+		m.status = fmt.Sprintf("%d comment(s) for %s waiting: R sends them", len(m.ch.comments[key]), agent)
 		return nil
 	})
 	m.modal.ok = "Add"
 }
 
-// sendComments: R, every waiting comment to the agent at once.
-func (m *tuiModel) sendComments(agent string) tea.Cmd {
-	cs := m.ch.comments[agent]
+// sendComments: R, every comment waiting on a row to its agent at once.
+func (m *tuiModel) sendComments(s *office.BranchStatus) tea.Cmd {
+	if s == nil || s.Agent == "" {
+		m.status = "no agent works on this branch"
+		return nil
+	}
+	key, agent := s.Key(), s.Agent
+	cs := m.ch.comments[key]
 	if len(cs) == 0 {
 		m.status = "no comments waiting for " + agent + ": c comments the line under the cursor"
 		return nil
@@ -304,13 +324,13 @@ func (m *tuiModel) sendComments(agent string) tea.Cmd {
 		st := rowState(*r)
 		busy = st == "working" || st == "thinking" || st == "starting"
 	}
-	branch := m.d.Branches[agent]
+	branch := s.Branch
 	if branch == "" {
 		branch = "your branch"
 	}
 	c, h := m.c, m.h
 	m.modal = newConfirm("Send review", fmt.Sprintf("Send %d comment(s) to %s as one message%s?", len(cs), agent, map[bool]string{true: " (a note into its current turn when short enough)", false: ""}[busy]), func(m *tuiModel) tea.Cmd {
-		delete(m.ch.comments, agent)
+		delete(m.ch.comments, key)
 		return m.run(func() statusMsg {
 			txt, err := sendReview(c, h, agent, branch, cs, busy)
 			if err != nil {
@@ -351,19 +371,27 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 		switch k {
 		case "enter", "right", "l":
 			if s == nil {
-				m.status = "no agent works in a worktree: hire one with the worktree option"
+				m.status = "no repository to show"
 				return nil, true
 			}
 			if s.Err != "" {
-				m.status = s.Agent + ": " + s.Err
+				m.status = rowName(*s) + ": " + s.Err
 				return nil, true
 			}
-			m.ch.level, m.ch.agent, m.ch.file = chFiles, s.Agent, 0
+			if s.Head == "" {
+				m.status = s.Branch + " is only on the remote: git fetch brings it here"
+				return nil, true
+			}
+			m.ch.level, m.ch.agent, m.ch.file = chFiles, s.Key(), 0
 			return nil, true
 		case "R":
 			if s != nil {
-				return m.sendComments(s.Agent), true
+				return m.sendComments(s), true
 			}
+		case "r":
+			mrAt.Store(0)
+			m.status = "reading the branches and merge requests…"
+			return m.reload(), true
 		}
 		if s != nil {
 			if cmd, ok := m.changesAction(k, *s); ok {
@@ -375,14 +403,14 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 		switch k {
 		case "enter", "right", "l":
 			if i := m.ch.file; i < len(fs) {
-				return m.openDiff(m.ch.agent, fs[i].Path), true
+				return m.openDiff(*m.selChange(), fs[i].Path), true
 			}
 			return nil, true
 		case "left", "h":
 			m.changesBack()
 			return nil, true
 		case "R":
-			return m.sendComments(m.ch.agent), true
+			return m.sendComments(m.selChange()), true
 		}
 		if s := m.selChange(); s != nil {
 			if cmd, ok := m.changesAction(k, *s); ok {
@@ -409,7 +437,7 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 			}
 			m.ch.buildRows(m.splitOn())
 		case "R":
-			return m.sendComments(m.ch.agent), true
+			return m.sendComments(m.selChange()), true
 		case "n", "N":
 			fs := m.changeFiles()
 			for i, f := range fs {
@@ -417,12 +445,14 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 					j := i + map[string]int{"n": 1, "N": -1}[k]
 					if j >= 0 && j < len(fs) {
 						m.ch.file = j
-						return m.openDiff(m.ch.agent, fs[j].Path), true
+						return m.openDiff(*m.selChange(), fs[j].Path), true
 					}
 				}
 			}
 		case "r":
-			return m.openDiff(m.ch.agent, m.ch.path), true
+			if s := m.selChange(); s != nil {
+				return m.openDiff(*s, m.ch.path), true
+			}
 		case "]", "[":
 			d := map[string]int{"]": 1, "[": -1}[k]
 			for i := m.ch.cursor + d; i >= 0 && i < len(m.ch.rows); i += d {
@@ -442,6 +472,18 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 // changesAction: the per-agent actions of the view (merge, PR, tests,
 // checkpoints, setup) by key; false: not one.
 func (m *tuiModel) changesAction(k string, s office.BranchStatus) (tea.Cmd, bool) {
+	if k == "o" {
+		if s.MR == nil || !strings.HasPrefix(s.MR.URL, "https://") {
+			m.status = "no merge request to open for " + orDefaultStr(s.Branch, "this row")
+			return nil, true
+		}
+		m.status = openSystem(s.MR.URL)
+		return nil, true
+	}
+	if s.Kind != "" && slices.Contains([]string{"m", "p", "u", "K", "t", "X"}, k) {
+		m.status = "only for an agent's own sb worktree: this branch is " + map[string]string{office.KindCheckout: "in a checkout of yours", office.KindBranch: "not checked out"}[s.Kind]
+		return nil, true
+	}
 	switch k {
 	case "m":
 		m.mergeForm(s, "")
@@ -503,7 +545,7 @@ func (m *tuiModel) mergeForm(s office.BranchStatus, kind string) {
 	var fields []field
 	switch kind {
 	case office.MergePR:
-		title = "Pull request for " + hive.Clean(s.Agent, 32)
+		title = "Pull or merge request for " + hive.Clean(s.Agent, 32)
 		fields = []field{textField("Base", s.Base, "the branch the PR targets"), textField("Test", m.ch.lastTest, "a runner name or a shell command, run on the merged result first (empty: none)"),
 			toggleField("Ask for PR.md", false, "ask the agent to write its description first, instead of opening the PR now")}
 	case "test":
@@ -599,28 +641,39 @@ func (m *tuiModel) changesBindings() []key.Binding {
 	case chDiff:
 		return []key.Binding{kb("↑↓", "line"), kb("space", "mark range"), kb("c", "comment"), kb("R", "send review"), kb("s", "split/unified"), kb("n N", "next/prev file"), kb("[ ]", "hunk"), kb("←", "back")}
 	}
-	return append([]key.Binding{kb("⏎", "files"), kb("R", "send review")}, m.changesActionKeys()...)
+	return append([]key.Binding{kb("⏎", "files"), kb("R", "send review"), kb("r", "refresh")}, m.changesActionKeys()...)
 }
 
 // changesActionKeys: the per-agent actions' keys (changesAction).
 func (m *tuiModel) changesActionKeys() []key.Binding {
-	return []key.Binding{kb("m", "merge"), kb("p", "pull request"), kb("t", "test merged"), kb("X", "decline request"), kb("u", "rerun setup"), kb("K", "checkpoints")}
+	return []key.Binding{kb("m", "merge"), kb("p", "open PR/MR"), kb("o", "PR/MR in browser"), kb("t", "test merged"), kb("X", "decline request"), kb("u", "rerun setup"), kb("K", "checkpoints")}
 }
 
 // reviewData is what the Changes view shows.
 type reviewData struct {
-	Changes  []office.BranchStatus
+	Changes  []office.BranchStatus          // every row, the repositories one after another
+	Repos    []office.RepoGroup             // their headings (Changes[i].Group is the Key)
+	Unlisted []string                       // agents and projects in no repository, and why
+	Read     bool                           // the repositories were read (a moment after the view opens)
 	Requests []office.MergeRequest          // the orchestrator's merge requests
-	PRs      map[string]*office.PRRecord    // the agents' pull requests and their checks
+	PRs      map[string]*office.PRRecord    // the pull requests sb opened, until their forge is read
 	Overlaps []office.Overlap               // files two agents both changed, and their conflicts
 	Ckpts    map[string][]office.Checkpoint // the agents' turn checkpoints, newest first
 }
 
-// prPolling: a gh call for the pull requests' checks is under way.
+// The merge requests, read from their forges in the background while the
+// view is open (every mrEvery, or r).
 var (
-	prPolling  atomic.Bool
-	prPolledAt atomic.Int64
+	mrReading atomic.Bool
+	mrAt      atomic.Int64
+	lastMRs   atomic.Pointer[mrSnap]
 )
+
+// mrSnap is what the forges last said, of one office.
+type mrSnap struct {
+	root string
+	sets map[string]office.MRSet // by RepoGroup.Key
+}
 
 // overlapAt, overlapRunning, lastOverlaps: the overlap check (every
 // overlapEvery, in the background; it mails god of a new conflict).
@@ -639,22 +692,65 @@ type overlapSnap struct {
 // overlapEvery: how often the agents' branches are compared.
 const overlapEvery = 60 * time.Second
 
-// prEvery: how often the pull requests' checks are read (gh).
-const prEvery = 60 * time.Second
+// mrEvery: how often the forges are asked for the merge requests.
+const mrEvery = 60 * time.Second
 
-// loadChanges reads every agent branch while the view is open (every
-// changesEvery), the merge requests and pull requests always (the badge,
-// the agent rows); gh polls the checks in the background.
+// readMRs asks the forges for the merge requests of these repositories.
+func readMRs(h *hive.Hive, gs []office.RepoGroup) {
+	sets := map[string]office.MRSet{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, g := range gs {
+		wg.Go(func() {
+			s := office.FetchMRs(h, g)
+			mu.Lock()
+			defer mu.Unlock()
+			sets[g.Key] = s
+		})
+	}
+	wg.Wait()
+	if old := lastMRs.Load(); old != nil && old.root == h.Root {
+		for k, s := range sets { // a failed read keeps what was known, and says so
+			if o := old.sets[k]; s.Err != "" && len(s.By) == 0 {
+				s.By = o.By
+				sets[k] = s
+			}
+		}
+	}
+	lastMRs.Store(&mrSnap{root: h.Root, sets: sets})
+}
+
+// loadChanges reads the office's repositories while the view is open (every
+// changesEvery), the merge requests waiting always (the badge); the forges
+// are asked in the background.
 func (l *loader) loadChanges(d *tuiData) {
-	if l.changes.Load() && time.Since(l.changesAt) >= changesEvery {
+	if l.changes.Load() && (time.Since(l.changesAt) >= changesEvery || mrAt.Load() == 0) {
+		var sets map[string]office.MRSet
+		if p := lastMRs.Load(); p != nil && p.root == l.h.Root {
+			sets = p.sets
+		}
+		rs := office.ReadRepos(l.h, sets)
 		var list []office.BranchStatus
 		ck := map[string][]office.Checkpoint{}
-		for _, n := range office.AgentBranches(l.h) {
-			list = append(list, office.BranchStatusOf(l.h, n, ""))
-			ck[n] = office.Checkpoints(l.h, n)
+		for _, g := range rs.Groups {
+			for _, s := range g.Rows {
+				list = append(list, s)
+				if s.Kind == "" {
+					ck[s.Agent] = office.Checkpoints(l.h, s.Agent)
+				}
+			}
 		}
-		l.last.Rev.Changes, l.last.Rev.Ckpts, l.changesAt = list, ck, time.Now()
+		l.last.Rev.Changes, l.last.Rev.Ckpts, l.last.Rev.Repos, l.last.Rev.Unlisted, l.last.Rev.Read, l.changesAt = list, ck, rs.Groups, rs.Unlisted, true, time.Now()
+		if (sets == nil || time.Since(time.Unix(mrAt.Load(), 0)) >= mrEvery) && mrReading.CompareAndSwap(false, true) {
+			mrAt.Store(time.Now().Unix())
+			h := l.h
+			go func() {
+				defer mrReading.Store(false)
+				readMRs(h, rs.Groups)
+			}()
+		}
 	}
+	d.Rev.Repos, d.Rev.Unlisted, d.Rev.Read = l.last.Rev.Repos, l.last.Rev.Unlisted, l.last.Rev.Read
 	d.Rev.Changes = l.last.Rev.Changes
 	d.Rev.Ckpts = l.last.Rev.Ckpts
 	if agents := office.AgentBranches(l.h); len(agents) > 1 && time.Since(time.Unix(overlapAt.Load(), 0)) >= overlapEvery && overlapRunning.CompareAndSwap(false, true) {
@@ -671,22 +767,10 @@ func (l *loader) loadChanges(d *tuiData) {
 	}
 	d.Rev.Requests = office.MergeRequests(l.h)
 	d.Rev.PRs = map[string]*office.PRRecord{}
-	var open []string
 	for _, n := range office.AgentBranches(l.h) {
 		if p := office.LoadPR(l.h, n); p != nil {
 			d.Rev.PRs[n] = p
-			open = append(open, n)
 		}
-	}
-	if len(open) > 0 && time.Since(time.Unix(prPolledAt.Load(), 0)) >= prEvery && office.GhBin() != "" && prPolling.CompareAndSwap(false, true) {
-		prPolledAt.Store(time.Now().Unix())
-		h := l.h
-		go func() {
-			defer prPolling.Store(false)
-			for _, n := range open {
-				office.PollPR(h, n)
-			}
-		}()
 	}
 }
 
@@ -699,65 +783,182 @@ func (m *tuiModel) viewChanges(x0, y0, w, h int) []string {
 	}
 	cw := w - 4
 	list := m.d.Rev.Changes
-	body := []string{stDim.Render(clip("Each agent with a worktree: its branch against the base it was cut from. ⏎ its files and diffs.", cw)), ""}
+	body := []string{stDim.Render(clip("Every repository of the office: its branches against their base, who works on them, their merge requests. ⏎ files and diffs.", cw)), ""}
 	if len(list) == 0 {
-		body = append(body, stFaint.Render(clip("No agent works in a worktree. Hire one with Worktree on (a, then the worktree toggle) to review its work here.", cw)))
-		return panel("Changes", w, h, body, true, 1)
+		return panel("Changes", w, h, append(body, m.changesEmpty(cw)...), true, 1)
 	}
-	sel := m.sel[navChanges]
-	room := max(h-2-len(body)-8, 3)
-	top := listTop(sel, len(list), room)
-	for i := top; i < min(top+room, len(list)); i++ {
-		line := "  " + m.changeLine(list[i], cw-2)
-		if i == sel {
-			line = selLine(line, cw)
+	sel := clampInt(m.sel[navChanges], 0, len(list)-1)
+	detail := m.changeDetail(list[sel], cw)
+	room := max(h-2-len(body)-1-min(len(detail), max(h/2, 8)), 3)
+	type line struct {
+		text string
+		row  int // -1: a heading
+	}
+	var lines []line
+	group, at := "", 0
+	for i, s := range list {
+		if s.Group != group {
+			group = s.Group
+			lines = append(lines, line{m.repoLine(group, cw), -1})
 		}
-		m.z.add(x0+1, y0+1+len(body), w-2, 1, "chg:"+itoa(i))
-		body = append(body, line)
+		if i == sel {
+			at = len(lines)
+		}
+		lines = append(lines, line{"  " + m.changeLine(s, cw-2), i})
+	}
+	if len(m.d.Rev.Unlisted) > 0 {
+		lines = append(lines, line{stFaint.Render("Not listed"), -1})
+		for _, u := range m.d.Rev.Unlisted {
+			lines = append(lines, line{stFaint.Render(clip("  "+hive.Clean(u, 300), cw)), -1})
+		}
+	}
+	if at == 1 {
+		at = 0 // keep the first heading in sight
+	}
+	top := listTop(at, len(lines), room)
+	if sel == len(list)-1 { // the last row: what follows it can be read too
+		top = max(top, min(len(lines)-room, at))
+	}
+	for _, l := range lines[top:min(top+room, len(lines))] {
+		if l.row == sel {
+			l.text = selLine(l.text, cw)
+		}
+		if l.row >= 0 {
+			m.z.add(x0+1, y0+1+len(body), w-2, 1, "chg:"+itoa(l.row))
+		}
+		body = append(body, l.text)
 	}
 	m.z.add(x0, y0+3, w, room, "scroll:list")
 	body = append(body, stFaint.Render(strings.Repeat("─", cw)))
-	if i := sel; i < len(list) {
-		body = append(body, m.changeDetail(list[i], cw)...)
-	}
-	return panel(fmt.Sprintf("Changes · %d", len(list)), w, h, body, true, 1)
+	return panel(fmt.Sprintf("Changes · %d", len(list)), w, h, append(body, detail...), true, 1)
 }
 
-// changeLine is an agent's row: name, ahead/behind, lines, files, dirty.
+// changesEmpty says why nothing is listed.
+func (m *tuiModel) changesEmpty(cw int) []string {
+	if !m.d.Rev.Read {
+		return []string{stDim.Render("reading the repositories…")}
+	}
+	out := []string{stFaint.Render(clip("No git repository in this office.", cw)), ""}
+	for _, u := range m.d.Rev.Unlisted {
+		out = append(out, clip("· "+hive.Clean(u, 300), cw))
+	}
+	if len(m.d.Rev.Unlisted) == 0 {
+		out = append(out, stFaint.Render(clip("It has no project folder and no agent: sb office project add DIR, or hire one (a).", cw)))
+	}
+	return append(out, "", stFaint.Render(clip("An agent is listed when its working folder is in a git repository.", cw)))
+}
+
+// repoLine is a repository's heading: its name, where, and why its merge
+// requests are missing.
+func (m *tuiModel) repoLine(key string, w int) string {
+	for _, g := range m.d.Rev.Repos {
+		if g.Key != key {
+			continue
+		}
+		l := stBold.Render(hive.Clean(g.Name, 80))
+		if g.Path != "" {
+			l += stDim.Render("  " + hive.Clean(tilde(g.Path), 200))
+		} else {
+			l += stDim.Render("  no folder of it in this office")
+		}
+		if g.MRErr != "" {
+			l += fg(colWorking).Render("  ! " + hive.Clean(g.MRErr, 300))
+		}
+		return clip(l, w)
+	}
+	return stBold.Render(clip(hive.Clean(key, 200), w))
+}
+
+// rowName is who or what a row is: its agent, else its branch.
+func rowName(s office.BranchStatus) string {
+	return orDefaultStr(s.Agent, orDefaultStr(s.Branch, "detached HEAD"))
+}
+
+// changeLine is a branch's row: who works on it, the branch, ahead/behind,
+// lines, files, dirty, its merge request.
 func (m *tuiModel) changeLine(s office.BranchStatus, w int) string {
-	name := stGold.Render(fit(hive.Clean(s.Agent, 24), 16))
+	who := hive.Clean(s.Agent, 24)
+	if n := len(s.Agents); n > 1 {
+		who += fmt.Sprintf(" +%d", n-1)
+	}
+	name := stGold.Render(fit(orDefaultStr(who, "—"), 13))
+	bw := 14 // the longest branch of the list, within a quarter of the row
+	for _, o := range m.d.Rev.Changes {
+		bw = max(bw, strWidth(o.Branch))
+	}
+	bw = min(bw, clampInt(w/4, 14, 40))
+	name += " " + fit(hive.Clean(orDefaultStr(s.Branch, "(detached)"), 120), bw)
 	if s.Err != "" {
-		return name + " " + fg(colBlocked).Render(clip(hive.Clean(s.Err, 200), w-17))
+		return name + " " + fg(colBlocked).Render(clip(hive.Clean(s.Err, 200), w-bw-15))
 	}
-	add, del := s.Totals()
-	ab := fmt.Sprintf("↑%d ↓%d", s.Ahead, s.Behind)
-	stat := fg(colSuccess).Render(fmt.Sprintf("+%d", add)) + " " + fg(colBlocked).Render(fmt.Sprintf("-%d", del))
-	files := fmt.Sprintf("%d file(s)", len(s.Committed))
-	dirty := ""
+	var flags []string
+	add := func(st string) { flags = append(flags, st) }
 	if len(s.Dirty) > 0 {
-		dirty = fg(colWorking).Render(fmt.Sprintf(" · %d not committed", len(s.Dirty)))
+		add(fg(colWorking).Render(fmt.Sprintf("%d not committed", len(s.Dirty))))
 	}
-	if n := len(m.ch.comments[s.Agent]); n > 0 {
-		dirty += stGold.Render(fmt.Sprintf(" · ✎%d", n))
+	switch p := m.d.Rev.PRs[s.Agent]; {
+	case s.MR != nil:
+		add(mrBadge(s.MR))
+	case s.Kind == "" && p != nil:
+		add(prBadge(p))
 	}
-	if r := m.mergeReq(s.Agent); r != nil {
-		dirty += stBadge.Render(" god asks: " + r.Mode + " ")
+	if r := m.mergeReq(s.Agent); r != nil && s.Kind == "" {
+		add(stBadge.Render(" god asks: " + r.Mode + " "))
 	}
-	if p := m.d.Rev.PRs[s.Agent]; p != nil {
-		dirty += " " + prBadge(p)
+	if with := m.conflictsWith(s.Agent); s.Kind == "" && len(with) > 0 {
+		add(fg(colBlocked).Render("⚠ conflicts with " + strings.Join(with, ", ")))
 	}
-	if with := m.conflictsWith(s.Agent); len(with) > 0 {
-		dirty += fg(colBlocked).Render(" ⚠ conflicts with " + strings.Join(with, ", "))
+	if n := len(m.ch.comments[s.Key()]); n > 0 {
+		add(stGold.Render(fmt.Sprintf("✎%d", n)))
 	}
-	return name + " " + fit(ab, 10) + fit(stat, 14) + stDim.Render(fit(files, 11)) + dirty
+	if s.Head == "" {
+		return name + " " + stDim.Render(fit("pushed, not fetched here", 25)) + strings.Join(flags, stFaint.Render(" · "))
+	}
+	if s.Unpushed > 0 {
+		add(fg(colWorking).Render(fmt.Sprintf("%d to push", s.Unpushed)))
+	}
+	l, d := s.Totals()
+	stats := fit(fmt.Sprintf("↑%d ↓%d", s.Ahead, s.Behind), 9)
+	if w >= 90 {
+		stats += " " + fit(fg(colSuccess).Render(fmt.Sprintf("+%d", l))+" "+fg(colBlocked).Render(fmt.Sprintf("-%d", d)), 12) + stDim.Render(fit(fmt.Sprintf("%d file(s)", len(s.Committed)), 11))
+	}
+	return name + " " + stats + " " + strings.Join(flags, stFaint.Render(" · "))
 }
 
-// changeDetail: the selected agent's branch in full.
+// changeDetail: the selected branch in full.
 func (m *tuiModel) changeDetail(s office.BranchStatus, w int) []string {
 	short := func(sha string) string { return sha[:min(len(sha), 8)] }
-	out := []string{
-		clip("Branch  "+hive.Clean(s.Branch, 80)+" in "+hive.Clean(s.Worktree, 200), w),
-		clip("Base    "+hive.Clean(s.Base, 80)+" at "+short(s.BaseHead)+" · merge base "+short(s.MergeBase), w),
+	where := " in " + hive.Clean(s.Worktree, 200)
+	if s.Kind == office.KindBranch {
+		where = ", not checked out"
+	}
+	out := []string{clip("Branch  "+hive.Clean(orDefaultStr(s.Branch, "(detached) "+short(s.Head)), 120)+where, w)}
+	if len(s.Agents) > 1 || s.Kind != "" && len(s.Agents) > 0 {
+		out = append(out, clip("Agents  "+hive.Clean(strings.Join(s.Agents, ", "), 300), w))
+	}
+	if s.BaseHead != "" {
+		out = append(out, clip("Base    "+hive.Clean(s.Base, 120)+" at "+short(s.BaseHead)+" · merge base "+short(s.MergeBase), w))
+	}
+	push := ""
+	switch {
+	case s.Head == "" || s.Branch == "":
+	case s.Remote == "" && s.MR != nil:
+		push = "its merge request has it; not fetched here"
+	case s.Remote == "":
+		push = "not pushed"
+	case s.Unpushed > 0:
+		push = fmt.Sprintf("%s lacks %d commit(s)", s.Remote, s.Unpushed)
+	default:
+		push = "up to date in " + s.Remote
+	}
+	if !s.PushedAt.IsZero() {
+		if push != "" {
+			push += " · "
+		}
+		push += "pushed by " + s.PushedBy + " " + ago(s.PushedAt, time.Now())
+	}
+	if push != "" {
+		out = append(out, stDim.Render(clip("Remote  "+hive.Clean(push, 300), w)))
 	}
 	if s.Behind > 0 {
 		out = append(out, fg(colWorking).Render(clip(fmt.Sprintf("%s moved on by %d commit(s) since: a merge may conflict.", s.Base, s.Behind), w)))
@@ -765,11 +966,28 @@ func (m *tuiModel) changeDetail(s office.BranchStatus, w int) []string {
 	if len(s.Dirty) > 0 {
 		out = append(out, fg(colWorking).Render(clip(fmt.Sprintf("%d file(s) not committed: a merge takes only what is committed.", len(s.Dirty)), w)))
 	}
+	if mr := s.MR; mr != nil {
+		out = append(out, clip(fmt.Sprintf("%-7s %s → %s · %s", map[string]string{office.ForgeGitLab: "MR", office.ForgeGitHub: "PR"}[mr.Forge], mr.Ref()+" "+hive.Clean(mr.Title, 120), hive.Clean(mr.Base, 80), mr.State), w))
+		if mr.Open() {
+			ci := map[string]string{"passing": "✓ ", "failing": "✗ ", "pending": "◷ "}[mr.Checks] + orDefaultStr(hive.Clean(mr.Detail, 120), "no checks")
+			threads := "threads not read"
+			if mr.Threads >= 0 {
+				threads = fmt.Sprintf("%d open thread(s)", mr.Threads)
+			}
+			out = append(out, clip("        "+ci+" · "+mr.ApprovalText()+" · "+threads, w))
+			if len(mr.Blocked) > 0 {
+				out = append(out, fg(colBlocked).Render(clip("        blocked by: "+hive.Clean(strings.Join(mr.Blocked, "; "), 400), w)))
+			}
+		}
+		out = append(out, stDim.Render(clip("        "+hive.Clean(mr.URL, 300)+"  (o opens it)", w)))
+	} else if p := m.d.Rev.PRs[s.Agent]; p != nil && s.Kind == "" {
+		out = append(out, clip("PR      "+hive.Clean(p.URL, 200)+" · "+prBadge(p)+" "+stDim.Render(hive.Clean(p.Detail, 120)), w))
+	}
+	if s.Kind != "" {
+		return out
+	}
 	if r := m.mergeReq(s.Agent); r != nil {
 		out = append(out, stGold.Render(clip(fmt.Sprintf("%s asks you to merge it (%s)%s: m merges, X declines", hive.Clean(r.By, 32), r.Mode, map[bool]string{true: ": " + hive.Clean(r.Note, 200), false: ""}[r.Note != ""]), w)))
-	}
-	if p := m.d.Rev.PRs[s.Agent]; p != nil {
-		out = append(out, clip("PR      "+hive.Clean(p.URL, 200)+" · "+prBadge(p)+" "+stDim.Render(hive.Clean(p.Detail, 120)), w))
 	}
 	if cs := m.d.Rev.Ckpts[s.Agent]; len(cs) > 0 {
 		out = append(out, stDim.Render(clip(fmt.Sprintf("Turns   %d checkpoint(s), the last turn %d at %s: K lists them, to roll back", len(cs), cs[0].Turn, cs[0].At.Local().Format("15:04")), w)))
@@ -787,12 +1005,45 @@ func (m *tuiModel) changeDetail(s office.BranchStatus, w int) []string {
 	return out
 }
 
+// mrBadge is a merge request in a few cells: its number, pipeline,
+// approvals, open threads and whether something blocks it.
+func mrBadge(m *office.MR) string {
+	if !m.Open() {
+		return stDim.Render(m.Ref() + " " + m.State)
+	}
+	b := m.Ref()
+	if m.State == "draft" {
+		b += " draft"
+	}
+	switch m.Checks {
+	case "passing":
+		b += fg(colSuccess).Render(" ✓ CI")
+	case "failing":
+		b += fg(colBlocked).Render(" ✗ CI")
+	case "pending":
+		b += fg(colWorking).Render(" ◷ CI")
+	}
+	switch {
+	case m.Needed > 0:
+		b += fmt.Sprintf(" %d/%d approved", m.Approvals, m.Needed)
+	case m.Approvals > 0:
+		b += fmt.Sprintf(" %d approved", m.Approvals)
+	}
+	if m.Threads > 0 {
+		b += fg(colWorking).Render(fmt.Sprintf(" %d thread(s)", m.Threads))
+	}
+	if len(m.Blocked) > 0 {
+		b += fg(colBlocked).Render(" blocked")
+	}
+	return b
+}
+
 func (m *tuiModel) viewChangeFiles(x0, y0, w, h int) []string {
 	cw := w - 4
 	s := m.selChange()
 	if s == nil {
 		m.ch.level = chAgents
-		return panel("Changes", w, h, []string{stDim.Render("that agent has no worktree any more")}, true, 1)
+		return panel("Changes", w, h, []string{stDim.Render("that branch is not listed any more")}, true, 1)
 	}
 	fs := s.Files()
 	m.ch.file = clampInt(m.ch.file, 0, max(len(fs)-1, 0))
@@ -827,7 +1078,7 @@ func (m *tuiModel) viewChangeFiles(x0, y0, w, h int) []string {
 		body = append(body, line)
 	}
 	m.z.add(x0, y0+3, w, room, "scroll:list")
-	return panel(fmt.Sprintf("Changes · %s · %d file(s) (* not committed)", hive.Clean(s.Agent, 32), len(fs)), w, h, body, true, 1)
+	return panel(fmt.Sprintf("Changes · %s · %d file(s) (* not committed)", hive.Clean(rowName(*s), 60), len(fs)), w, h, body, true, 1)
 }
 
 // diffText makes a source line safe to draw: tabs to spaces, no controls.
@@ -843,7 +1094,11 @@ func diffText(s string) string {
 
 func (m *tuiModel) viewDiff(x0, y0, w, h int) []string {
 	cw := w - 2
-	title := fmt.Sprintf("%s · %s", hive.Clean(m.ch.agent, 32), hive.Clean(m.ch.path, 200))
+	who := "this branch"
+	if s := m.selChange(); s != nil {
+		who = rowName(*s)
+	}
+	title := fmt.Sprintf("%s · %s", hive.Clean(who, 60), hive.Clean(m.ch.path, 200))
 	if n := len(m.ch.comments[m.ch.agent]); n > 0 {
 		title += fmt.Sprintf(" · ✎%d waiting (R sends)", n)
 	}

@@ -5,7 +5,7 @@ package office
 // worktree first, the tests run there, and only a clean, tested result
 // moves the base branch (a fast-forward, so the human's checkout never
 // gets a half-done merge). Or the branch is pushed and a pull request
-// opened with gh. Nothing here pushes unless asked for a PR.
+// opened with gh (GitLab: glab or a connector). Nothing here pushes unless asked for a PR.
 
 import (
 	"encoding/json"
@@ -450,18 +450,44 @@ func GhBin() string {
 
 // openPR pushes the branch to the base's remote and opens a pull request.
 func openPR(h *hive.Hive, m *WorktreeMeta, agent, base string, r *MergeResult) (*PRRecord, error) {
-	gh := GhBin()
-	if gh == "" {
-		return nil, errors.New("gh is not installed: https://cli.github.com (or merge locally)")
-	}
 	remote, _ := git(m.Repo, "config", "branch."+base+".remote")
 	if remote == "" || remote == "." {
 		remote = "origin"
+	}
+	var at forgeHost
+	repo := ""
+	for _, r := range repoRemotes(m.Repo) {
+		if r.Name == remote {
+			at, repo = forgeHosts(h)[r.Host], r.Repo
+			if at.host == "" && GhBin() == "" {
+				return nil, fmt.Errorf("sb cannot open a pull request at %s: glab auth login --hostname %s (GitHub Enterprise: gh), add a GitLab connector, or merge locally", r.Host, r.Host)
+			}
+		}
+	}
+	gh := GhBin()
+	if at.forge == ForgeGitLab {
+		if _, _, err := gitlabOpen(h, at.host, repo); err != nil { // before anything is pushed
+			return nil, err
+		}
+	} else if gh == "" {
+		return nil, errors.New("gh is not installed: https://cli.github.com (or merge locally)")
 	}
 	if _, err := git(m.Repo, "push", "--quiet", remote, "refs/heads/"+m.Branch+":refs/heads/"+m.Branch); err != nil {
 		return nil, err
 	}
 	title, body := PRDescription(h, agent, r)
+	opened := func(url string) (*PRRecord, error) {
+		pr := &PRRecord{URL: url, Branch: m.Branch, Base: base, At: time.Now()}
+		h.Log(map[string]any{"kind": "pr-opened", "agent": agent, "url": url})
+		return pr, savePR(h, agent, pr)
+	}
+	if at.forge == ForgeGitLab {
+		url, err := createGitlabMR(h, at.host, repo, m.Branch, base, title, body)
+		if err != nil {
+			return nil, fmt.Errorf("%s is pushed, but no merge request was opened: %w", m.Branch, err)
+		}
+		return opened(url)
+	}
 	f, err := os.CreateTemp("", "sb-pr-*.md")
 	if err != nil {
 		return nil, err
@@ -484,17 +510,29 @@ func openPR(h *hive.Hive, m *WorktreeMeta, agent, base string, r *MergeResult) (
 	if url == "" {
 		url = strings.TrimSpace(string(out))
 	}
-	pr := &PRRecord{URL: url, Branch: m.Branch, Base: base, At: time.Now()}
-	h.Log(map[string]any{"kind": "pr-opened", "agent": agent, "url": url})
-	return pr, savePR(h, agent, pr)
+	return opened(url)
 }
 
-// PollPR reads the checks of the agent's pull request with gh and records
-// them; nil when it has none (or gh is missing).
+// PollPR reads the checks of the agent's pull request (gh) or merge request
+// (glab or a connector) and records them; one opened outside sb is found by
+// its branch. nil when there is none.
 func PollPR(h *hive.Hive, name string) *PRRecord {
 	p := LoadPR(h, name)
+	if p == nil || strings.Contains(p.URL, "/-/merge_requests/") {
+		m, err := ReadWorktreeMeta(h, name)
+		if err != nil {
+			return p
+		}
+		mr, err := FindMR(h, m.Repo, m.Branch)
+		if mr == nil || err != nil {
+			return p
+		}
+		p = &PRRecord{URL: mr.URL, Branch: mr.Branch, Base: mr.Base, At: orTime(p, mr.Updated), Checks: orDefault(mr.Checks, "none"), Detail: mr.Detail, ChecksAt: time.Now()}
+		_ = savePR(h, name, p)
+		return p
+	}
 	gh := GhBin()
-	if p == nil || gh == "" {
+	if gh == "" {
 		return p
 	}
 	m, err := ReadWorktreeMeta(h, name)
@@ -509,6 +547,13 @@ func PollPR(h *hive.Hive, name string) *PRRecord {
 	p.ChecksAt = time.Now()
 	_ = savePR(h, name, p)
 	return p
+}
+
+func orTime(p *PRRecord, t time.Time) time.Time {
+	if p != nil {
+		return p.At
+	}
+	return t
 }
 
 // summarizeChecks reads `gh pr checks --json name,bucket`.

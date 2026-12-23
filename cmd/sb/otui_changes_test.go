@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"scranton-branch-herdr/internal/hive"
 	"scranton-branch-herdr/internal/office"
@@ -325,5 +326,105 @@ func TestTUIChangesRollback(t *testing.T) {
 	}
 	if len(office.Checkpoints(h, "jim")) != 3 {
 		t.Fatal("the state before was not kept")
+	}
+}
+
+// Changes lists every repository of the office: the project's checkout with
+// the agent in it, its merge request, the worktrees, a branch pushed; and
+// the agents that are in none.
+func TestTUIChangesRepos(t *testing.T) {
+	h, proj, _ := changesHive(t)
+	gitC(t, proj, "remote", "add", "origin", "https://gitlab.example.org/team/app.git")
+	gitC(t, proj, "checkout", "-q", "-b", "feature/login")
+	_ = os.WriteFile(filepath.Join(proj, "a.txt"), []byte("one\nLOGIN\nthree\n"), 0o644)
+	gitC(t, proj, "commit", "-q", "-am", "login")
+	_ = h.UpdateOffice(func(o *hive.Office) { o.Project = proj })
+	_ = h.EnsureAgent(hive.Role{Name: "ann", Kind: "claude", Cwd: proj})
+	_ = h.EnsureAgent(hive.Role{Name: "bob", Kind: "claude", Cwd: t.TempDir()})
+	h.Log(map[string]any{"kind": "git-push", "agent": "jim", "host": "gitlab.example.org", "repo": "team/app", "refs": []string{"refs/heads/fix/api"}, "allowed": true})
+	key := "gitlab.example.org/team/app"
+	mr := &office.MR{Forge: office.ForgeGitLab, Number: 12, URL: "https://gitlab.example.org/team/app/-/merge_requests/12", Title: "Login", Branch: "feature/login", Base: "main", State: "open",
+		Checks: "failing", Detail: "pipeline failed", Approvals: 1, Needed: 2, Threads: 3, Blocked: []string{"missing approvals", "!9 API"}}
+	lastMRs.Store(&mrSnap{root: h.Root, sets: map[string]office.MRSet{key: {By: map[string]*office.MR{"feature/login": mr}}}})
+	defer lastMRs.Store(nil)
+	mrAt.Store(time.Now().Unix()) // no forge is asked here
+	defer mrAt.Store(0)
+	m := newTUIModel(nil, h, pluginCtx{}, true)
+	m.Update(tkey("C"))
+	m.w, m.ht = 160, 40
+	if out := checkFits(t, m, "not read yet"); !strings.Contains(out, "reading the repositories") {
+		t.Fatalf("before the first read:\n%s", out)
+	}
+	m.ld.changes.Store(true)
+	m.ld.loadChanges(&m.d)
+	for i, s := range m.d.Rev.Changes {
+		if s.Branch == "feature/login" {
+			m.sel[navChanges] = i
+		}
+	}
+	for _, sz := range [][2]int{{160, 40}, {100, 30}, {80, 24}, {60, 20}} {
+		m.w, m.ht = sz[0], sz[1]
+		checkFits(t, m, "repositories")
+	}
+	m.w, m.ht = 160, 40
+	out := checkFits(t, m, "repositories")
+	for _, want := range []string{"team/app", "ann", "feature/login", "↑1 ↓0", "!12 ✗ CI 1/2 approved 3 thread(s) blocked", "MR      !12 Login → main · open", "✗ pipeline failed · 1 of 2 approvals · 3 open thread(s)",
+		"blocked by: missing approvals; !9 API", "jim +1", "sb/jim/work", "fix/api", "pushed, not fetched here", "Not listed", "bob: ", "is not in a git repository"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Fatalf("\n%s", out)
+	}
+	// Its diff opens and a comment goes to the agent there; sb's own merge
+	// is for worktrees.
+	m.Update(tkey("m"))
+	if m.modal != nil || !strings.Contains(m.status, "own sb worktree") {
+		t.Fatalf("m on a checkout: %q", m.status)
+	}
+	m.Update(tkey("enter"))
+	_, cmd := m.Update(tkey("enter"))
+	if cmd == nil {
+		t.Fatal("no diff")
+	}
+	m.Update(cmd())
+	if out := checkFits(t, m, "diff"); !strings.Contains(out, "LOGIN") || !strings.Contains(out, "ann · a.txt") {
+		t.Fatalf("diff:\n%s", out)
+	}
+	for i, r := range m.ch.rows {
+		if r.r != nil && r.r.Text == "LOGIN" {
+			m.ch.cursor = i
+		}
+	}
+	m.Update(tkey("c"))
+	m.modal.fields[0].area.SetValue("quieter")
+	runCmd(m, m.submitModal())
+	m.Update(tkey("R"))
+	runCmd(m, m.submitModal())
+	if got := h.Pending("ann"); len(got) != 1 || !strings.Contains(got[0].Subject+got[0].Body, "feature/login") || !strings.Contains(got[0].Body, "quieter") {
+		t.Fatalf("mail %+v", got)
+	}
+}
+
+// Without a repository the view says why each agent is not listed.
+func TestTUIChangesEmptySaysWhy(t *testing.T) {
+	t.Setenv("SB_HOME", t.TempDir())
+	h, err := hive.Open(filepath.Join(t.TempDir(), "hive"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.EnsureAgent(hive.Role{Name: "bob", Kind: "claude", Cwd: t.TempDir()})
+	_ = h.EnsureAgent(hive.Role{Name: "kim", Kind: "claude"})
+	m := newTUIModel(nil, h, pluginCtx{}, true)
+	m.w, m.ht = 160, 30
+	m.Update(tkey("C"))
+	m.ld.changes.Store(true)
+	m.ld.loadChanges(&m.d)
+	out := checkFits(t, m, "empty")
+	for _, want := range []string{"No git repository in this office", "bob: ", "is not in a git repository", "kim: it has no working folder"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
 	}
 }

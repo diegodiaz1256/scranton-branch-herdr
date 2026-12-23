@@ -24,7 +24,7 @@ const mergeUsage = `usage: sb merge <agent> [--squash|--rebase|--pr] [--base BRA
        sb merge requests            the orchestrator's waiting merge requests
        sb merge reject <agent>      drop one (god is told)
        sb merge overlaps            files two agent branches both change, and their conflicts
-       sb merge pr-checks <agent>   the CI checks of the agent's pull request (gh)`
+       sb merge pr-checks <agent>   the checks of the agent's pull request (gh) or merge request (glab)`
 
 func registerReviewCmds() {
 	register("merge", "land an agent's worktree branch: try it, test it, merge, squash, rebase or open a PR (sb merge <agent> --help)", cmdMerge)
@@ -126,7 +126,7 @@ func cmdMerge(args []string) error {
 		}
 		p := office.PollPR(h, args[1])
 		if p == nil {
-			return fmt.Errorf("%s has no pull request opened by sb", args[1])
+			return fmt.Errorf("%s has no open pull or merge request that sb can read", args[1])
 		}
 		fmt.Printf("%s  %s  %s\n", p.URL, p.Checks, p.Detail)
 		return nil

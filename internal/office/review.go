@@ -14,9 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"scranton-branch-herdr/internal/hive"
 )
@@ -47,6 +50,31 @@ type BranchStatus struct {
 	Committed []FileStat `json:"committed,omitempty"` // merge-base..branch
 	Dirty     []FileStat `json:"dirty,omitempty"`     // the working tree against HEAD, untracked too
 	Err       string     `json:"error,omitempty"`
+
+	// Set by ReadRepos: rows that are not an agent's own sb worktree too.
+	Kind     string    `json:"kind,omitempty"`     // "" an sb worktree, KindCheckout, KindBranch
+	Group    string    `json:"group,omitempty"`    // its RepoGroup's Key
+	Agents   []string  `json:"agents,omitempty"`   // who works there, or pushed it (Agent is the first)
+	Remote   string    `json:"remote,omitempty"`   // the remote's copy (origin/x), as last fetched
+	Unpushed int       `json:"unpushed,omitempty"` // commits Remote lacks
+	PushedAt time.Time `json:"pushed_at,omitzero"` // the last push through the office's git access
+	PushedBy string    `json:"pushed_by,omitempty"`
+	MR       *MR       `json:"mr,omitempty"`
+}
+
+// The rows of ReadRepos that are not an agent's sb worktree.
+const (
+	KindCheckout = "checkout" // a project folder, or the folder an agent works in
+	KindBranch   = "branch"   // a branch not checked out: pushed, worked on lately or with a merge request
+)
+
+// Key names the row: the agent for its worktree, else the repository and
+// branch.
+func (s BranchStatus) Key() string {
+	if s.Kind == "" {
+		return s.Agent
+	}
+	return s.Kind + "\x00" + s.Group + "\x00" + orDefault(s.Worktree, s.Branch)
 }
 
 // Files is every file the agent changed: committed or not (a file in both
@@ -80,8 +108,23 @@ func (s BranchStatus) Totals() (add, del int) {
 
 // gitOut runs git in dir; exit codes listed in ok are not errors (git diff
 // --no-index exits 1 when the files differ).
+//
+// dir may be a checkout an agent works in, whose .git/config it can write,
+// and this runs outside its sandbox: nothing that config names is executed
+// (fsmonitor, hooks, diff drivers, clean filters, a transport to fetch what
+// a partial clone lacks).
 func gitOut(dir string, ok []int, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	pre := []string{"-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull}
+	if args[0] == "diff" || args[0] == "status" {
+		pre = append(pre, noLocalFilters(dir)...)
+		safe := []string{args[0], "--ignore-submodules=dirty"} // a submodule has a config of its own
+		if args[0] == "diff" {
+			safe = append(safe, "--no-ext-diff", "--no-textconv")
+		}
+		args = append(safe, args[1:]...)
+	}
+	cmd := exec.Command("git", append(pre, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
@@ -97,6 +140,26 @@ func gitOut(dir string, ok []int, args ...string) (string, error) {
 		return out.String(), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
 	}
 	return out.String(), nil
+}
+
+// noLocalFilters turns off the filters the repository's own config defines;
+// the human's (git lfs, in the global config) stay.
+func noLocalFilters(dir string) []string {
+	const which = `^filter\..*\.(clean|smudge|process)$`
+	out, err := exec.Command("git", "-C", dir, "config", "--includes", "--show-scope", "--name-only", "--get-regexp", which).Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() != 1 { // 1: none. A git before 2.26 has no --show-scope
+		out, _ = exec.Command("git", "-C", dir, "config", "--local", "--includes", "--name-only", "--get-regexp", which).Output()
+		out = []byte("local\t" + strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "\nlocal\t"))
+	}
+	var off []string
+	for _, l := range strings.Split(string(out), "\n") {
+		scope, key, _ := strings.Cut(l, "\t")
+		if i := strings.LastIndexByte(key, '.'); i > 0 && (scope == "local" || scope == "worktree") {
+			off = append(off, "-c", key+"=", "-c", key[:i]+".required=false")
+		}
+	}
+	return off
 }
 
 // AgentBranches are the agents with a worktree, sorted.
@@ -146,24 +209,62 @@ func BranchStatusOf(h *hive.Hive, name, base string) BranchStatus {
 		s.Err = "base " + s.Base + " is not a commit"
 		return s
 	}
-	if s.MergeBase, err = git(m.Repo, "merge-base", s.BaseHead, s.Head); err != nil {
-		s.Err = "no common history with " + s.Base
+	s.compare(m.Repo)
+	if s.Err != "" {
 		return s
-	}
-	if lr, err := git(m.Repo, "rev-list", "--left-right", "--count", s.BaseHead+"..."+s.Head); err == nil {
-		if f := strings.Fields(lr); len(f) == 2 {
-			s.Behind, _ = strconv.Atoi(f[0])
-			s.Ahead, _ = strconv.Atoi(f[1])
-		}
-	}
-	if out, err := gitOut(m.Repo, nil, "diff", "--numstat", "-z", "--no-renames", s.MergeBase, s.Head); err == nil {
-		s.Committed = parseNumstat(out)
-	}
-	if out, err := gitOut(m.Repo, nil, "diff", "--name-status", "-z", "--no-renames", s.MergeBase, s.Head); err == nil {
-		setStatus(s.Committed, out)
 	}
 	s.Dirty = dirtyFiles(s.Worktree)
 	return s
+}
+
+// compared are the comparisons of two commits already made (they never
+// change), so a list read every few seconds costs little.
+var compared = struct {
+	sync.Mutex
+	m map[string]BranchStatus
+}{m: map[string]BranchStatus{}}
+
+// compare fills in what Head has over BaseHead: the merge base, ahead and
+// behind, the files.
+func (s *BranchStatus) compare(repo string) {
+	key := repo + "\x00" + s.BaseHead + "\x00" + s.Head
+	compared.Lock()
+	c, ok := compared.m[key]
+	compared.Unlock()
+	if !ok {
+		mb, err := gitOut(repo, nil, "merge-base", s.BaseHead, s.Head)
+		if c.MergeBase = strings.TrimSpace(mb); err != nil {
+			s.Err = "no common history with " + s.Base
+			return
+		}
+		c.Behind, c.Ahead = leftRight(repo, s.BaseHead, s.Head)
+		out, err1 := gitOut(repo, nil, "diff", "--numstat", "-z", "--no-renames", c.MergeBase, s.Head)
+		names, err2 := gitOut(repo, nil, "diff", "--name-status", "-z", "--no-renames", c.MergeBase, s.Head)
+		if err1 == nil {
+			c.Committed = parseNumstat(out)
+			setStatus(c.Committed, names)
+		}
+		if err1 == nil && err2 == nil {
+			compared.Lock()
+			if len(compared.m) > 1000 {
+				clear(compared.m)
+			}
+			compared.m[key] = c
+			compared.Unlock()
+		}
+	}
+	s.MergeBase, s.Ahead, s.Behind, s.Committed = c.MergeBase, c.Ahead, c.Behind, slices.Clone(c.Committed)
+}
+
+// leftRight counts the commits only a has and those only b has.
+func leftRight(repo, a, b string) (left, right int) {
+	if out, err := gitOut(repo, nil, "rev-list", "--left-right", "--count", a+"..."+b); err == nil {
+		if f := strings.Fields(out); len(f) == 2 {
+			left, _ = strconv.Atoi(f[0])
+			right, _ = strconv.Atoi(f[1])
+		}
+	}
+	return
 }
 
 // parseNumstat reads `git diff --numstat -z --no-renames`.
@@ -212,6 +313,7 @@ func dirtyFiles(wt string) []FileStat {
 		}
 	}
 	var fs []FileStat
+	untracked := 0
 	for _, rec := range strings.Split(out, "\x00") {
 		if len(rec) < 4 {
 			continue
@@ -220,7 +322,9 @@ func dirtyFiles(wt string) []FileStat {
 		f := FileStat{Path: p, Dirty: true, Status: strings.TrimSpace(xy)[:1]}
 		if xy == "??" {
 			f.Status = "?"
-			f.Add = countLines(filepath.Join(wt, p))
+			if untracked++; untracked <= 200 { // a folder of output nobody ignores: not read
+				f.Add = countLines(filepath.Join(wt, p))
+			}
 		} else if c, ok := counts[p]; ok {
 			f.Add, f.Del = c.Add, c.Del
 		}
@@ -248,12 +352,20 @@ func countLines(p string) int {
 // tree (committed and not) against the merge base with base. An untracked
 // file is shown as new.
 func FileDiff(h *hive.Hive, name, base, path string) (string, error) {
-	s := BranchStatusOf(h, name, base)
+	return RowDiff(BranchStatusOf(h, name, base), path)
+}
+
+// RowDiff is FileDiff of any row; a branch that is not checked out has
+// commits only.
+func RowDiff(s BranchStatus, path string) (string, error) {
 	if s.Err != "" {
 		return "", errors.New(s.Err)
 	}
 	if path == "" || strings.HasPrefix(path, "-") || filepath.IsAbs(path) || strings.Contains("/"+filepath.ToSlash(path)+"/", "/../") {
 		return "", fmt.Errorf("bad path %q", path)
+	}
+	if s.Worktree == "" {
+		return gitOut(s.Repo, nil, "diff", s.MergeBase, s.Head, "--", path)
 	}
 	for _, f := range s.Dirty {
 		if f.Path == path && f.Status == "?" {

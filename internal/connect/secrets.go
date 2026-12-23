@@ -21,6 +21,8 @@ import (
 	"scranton-branch-herdr/internal/office"
 )
 
+func init() { office.ConnectorSecret = Resolve }
+
 // OpRead reads a 1Password reference with the `op` CLI (`op read`). Its
 // output is the secret: never logged, never returned to an agent. Tests
 // replace it.

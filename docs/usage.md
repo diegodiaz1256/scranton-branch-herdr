@@ -180,15 +180,38 @@ after listing them and a `y` (`--yes` skips the question); anything else is
 kept.
 
 **Reviewing and landing an agent's work.** The **Changes** view (`C`) lists
-every agent with a worktree: commits ahead of and behind its base, lines
-added and deleted, files, what is not committed yet, god's merge request, the
-pull request's CI state, conflicts with other agents. Enter opens its files,
+every repository of the office (the project folders and the folders the agents
+work in), and under each its branches:
+
+- the branch of each checkout, with the agents working there (an agent needs no
+  sb worktree to be listed), and each agent's worktree branch;
+- branches pushed through the office's [git access](office-access.md) in the
+  last 14 days, by whom; those last checked out there and not merged yet; and
+  local ones with an open pull or merge request.
+
+A row shows commits ahead of and behind its base (its request's target, else
+the main branch), lines, files, what is not committed or not pushed, god's merge
+request, conflicts with other agents, and its **pull request or merge request**:
+pipeline, approvals, open threads and what blocks it, whoever opened it (it is
+matched by source branch). Agents and projects in no repository are listed below
+with the reason. sb never fetches: what it says of the remote is as of the last
+fetch or push there.
+
+GitHub is read with `gh`, GitLab with `glab` or, when that cannot, with the
+token of a GitLab connector (`gitlab` or `gitlab-api`); each needs its login for
+your host (`gh auth login --hostname H`, `glab auth login --hostname H`). A
+remote on any other host is never asked, since an agent in the checkout can edit
+its remotes; the repository's heading says so. They are read every minute while
+the view is open, or with `r`; `o` opens the one selected in the browser.
+
+Enter opens its files,
 Enter again a file's diff (side by side when the window is 140 columns or
-wider; `s` switches). In a diff, ↑↓ move, space marks a range, `c` writes a
+wider; `s` switches). `m`, `p`, `t`, `u`, `K` and `X` are for an agent's own sb
+worktree. In a diff, ↑↓ move, space marks a range, `c` writes a
 comment on it, `R` sends every comment to the agent as one hive message
 (file:line, the quoted lines, your comment), or as a note into its current
 turn when it is working and the review is short. `m` merges, `p` opens a
-pull request, `t` only tests the merged result, `X` declines god's request,
+pull or merge request, `t` only tests the merged result, `X` declines god's request,
 `u` reruns the worktree setup, `K` lists its turn checkpoints. From a shell:
 
 ```sh
@@ -206,10 +229,10 @@ fast-forward to the tested result (where the base is checked out, git
 refuses to overwrite your uncommitted changes). Modes: a merge commit
 (default), `--squash` (one commit, the message from the agent's `PR.md` or
 its commit subjects), `--rebase` (its commits replayed, linear history).
-`--pr` pushes the branch to the base's remote and runs `gh pr create`,
-title and body from the agent's `PR.md` (first line the title) or drafted
-from its commits; sb then polls `gh pr checks` every minute and shows
-✓/✗/◷ CI on the agent's row. After a landed merge the cards for that branch
+`--pr` pushes the branch to the base's remote and opens a pull request with
+`gh`, or on GitLab a merge request with `glab` or the connector, title and body
+from the agent's `PR.md` (first line the title) or drafted from its commits;
+Changes then shows its state, and `sb merge pr-checks <agent>` its checks. After a landed merge the cards for that branch
 (a `branch` field, or the agent's own cards in progress) are marked done, god
 is told, and sb offers to delete the worktree and branch. Only you merge:
 agents cannot (sandbox), and god's `merge_request {agent, mode}` tool only
