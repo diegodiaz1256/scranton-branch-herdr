@@ -845,7 +845,7 @@ func (m *tuiModel) agentDetailPanel(x0, y0, w, h int) []string {
 		cost += " " + fg(colBlocked).Render(ci.State+" "+hive.Clean(ci.Reason, 80))
 	}
 	body = append(body, kv("Cost", cost, lw))
-	inbox := fmt.Sprintf("%d unread", r.Unread)
+	inbox := orDefaultStr(r.Mail.Detail(), "empty")
 	if r.Queued > 0 {
 		inbox += fmt.Sprintf(", %d typed in when idle", r.Queued)
 	}

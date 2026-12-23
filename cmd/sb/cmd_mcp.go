@@ -73,6 +73,8 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				}
 				if act == "done" || act == "refuse" {
 					h.MarkDone(self, []string{id})
+				} else {
+					_ = h.StartMail(self, id, "") // answered, and still open (an error: it was filed before)
 				}
 				return "Reply to " + orig.From + " queued as " + f + "." + route(), nil
 			}},
@@ -110,8 +112,19 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				if len(p) == 0 {
 					return "Inbox empty.", nil
 				}
+				if self != "human" {
+					h.MarkShown(self, p)
+				}
 				b, _ := json.MarshalIndent(p, "", "  ")
 				return string(b), nil
+			}},
+		{Name: "hive_start", Description: "Mark a request in your inbox as in progress when you will not finish it in this turn, so the office does not take it for forgotten. waiting_for: what it waits for, if anything (a background run, another agent); the office then does not remind you for an hour. It sends nothing: answer with hive_reply when it is finished.",
+			InputSchema: mcp.Obj([]string{"id"}, map[string]any{"id": mcp.Str("the message id"), "waiting_for": mcp.Str("a few words, e.g. \"the test run\" (optional)")}),
+			Handler: func(a map[string]any) (string, error) {
+				if err := h.StartMail(self, str(a, "id"), str(a, "waiting_for")); err != nil {
+					return "", err
+				}
+				return "Marked as in progress.", nil
 			}},
 		{Name: "hive_done", Description: "Move handled inbox messages to inbox/.done: ids is an array of message ids, or [\"all\"]. It says which ids it did not move, and why.",
 			InputSchema: mcp.Obj(nil, map[string]any{
@@ -360,7 +373,12 @@ func rosterText(c *herdr.Client, h *hive.Hive) string {
 		if n == god {
 			mark = " [orchestrator]" + mark
 		}
-		fmt.Fprintf(&b, "%-12s %-8s %-7s pane=%-7s inbox=%d sandbox=%s role=%q%s\n", n, state, r.Kind, pane, len(h.Pending(n)), r.Sandbox, r.Role, mark)
+		pending := h.Pending(n)
+		inbox := fmt.Sprint(len(pending))
+		if len(pending) > 0 {
+			inbox += " (" + h.CountMail(n, pending).Detail() + ")"
+		}
+		fmt.Fprintf(&b, "%-12s %-8s %-7s pane=%-7s inbox=%s sandbox=%s role=%q%s\n", n, state, r.Kind, pane, inbox, r.Sandbox, r.Role, mark)
 	}
 	if b.Len() == 0 {
 		return "No hive agents yet."

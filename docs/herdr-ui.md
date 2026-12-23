@@ -213,8 +213,8 @@ only for agent-to-agent work.
 
 What herdr shows natively:
 
-- Sidebar tokens on each agent's pane: `$sb_role`, `$sb_inbox` (unread
-  mail), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
+- Sidebar tokens on each agent's pane: `$sb_role`, `$sb_mail` (its inbox
+  by state: `✉ 1 new, 1 in progress`), `$sb_inbox` (only the count, `✉2`), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
   `$sb_cost` (its spend today) and `$sb_limit` (`halted`, or
   `limited→15:00`), and `$sb_doing` (what it is doing now, set while the
   dashboard runs). The plugin's agent view groups them by office (see Sidebar order).
@@ -226,6 +226,24 @@ What herdr shows natively:
   permission request, `⚑ N approval(s) waiting` on the orchestrator, and
   `✖ crashed` on an agent whose CLI keeps exiting.
 - herdr's own agent states (idle, working, blocked, done) and notifications.
+
+## New, seen, in progress
+
+`sb status`, the sidebar's `$sb_mail` and the agent's card in the dashboard
+tell the messages in an agent's inbox apart:
+
+| State | Meaning |
+|---|---|
+| new | not shown to it yet; the office wakes it, or shows it at its next step |
+| seen | shown to it (mid-turn, by a wake, or it read its inbox) |
+| in progress | it called `hive_start`, or answered without closing the request; `sb status` also shows what it waits for |
+
+Done messages leave the inbox. When an agent's turn ends with a request seen
+but neither started nor answered, the office reminds it once, a minute later
+(`stallSeconds` in the hive's `office.json`), whatever the others do. It does not while the
+agent waits for one that works, has a background job running (Claude Code
+only: the other CLIs do not report theirs) or said in `hive_start` what it
+waits for; the last two count for an hour at most.
 
 ## Sidebar order
 
@@ -438,9 +456,9 @@ type = "plugin_action"
 command = "scranton-branch.connectors"
 description = "office: connectors"
 
-# Sidebar: unread mail next to the name, role and current task below.
+# Sidebar: its mail by state next to the name, role and current task below.
 [ui.sidebar.agents]
-rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]
+rows = [["state_icon", "agent", "$sb_mail", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]
 ```
 
 `stop-all` has no key on purpose: run it from the palette.

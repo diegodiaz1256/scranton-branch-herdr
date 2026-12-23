@@ -33,7 +33,7 @@ type setupItem struct {
 type machineMsg struct{ items []setupItem }
 
 const sidebarRows = `[ui.sidebar.agents]
-rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]`
+rows = [["state_icon", "agent", "$sb_mail", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]`
 
 // engineInstall: each engine's own install command (the app's
 // agentProvider.ts installCommand; claude's native installer).

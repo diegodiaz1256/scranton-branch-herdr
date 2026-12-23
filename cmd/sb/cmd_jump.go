@@ -101,8 +101,8 @@ func rankNeedy(h *hive.Hive, live map[string]herdr.Agent, asks []office.PermAskR
 		if !ok || a.Status != "idle" && a.Status != "done" {
 			continue
 		}
-		if k := len(h.Pending(n)); k > 0 {
-			add(needy{name: n, why: fmt.Sprintf("idle with %d unread message(s)", k), rank: needUnread})
+		if p := h.Pending(n); len(p) > 0 {
+			add(needy{name: n, why: "idle with mail: " + h.CountMail(n, p).Detail(), rank: needUnread})
 		}
 	}
 	out := make([]needy, 0, len(best))

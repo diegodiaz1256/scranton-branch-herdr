@@ -116,9 +116,10 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		}
 		pending := h.Pending(name)
 		h.MarkSeen(name, "started", h.Unseen(name, "started", pending)) // read while it ran: no start later
-		tok := map[string]any{"sb_inbox": nil, "sb_task": nil, "sb_office": h.Name(), "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", len(pending))}
+		tok := map[string]any{"sb_inbox": nil, "sb_mail": nil, "sb_task": nil, "sb_office": h.Name(), "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", len(pending))}
 		if len(pending) > 0 {
 			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
+			tok["sb_mail"] = "✉ " + h.CountMail(name, pending).String()
 		}
 		role, free := "", false
 		r, rerr := h.Role(name)
@@ -237,15 +238,16 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			rep.Waiting = append(rep.Waiting, name)
 		}
 	}
-	// The floor went quiet: watch it for a stall (see stall.go).
-	if len(rep.Woken) == 0 && h.CanRoute() {
-		quiet := true
+	// The floor went quiet, or an idle agent left mail it was shown: watch it
+	// (see stall.go).
+	if h.CanRoute() {
+		quiet := len(rep.Woken) == 0
 		for _, name := range h.Members() {
 			if a, ok := live[name]; ok && a.Status != "idle" && a.Status != "done" {
 				quiet = false
 			}
 		}
-		if quiet {
+		if quiet || ForgottenMail(h, live) {
 			ScheduleStall(h, HireBin)
 		}
 	}

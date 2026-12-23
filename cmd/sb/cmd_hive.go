@@ -25,7 +25,7 @@ func registerHiveCmds() {
 		if err != nil {
 			return err
 		}
-		office.RunStallSleeper(c, h, 30*time.Minute)
+		office.RunStallSleeper(c, h, 2*hive.HoldMax) // outlives a hold
 		return nil
 	})
 	register("send", "send a hive message (from the human by default)", cmdSend)

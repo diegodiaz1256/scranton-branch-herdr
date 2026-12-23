@@ -106,7 +106,7 @@ añade esto a `~/.config/herdr/config.toml` (si ya tienes una sección
 
 ```toml
 [ui.sidebar.agents]
-rows = [["state_icon", "agent", "$sb_inbox", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]
+rows = [["state_icon", "agent", "$sb_mail", "$sb_cost"], ["$sb_role", "$sb_limit", "$sb_task"]]
 ```
 
 ```sh

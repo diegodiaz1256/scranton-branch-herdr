@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,13 @@ import (
 //   - each idle worker that owns an unanswered request, with that request;
 //   - god, when it owns one (the human's goal) or a worker ran out of
 //     nudges, with a short status of the floor.
+// While others work, an agent can still forget mail it was shown in the
+// middle of a turn. Each idle agent is reminded once of a request it saw and
+// neither started nor answered, StallAfter after its turn ended.
+//
+// An idle agent with a background job or a "waiting for" note counts as
+// working (hive.Holding), and is not nudged.
+//
 // No daemon: herdr's status events start one short-lived sleeper (held by a
 // flock, so never two); it exits when the floor is busy, nothing is open,
 // or every nudge is spent. Backoff: StallAfter, then x2, x4; 3 per open set.
@@ -85,17 +93,14 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 		}
 	}
 	members := h.Members()
-	for _, n := range members {
-		if a, ok := live[n]; ok && a.Status != "idle" && a.Status != "done" {
-			return nil, 0 // someone works or waits on the human: not a stall
-		}
-	}
-	for _, n := range members {
-		if _, ok := live[n]; ok && len(h.Unseen(n, "nudged", h.Pending(n))) > 0 {
-			return nil, 0 // the router wakes it
-		}
-	}
 	floor := h.ReadFloor()
+	if moving, left := movingAgents(h, live, now); len(moving) > 0 {
+		nudged, next = remindForgotten(c, h, live, moving, floor, after, now)
+		if left > 0 && (next == 0 || left < next) {
+			next = left // a hold runs out without an event
+		}
+		return nudged, next
+	}
 	if quiet := now.Sub(floor.LastActivity); quiet < after {
 		return nil, after - quiet
 	}
@@ -215,6 +220,124 @@ func StallCheck(c *herdr.Client, h *hive.Hive, now time.Time) (nudged []string, 
 	return nudged, next
 }
 
+// movingAgents are the live agents that work, wait on the human, are about
+// to be woken, or hold (a background job, a "waiting for" note): while there
+// is one the floor is not stalled. left: when the first hold runs out.
+func movingAgents(h *hive.Hive, live map[string]herdr.Agent, now time.Time) (moving map[string]bool, left time.Duration) {
+	moving = map[string]bool{}
+	for n, a := range live {
+		if a.Status != "idle" && a.Status != "done" {
+			moving[n] = true
+			continue
+		}
+		pending := h.Pending(n)
+		if len(h.Unseen(n, "nudged", pending)) > 0 {
+			moving[n] = true // the router wakes it
+		}
+		if d := h.Holding(n, pending, now); d > 0 {
+			moving[n] = true
+			if left == 0 || d < left {
+				left = d
+			}
+		}
+	}
+	return moving, left
+}
+
+// waitsFor reports whether name asked something of an agent that moves, or
+// of one that waits for such an agent: its next step comes with the answer.
+// The human counts as moving.
+func waitsFor(name string, open []hive.OpenRequest, moving, seen map[string]bool) bool {
+	seen[name] = true
+	for _, r := range open {
+		if r.From != name || seen[r.Owner] {
+			continue
+		}
+		if r.Owner == "human" || moving[r.Owner] || waitsFor(r.Owner, open, moving, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// forgotten is the requests in name's inbox that it was shown, did not
+// start or answer, and was not reminded of.
+func forgotten(h *hive.Hive, name string, floor hive.Floor) (msgs []hive.Message, open []hive.OpenRequest) {
+	byID := map[string]hive.OpenRequest{}
+	for _, r := range floor.Open {
+		if r.Owner == name {
+			byID[r.ID] = r
+		}
+	}
+	if len(byID) == 0 {
+		return nil, nil
+	}
+	pending := h.Pending(name)
+	started, fresh := h.StartedMail(name), h.Unseen(name, "nudged", pending)
+	for _, m := range h.Unseen(name, "reminded", pending) {
+		r, ok := byID[m.ID]
+		_, on := started[m.ID]
+		if ok && !on && !slices.ContainsFunc(fresh, func(f hive.Message) bool { return f.ID == m.ID }) {
+			msgs, open = append(msgs, m), append(open, r)
+		}
+	}
+	return msgs, open
+}
+
+// remindForgotten is the check while the floor moves: one reminder per
+// message, to the idle agents that wait for nobody.
+func remindForgotten(c *herdr.Client, h *hive.Hive, live map[string]herdr.Agent, moving map[string]bool, floor hive.Floor, after time.Duration, now time.Time) (nudged []string, next time.Duration) {
+	for _, n := range h.Members() {
+		a, ok := live[n]
+		if !ok || moving[n] || waitsFor(n, floor.Open, moving, map[string]bool{}) {
+			continue
+		}
+		msgs, open := forgotten(h, n, floor)
+		if len(msgs) == 0 {
+			continue
+		}
+		since := h.LastTurn(n).Ended
+		if at := floor.LastSent[n].At; at.After(since) {
+			since = at // a CLI without the Stop hook
+		}
+		for _, r := range open {
+			if r.At.After(since) {
+				since = r.At
+			}
+		}
+		if wait := after - now.Sub(since); wait > 0 {
+			if next == 0 || wait < next {
+				next = wait
+			}
+			continue
+		}
+		if InDialog(h, n) || LineHeld(c, h, n, a.PaneID) {
+			continue // the next event looks again
+		}
+		if err := c.AgentPrompt(a.PaneID, workerStallText(open), 0); err != nil {
+			continue
+		}
+		h.MarkSeen(n, "reminded", msgs)
+		h.Log(map[string]any{"kind": "stall", "agent": n, "open": len(open), "forgotten": true})
+		nudged = append(nudged, n)
+	}
+	return nudged, next
+}
+
+// ForgottenMail: an idle agent may need a reminder while others work, so the
+// router starts the sleeper though the floor is not quiet.
+func ForgottenMail(h *hive.Hive, live map[string]herdr.Agent) bool {
+	floor := h.ReadFloor()
+	for n, a := range live {
+		if a.Status == "idle" || a.Status == "done" {
+			if msgs, _ := forgotten(h, n, floor); len(msgs) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func hasOpen(rs []hive.OpenRequest, id string) bool {
 	for _, r := range rs {
 		if r.ID == id {
@@ -239,7 +362,7 @@ func workerStallText(open []hive.OpenRequest) string {
 	}
 	b.WriteString(". For each one now: if it is finished, call hive_reply(in_reply_to=<id>, act=\"done\", body=<result in 1-3 lines>); " +
 		"if you cannot do it, hive_reply with act=\"refuse\" and why; if it was replaced by a later message, hive_reply act=\"done\" saying so. " +
-		"If work is left, do it first, then reply.")
+		"If work is left, do it first, then reply. If you are on it and wait for something (a background run, another agent), call hive_start(id=<id>, waiting_for=<what>).")
 	return b.String()
 }
 
@@ -312,8 +435,10 @@ func RunStallSleeper(c *herdr.Client, h *hive.Hive, maxLife time.Duration) {
 	}
 	end := time.Now().Add(maxLife)
 	wait := StallAfter(h)
-	for wait > 0 && time.Now().Add(wait).Before(end) {
-		time.Sleep(wait)
+	for wait > 0 && time.Now().Before(end) {
+		// Never past one StallAfter: an agent that goes idle meanwhile finds
+		// this sleeper holding the lock, and must not wait out its backoff.
+		time.Sleep(min(wait, max(StallAfter(h), time.Second)))
 		_, wait = StallCheck(c, h, time.Now())
 	}
 }

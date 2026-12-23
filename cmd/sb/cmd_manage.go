@@ -40,6 +40,7 @@ type manageRow struct {
 	Name, Role, Engine, State, Task, Sandbox, Pane string
 	Display                                        string // the name the human gave it ("": Name)
 	Unread, Queued                                 int
+	Mail                                           hive.MailCount // Unread by state
 	God, Live                                      bool
 	// HumanHalted: halted by the human (h, sb halt) until unhalted.
 	// Cost is the COST cell; CostState is the breaker's "halted",
@@ -81,8 +82,9 @@ func manageRowsCost(c *herdr.Client, h *hive.Hive, costs map[string]office.CostI
 		if err != nil {
 			continue
 		}
+		pending := h.Pending(n)
 		row := manageRow{Name: n, Display: r.Display, Role: r.Role, Engine: r.Kind, State: "offline", Task: tasks[n], Sandbox: r.Sandbox,
-			Unread: len(h.Pending(n)), Queued: h.ChatQueued(n), God: n == god,
+			Unread: len(pending), Mail: h.CountMail(n, pending), Queued: h.ChatQueued(n), God: n == god,
 			HumanHalted: office.HumanHalted(h, n), Paused: h.AgentPaused(n), Cost: costs[n].Cell, CostState: costs[n].State,
 			Icon: avatar.For(n, r.Role, r.Kind, n == god, office.IconMode(h)).Prefix()}
 		row.Asking = asks[n]

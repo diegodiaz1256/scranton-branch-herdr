@@ -34,7 +34,8 @@ the topic you need.
 
 - **Hive mail.** `hive_inbox` lists your unread messages, `hive_reply`
   answers one (and files it), `hive_send` starts a new one, `hive_done` files
-  messages that need no answer, `hive_roster` shows who is on the floor.
+  messages that need no answer, `hive_start` marks a request you will finish
+  in a later turn as in progress (and what it waits for), `hive_roster` shows who is on the floor.
   Finish every request with `hive_reply` (`act: done`, or `refuse` and why).
 - **Shared memory.** `memory_wakeup` gives a short digest for the start of a
   task. `memory_search` recalls what the office already knows: search it

@@ -395,3 +395,25 @@ func TestSandboxOffShellFree(t *testing.T) {
 		t.Fatal("control files:", d)
 	}
 }
+
+// Stop records the jobs that run on; a compaction keeps the record, a new
+// start clears it.
+func TestStopRecordsBackgroundJobs(t *testing.T) {
+	f := setup(t, true)
+	run(t, f.env, map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "b1", "type": "shell", "status": "running"}}})
+	if tn := f.h.LastTurn("jim"); tn.Background != 1 || tn.Ended.IsZero() {
+		t.Fatalf("%+v", tn)
+	}
+	run(t, f.env, map[string]any{"hook_event_name": "SessionStart", "source": "compact"})
+	if f.h.LastTurn("jim").Background != 1 {
+		t.Fatal("a compaction dropped it")
+	}
+	run(t, f.env, map[string]any{"hook_event_name": "SessionStart", "source": "resume"})
+	if tn := f.h.LastTurn("jim"); !tn.Ended.IsZero() {
+		t.Fatalf("kept over a restart: %+v", tn)
+	}
+	run(t, f.env, map[string]any{"hook_event_name": "Stop"})
+	if tn := f.h.LastTurn("jim"); tn.Background != 0 || tn.Ended.IsZero() {
+		t.Fatalf("%+v", tn)
+	}
+}

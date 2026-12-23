@@ -152,7 +152,7 @@ func (s *State) OnTool(tool string, input any) {
 		s.RepeatKey, s.Repeat = k, 1
 	}
 	l := strings.ToLower(tool)
-	if writeTools[l] || strings.Contains(l, "hive_send") || strings.Contains(l, "hive_reply") || strings.Contains(l, "hive_done") {
+	if writeTools[l] || strings.Contains(l, "hive_send") || strings.Contains(l, "hive_reply") || strings.Contains(l, "hive_done") || strings.Contains(l, "hive_start") {
 		s.SinceProgress = 0
 		if s.Steered == "noprogress" {
 			s.Steered = ""

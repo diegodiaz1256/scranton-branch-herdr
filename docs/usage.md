@@ -575,7 +575,8 @@ sb avatars --json god jim:"qa tester"   # portraits as 14x14 "#rrggbb" pixels
 0 past 9), `role`, `engine`, `state` (the dashboard's: `offline`, `crashed`,
 `approval`, `HALTED`, `paused`, `breaker`, `limited`, else herdr's `idle`,
 `working`, `blocked`, `done`, `starting`), `herdr_state`, `god`, `live`,
-`pane`, `workspace`, `unread`, `held` (why its mail waits though it is idle:
+`pane`, `workspace`, `unread` (all in its inbox), `mail` (the same by state:
+`new`, `seen`, `in_progress`, and `waiting_for`), `held` (why its mail waits though it is idle:
 `dialog`, `halted`, `paused`, `breaker`, `limit`, `backoff`, `draft`), `asking`, `halted`, `paused`, `crashed`,
 `cost_state`, `sandbox`, `task`, `color` (256-color index), `color_hex` and
 `icon`. `approvals` holds `total`, `permissions` (the workers' permission

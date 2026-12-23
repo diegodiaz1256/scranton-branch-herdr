@@ -172,6 +172,9 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		if s.Block != "" {
 			return reply(withSpend(event, "", s))
 		}
+		if src, _ := p["source"].(string); event == "SessionStart" && src != "compact" {
+			h.ForgetTurn(env.Agent)
+		}
 		return reply(withSpend(event, Context(h, env.Agent, event), s))
 	case "PermissionRequest":
 		if Asker != nil {
@@ -188,6 +191,11 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 		return reply(map[string]any{})
 	case "Stop", "SubagentStop":
 		spend(h, env, event, p)
+		if event == "Stop" {
+			// Claude Code lists the jobs that run on after the turn.
+			jobs, _ := p["background_tasks"].([]any)
+			h.EndTurn(env.Agent, len(jobs))
+		}
 		if event == "Stop" && TurnEnd != nil {
 			TurnEnd(h, env.Agent, false)
 		}
@@ -380,9 +388,9 @@ func Steer(h *hive.Hive, name, event string) string {
 		// (real-Claude E2E: a fresh hire's mail sat unread).
 		return "<hive-mail>\n" + hive.NudgeText(h.AgentDir(name), pending) + "\n</hive-mail>"
 	}
-	h.MarkSeen(name, "steered", fresh)
-	// The router will not wake an agent for mail it was already shown.
-	h.MarkSeen(name, "nudged", fresh)
+	// The router will not wake an agent for mail it was already shown; if its
+	// turn ends without taking it on, the stall check reminds it (stall.go).
+	h.MarkShown(name, fresh)
 	return "<hive-mail>\n" + hive.NudgeText(h.AgentDir(name), pending) + "\n</hive-mail>"
 }
 

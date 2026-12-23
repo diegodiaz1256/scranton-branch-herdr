@@ -31,7 +31,9 @@ var protocolDocs = []protocolDoc{
 	{"messages.md", "Sending a message", "everyone", "the message JSON, which acts expect a reply, how to reach the human",
 		"To answer a message, use `hive_reply` (sb MCP) with its id: the answer goes to its sender, whatever\n" +
 			"else you write (the router enforces it), a `done`/`refuse` between workers also reaches god, and the\n" +
-			"message is filed. Answer every request you get, once, when its step is finished.\n\n" +
+			"message is filed. Answer every request you get, once, when its step is finished. If your turn ends\n" +
+			"before that, `hive_start(id, waiting_for)` marks it as in progress; a request you were shown and\n" +
+			"neither started nor answered, the office reminds you of.\n\n" +
 			"To start something new, use `hive_send`, or write one JSON file into your `outbox/`\n" +
 			"(any filename ending in `.json`):\n\n```json\n{\n  \"to\": \"<agent-id> | god | broadcast\",\n" +
 			"  \"act\": \"request | inform | propose | query | agree | refuse | done\",\n  \"subject\": \"one-line summary\",\n" +
@@ -206,7 +208,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 			"You are "+r.Name+", a worker in an office of coding agents. Your boss is "+god+". Role: "+orDefault(r.Role, "generalist")+".",
 			"RULES:",
 			"1. Work on requests in your hive inbox (each message has an id). If the human types to you here, answer here, not with hive mail.",
-			"2. Do exactly one step per request. Then answer it: hive_reply(in_reply_to=<its id>, act=\"done\", body=<result in 1-3 lines>). Cannot do it: act=\"refuse\" and why.",
+			"2. Do exactly one step per request. Then answer it: hive_reply(in_reply_to=<its id>, act=\"done\", body=<result in 1-3 lines>). Cannot do it: act=\"refuse\" and why. If your turn ends before it is finished: hive_start(id, waiting_for=<what>).",
 			"3. Answer hive mail always with hive_reply. Your answer goes to the sender, and "+god+" sees it too. Do not report to anyone else instead.",
 			"4. If your request says to ask another agent for something, use hive_send(to=<agent>, act=\"request\"), then end your turn.",
 			"5. Writes outside your folder are blocked by the office; if refused, report it, do not work around it.",
@@ -228,7 +230,7 @@ func (h *Hive) SystemPrompt(r Role, fence string) string {
 	lines = append(lines,
 		"Hive mail: handle it oldest first, one step per message. If two messages are about the same thing, the later one wins; a cancel never reverts finished or approved work without asking.",
 		"Write in the language of whoever wrote to you. A summary in this terminal is one line.",
-		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request, temp_request (a temp for one job), archive_request, schedule, task_cancel (also replaces)", false: ", task_cancel"}[r.Orchestrator]+".",
+		"TOOLS (sb MCP): hive_reply, hive_send, hive_inbox, hive_start, hive_roster, memory_wakeup, memory_search, memory_remember"+map[bool]string{true: ", hire_request, temp_request (a temp for one job), archive_request, schedule, task_cancel (also replaces)", false: ", task_cancel"}[r.Orchestrator]+".",
 		"SECRETS: you never see the human's secrets (API keys, passwords, database URLs); never look for, print or ask for one. A command that needs one is a RUNNER: runner_list shows them, runner_run(name) runs one in your folder and returns its output with secrets masked as ***; if none fits, runner_propose(name, command, secrets_needed, why) and the human decides.",
 		"YOUR HIVE FOLDER: "+dir+" (memory.md is yours). Never write into another agent's folder. Protocol details, only if needed: "+filepath.Join(h.Root, "PROTOCOL.md")+".",
 		"LINKS: every URL you show the human, here or in mail to them, is a Markdown link with a short text, e.g. [PR 42](https://github.com/acme/app/pull/42), never a bare URL: a bare one longer than the pane wraps, and a click opens only the part on that line.",

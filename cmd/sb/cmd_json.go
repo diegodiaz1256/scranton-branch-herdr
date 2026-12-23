@@ -37,24 +37,25 @@ type agentJSON struct {
 	// State is the dashboard's: offline, crashed, approval, HALTED,
 	// paused, breaker, limited, else herdr's (idle, working, blocked,
 	// done, starting). HerdrState is herdr's alone ("" offline).
-	State      string `json:"state"`
-	HerdrState string `json:"herdr_state"`
-	God        bool   `json:"god"`
-	Live       bool   `json:"live"`
-	Pane       string `json:"pane"`
-	Workspace  string `json:"workspace"`
-	Unread     int    `json:"unread"`
-	Held       string `json:"held"`   // why its mail waits though it is idle: dialog, halted, paused, breaker, limit, backoff, draft; "" when it does not
-	Asking     int    `json:"asking"` // its permission requests waiting for you
-	Halted     bool   `json:"halted"` // by you (sb halt)
-	Paused     bool   `json:"paused"`
-	Crashed    bool   `json:"crashed"`
-	CostState  string `json:"cost_state"` // "halted", "limited" or ""
-	Sandbox    string `json:"sandbox"`
-	Task       string `json:"task"` // what it does now, "" when nothing
-	Color      int    `json:"color"`
-	ColorHex   string `json:"color_hex"`
-	Icon       string `json:"icon"` // Nerd Font glyph (or ASCII, per SB_ICONS)
+	State      string         `json:"state"`
+	HerdrState string         `json:"herdr_state"`
+	God        bool           `json:"god"`
+	Live       bool           `json:"live"`
+	Pane       string         `json:"pane"`
+	Workspace  string         `json:"workspace"`
+	Unread     int            `json:"unread"` // all in its inbox; Mail has them by state
+	Mail       hive.MailCount `json:"mail"`
+	Held       string         `json:"held"`   // why its mail waits though it is idle: dialog, halted, paused, breaker, limit, backoff, draft; "" when it does not
+	Asking     int            `json:"asking"` // its permission requests waiting for you
+	Halted     bool           `json:"halted"` // by you (sb halt)
+	Paused     bool           `json:"paused"`
+	Crashed    bool           `json:"crashed"`
+	CostState  string         `json:"cost_state"` // "halted", "limited" or ""
+	Sandbox    string         `json:"sandbox"`
+	Task       string         `json:"task"` // what it does now, "" when nothing
+	Color      int            `json:"color"`
+	ColorHex   string         `json:"color_hex"`
+	Icon       string         `json:"icon"` // Nerd Font glyph (or ASCII, per SB_ICONS)
 }
 
 type askJSON struct {
@@ -122,7 +123,7 @@ func officeStatusJSON(c *herdr.Client, h *hive.Hive) statusJSON {
 	for _, r := range manageRows(c, h) {
 		av := avatar.For(r.Name, r.Role, r.Engine, r.God, mode)
 		a := agentJSON{Name: r.Name, Display: office.DisplayName(h, r.Name), Role: r.Role, Engine: r.Engine,
-			State: rowState(r), God: r.God, Live: r.Live, Pane: r.Pane, Unread: r.Unread, Asking: r.Asking,
+			State: rowState(r), God: r.God, Live: r.Live, Pane: r.Pane, Unread: r.Unread, Mail: r.Mail, Asking: r.Asking,
 			Halted: r.HumanHalted, Paused: r.Paused, Crashed: r.Crashed, CostState: r.CostState, Sandbox: r.Sandbox,
 			Task: r.Task, Color: av.Color, ColorHex: av.ColorHex(), Icon: av.Icon}
 		if i := slices.Index(order, r.Name); i >= 0 && i < 9 {
