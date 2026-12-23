@@ -78,6 +78,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	}
 	notifyHuman(c, h)
 	if h.CanRoute() {
+		ScheduleAttend(c, HireBin)    // attend.go: something waits for the human
 		UsageAlerts(c, h, time.Now()) // usagealerts.go
 	}
 	tasks := currentTasks(h)
@@ -98,7 +99,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 				MarkStopped(h, name)
 				_ = c.PaneClose(a.PaneID)
 				h.Log(map[string]any{"kind": "breaker-stop", "agent": name, "reason": why})
-				_ = c.Notify(name+" stopped by the office breaker", why)
+				Announce(c, NoticeLimit, name+" stopped by the office breaker", why)
 				continue
 			}
 		}
@@ -283,9 +284,8 @@ func notifyHuman(c *herdr.Client, h *hive.Hive) {
 	if b := hive.Clean(m.Body, 200); b != "" && b != body {
 		body += " — " + b
 	}
-	if c.Call("notification.show", map[string]any{"title": title, "body": body, "sound": "request"}, nil) == nil {
-		h.MarkSeen("human", "notified", fresh)
-	}
+	Announce(c, NoticeMail, title, body)
+	h.MarkSeen("human", "notified", fresh) // told, or silenced on purpose: the inbox count stays
 }
 
 // CurrentTasks is each agent's current task (its oldest open request).

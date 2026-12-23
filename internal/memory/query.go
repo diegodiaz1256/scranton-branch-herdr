@@ -79,6 +79,26 @@ func (s Status) IndexLine() string {
 	return l
 }
 
+// FailingLine says since when the index of the hive at root fails, "" when
+// it does not: one small file read, for a view that refreshes.
+func FailingLine(root string) string {
+	s := LoadState(root)
+	if s.FailingSince.IsZero() {
+		return ""
+	}
+	l := "memory: last indexed "
+	if s.LastIndexed.IsZero() {
+		l += "never"
+	} else {
+		l += s.LastIndexed.Local().Format("2006-01-02 15:04")
+	}
+	l += ", failing since " + s.FailingSince.Local().Format("2006-01-02 15:04")
+	if s.LastError != "" {
+		l += ": " + s.LastError
+	}
+	return l
+}
+
 // GetStatus reports the mode the next search would use, and why.
 func GetStatus(root string) Status {
 	p := OpenPalace(root)

@@ -104,7 +104,7 @@ func toast(c *herdr.Client, title, body string) {
 // actionIDs are the plugin actions sb knows; herdr-plugin.toml lists the
 // same ones (a test keeps them in step).
 var actionIDs = []string{"open", "close", "manage", "dashboard", "launcher", "quick", "keys", "review-hires", "orchestrator", "hire", "edit", "message-god", "message-agent", "inbox", "halt", "steer", "fire", "status", "memory", "connectors", "stop-all", "schedules", "pause", "open-link", "apply-update", "closing-time", "limits-clear", "policy",
-	"jump", "next", "restart", "restart-force", "approval-allow", "approval-deny", "hire-approve", "hire-reject", "office-open",
+	"approvals", "jump", "next", "restart", "restart-force", "approval-allow", "approval-deny", "hire-approve", "hire-reject", "office-open",
 	"agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8", "agent-9"}
 
 // cmdAction runs one plugin action. Actions have no terminal: results and
@@ -128,6 +128,9 @@ func cmdAction(args []string) error {
 			target = focusedAgent(c, h, p)
 		}
 		return openPopup(herdr.New(), "quick", p, map[string]string{"SB_POPUP": "quick", "SB_TARGET": target, "SB_CTX": os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")})
+	}
+	if args[0] == "approvals" { // every open office's: it needs none here
+		return openPopup(herdr.New(), "approvals", p, map[string]string{"SB_POPUP": "approvals"})
 	}
 	if args[0] == "quick-do" {
 		// What a quick menu item left to do once its popup closed (a pane

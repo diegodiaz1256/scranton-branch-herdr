@@ -205,10 +205,18 @@ func runDoctor(e doctorEnv) []docCheck {
 	switch {
 	case !strings.Contains(string(cfg), keysBegin):
 		add("shortcuts", docWarn, "the Alt shortcuts are not installed", "sb keys install")
-	case !strings.Contains(string(cfg), strings.TrimSpace(keysBlock(true))) && !strings.Contains(string(cfg), strings.TrimSpace(keysBlock(false))):
+	case withKeys(string(cfg)) != string(cfg):
 		add("shortcuts", docWarn, "the Alt shortcuts are from an older sb", "sb keys install")
 	default:
 		add("shortcuts", docOK, "installed", "")
+	}
+
+	// herdr's toasts are off unless its config turns them on: approvals would
+	// show only in the indicator.
+	if m := toastRe.FindStringSubmatch(string(cfg)); m == nil || m[1] == "off" {
+		add("notices", docWarn, "herdr's toasts are off: no notice when an agent waits for you", "in "+filepath.Join(e.configDir, "config.toml")+": [ui.toast] delivery = \"herdr\"   (then sb notify test)")
+	} else {
+		add("notices", docOK, "herdr toasts: "+m[1], "")
 	}
 
 	// Engines on PATH, and their login files (presence only).
@@ -407,3 +415,6 @@ func doctorSetupItems() []setupItem {
 	}
 	return out
 }
+
+// toastRe is [ui.toast] delivery in herdr's config.
+var toastRe = regexp.MustCompile(`(?ms)^[ \t]*\[ui\.toast\][ \t]*(?:#[^\n]*)?\n(?:[^\[\n][^\n]*\n|[ \t]*\n)*?[ \t]*delivery[ \t]*=[ \t]*"(\w+)"`)

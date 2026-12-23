@@ -49,6 +49,9 @@ type tuiData struct {
 	Vault       vaultData           // secrets, runners, asks, grants: never a value
 	Asks        []office.PermAskReq // workers' permission requests waiting for the human
 
+	Waiting []office.WaitItem // every open office's (otui_waiting.go)
+	MemFail string            // the shared memory's index fails: since when ("" it does not)
+
 	// The agents' branches, merge requests, pull requests (otui_changes.go).
 	Rev    reviewData
 	Policy policyData // sensitivity zones: levels, clearances, gateway state, held mail
@@ -122,6 +125,12 @@ func (l *loader) load(sel string) tuiData {
 	d.Costs = office.ManageCost(h, time.Now())
 	d.Hires, d.Rows = office.PendingHires(h), manageRowsCost(c, h, d.Costs)
 	d.Asks = office.WaitingAsks(h)
+	if c != nil {
+		d.Waiting = office.WaitingAll(c)
+	} else {
+		d.Waiting = office.Waiting(h)
+	}
+	d.MemFail = memory.FailingLine(h.Root)
 	msgs := readLogMsgs(h)
 	d.HumanPend = map[string]bool{}
 	for _, p := range h.Pending("human") {

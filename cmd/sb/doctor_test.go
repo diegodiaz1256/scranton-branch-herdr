@@ -28,7 +28,7 @@ func fakeDoctor(t *testing.T) (doctorEnv, string) {
 	cfg := filepath.Join(home, ".config", "herdr")
 	_ = os.MkdirAll(cfg, 0o755)
 	_ = os.WriteFile(filepath.Join(cfg, "plugins.json"), []byte(`[{"plugin_id":"scranton-branch","plugin_root":"`+co+`","enabled":true}]`), 0o644)
-	_ = os.WriteFile(filepath.Join(cfg, "config.toml"), []byte(keysBlock(true)), 0o644)
+	_ = os.WriteFile(filepath.Join(cfg, "config.toml"), []byte(withKeys("[ui.toast]\ndelivery = \"herdr\"\n")), 0o644)
 	_ = os.MkdirAll(filepath.Join(home, ".claude"), 0o700)
 	_ = os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), []byte("{}"), 0o600)
 	onPath := map[string]string{"herdr": "/usr/bin/herdr", "claude": "/usr/bin/claude", "codex": "/usr/bin/codex", "sb": filepath.Join(home, ".local", "bin", "sb")}

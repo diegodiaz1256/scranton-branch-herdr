@@ -156,6 +156,7 @@ func workspaceTokens(c *herdr.Client, h *hive.Hive, live map[string]herdr.Agent,
 		"sb_working":      strconv.Itoa(working),
 		"sb_blocked":      strconv.Itoa(blocked),
 		"sb_human_unread": strconv.Itoa(len(h.Pending("human"))),
+		"sb_waiting":      waitToken(WaitLine(WaitingAll(c), time.Now())), // every office's (attend.go)
 	}
 }
 

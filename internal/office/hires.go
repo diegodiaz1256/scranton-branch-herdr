@@ -253,9 +253,8 @@ func ProcessHires(c *herdr.Client, h *hive.Hive, sbBin string) []string {
 			file(".queued")
 			h.Log(map[string]any{"kind": "hire-requested", "agent": req.Name, "from": who, "engine": req.Kind, "role": req.Role})
 			if c != nil {
-				_ = c.Call("notification.show", map[string]any{
-					"title": "Hire request: " + avatar.For(req.Name, req.Role, req.Kind, false, IconMode(h)).Prefix() + hive.Clean(req.Name, 32) + " (" + hive.Clean(orDefault(req.Role, "agent"), 40) + ")",
-					"body":  "from " + hive.Clean(who, 32) + " · prefix+d to review (Office: manage)", "sound": "request"}, nil)
+				Announce(c, NoticeApproval, "Hire request: "+avatar.For(req.Name, req.Role, req.Kind, false, IconMode(h)).Prefix()+hive.Clean(req.Name, 32)+" ("+hive.Clean(orDefault(req.Role, "agent"), 40)+")",
+					"from "+hive.Clean(who, 32)+" · Alt+Y to review (Office: approvals)")
 			}
 		}
 	}

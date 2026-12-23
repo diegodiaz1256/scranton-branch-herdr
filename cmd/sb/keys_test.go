@@ -75,16 +75,16 @@ func TestKeysInstall(t *testing.T) {
 func TestKeysWindowTitle(t *testing.T) {
 	noUI := "onboarding = false\n"
 	got := withKeys(noUI)
-	if !strings.Contains(got, "[ui]\n"+titleLine+"\n"+keysEnd) || withKeys(got) != got || stripKeysBlock(got) != noUI {
+	if !strings.Contains(got, "[ui]\n"+titleLine+"\n"+barLine()+"\n"+spacesTable+keysEnd) || withKeys(got) != got || stripKeysBlock(got) != noUI {
 		t.Fatalf("no [ui]:\n%s", got)
 	}
 	ui := "[ui]\nstatus_indicators = \"symbols\"\n"
 	got = withKeys(ui)
-	if !strings.HasPrefix(got, "[ui]\n"+titleLine+"\nstatus_indicators") || strings.Count(got, "[ui]") != 1 || withKeys(got) != got || stripKeysBlock(got) != ui {
+	if !strings.HasPrefix(got, "[ui]\n"+titleLine+"\n"+barLine()+"\nstatus_indicators") || strings.Count(got, "[ui]") != 1 || withKeys(got) != got || stripKeysBlock(got) != ui {
 		t.Fatalf("with [ui]:\n%s", got)
 	}
-	own := "[ui]\nwindow_title = \"{workspace}\"\n"
-	if got = withKeys(own); strings.Contains(got, titleLine) || stripKeysBlock(got) != own {
+	own := "[ui]\nwindow_title = \"{workspace}\"\ntab_bar_right = [\n  { type = \"zoom\" },\n]\n[ui.sidebar.spaces]\nrow_gap = 1\n"
+	if got = withKeys(own); strings.Contains(got, titleLine) || strings.Contains(got, "sb_waiting") || strings.Contains(got, "waiting --line") || !strings.Contains(keysHint(got), "sb_waiting") || stripKeysBlock(got) != own {
 		t.Fatalf("own title:\n%s", got)
 	}
 }

@@ -120,7 +120,7 @@ func UsageAlerts(c *herdr.Client, h *hive.Hive, now time.Time) {
 	for _, t := range toasts {
 		h.Log(map[string]any{"kind": "usage-alert", "title": t[0]})
 		if c != nil {
-			_ = c.Call("notification.show", map[string]any{"title": t[0], "body": t[1], "sound": "request"}, nil)
+			Announce(c, NoticeLimit, t[0], t[1])
 		}
 	}
 }

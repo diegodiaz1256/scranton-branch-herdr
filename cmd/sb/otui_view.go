@@ -236,6 +236,35 @@ func (m *tuiModel) header(W int) string {
 	if vw(left)+vw(mid)+vw(right) > W {
 		left = brand
 	}
+	// What waits for the human goes first and stays: the counts give way.
+	alert, memAt := m.waitBadge(), -1
+	if m.d.MemFail != "" {
+		memAt = vw(alert)
+		alert += on(colBlocked).Render("✖ memory ")
+	}
+	if alert != "" {
+		if vw(left)+vw(alert)+vw(mid)+vw(right) > W {
+			left = brand
+		}
+		if vw(left)+vw(alert)+vw(mid)+vw(right) > W {
+			mid = inbox
+		}
+		if vw(left)+vw(alert)+vw(mid)+vw(right) > W {
+			mid, inbox = "", ""
+		}
+		if vw(left)+vw(alert)+vw(mid)+vw(right) > W {
+			left = ""
+		}
+		aw := vw(alert)
+		if memAt >= 0 {
+			m.z.add(vw(left)+memAt, 0, aw-memAt, 1, "hdr:memory")
+			aw = memAt
+		}
+		if aw > 0 {
+			m.z.add(vw(left), 0, aw, 1, "hdr:waiting")
+		}
+		left += alert
+	}
 	gap := max(W-vw(left)-vw(mid)-vw(right), 0)
 	line := left + mid + stHeader.Render(strings.Repeat(" ", gap)) + right
 	x := vw(left) + vw(mid) + gap
@@ -1360,6 +1389,9 @@ func (m *tuiModel) viewMemory(x0, y0, w, h int) []string {
 			}
 		}
 		body = append(body, memBadge(m.memMode)+" "+stDim.Render(clip(what+" · "+m.memLabel, max(cw-12, 10))))
+		if m.d.MemFail != "" {
+			body = append(body, fg(colBlocked).Render(clip(hive.Clean(m.d.MemFail, 300), cw)))
+		}
 		if m.memNote != "" {
 			body = append(body, fg(colBlocked).Render(clip("semantic search failed: "+hive.Clean(m.memNote, 200), cw)))
 		}

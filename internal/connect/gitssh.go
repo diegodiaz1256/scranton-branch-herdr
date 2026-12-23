@@ -145,7 +145,7 @@ func NewGitSSH(h *hive.Hive, agent string, defaults []office.GitRule) *GitSSH {
 				return false, false
 			}
 			h.Log(map[string]any{"kind": "git-asked", "agent": agent, "target": office.GitTarget(host, port, repo), "mode": mode, "id": a.ID})
-			notifyHuman(h, "sb: "+agent+" wants git ("+mode+") on "+office.GitTarget(host, port, repo), "Approve or decline in the dashboard's Secrets view (V), or sb runner approve "+a.ID)
+			notifyHuman(h, "sb: "+agent+" wants git ("+mode+") on "+office.GitTarget(host, port, repo), "Alt+Y answers (Office: approvals), or sb runner approve "+a.ID)
 			ans, ok := office.WaitRunnerAnswer(h, a.ID, GitAskWait)
 			if !ok {
 				return false, false

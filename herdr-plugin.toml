@@ -81,6 +81,12 @@ contexts = ["workspace", "pane"]
 command = ["./bin/sb", "action", "keys"]
 
 [[actions]]
+id = "approvals"
+title = "Office: approvals (everything that waits for you, in every open office)"
+contexts = ["workspace", "pane"]
+command = ["./bin/sb", "action", "approvals"]
+
+[[actions]]
 id = "review-hires"
 title = "Office: review hires (approve, edit or reject hire requests)"
 contexts = ["workspace", "pane"]
@@ -437,6 +443,16 @@ placement = "popup"
 width = 100
 height = 24
 command = ["./bin/sb", "popup", "keys"]
+
+# Office: approvals (Alt+Y): permissions, git, Docker, runs, hires and
+# crashes of every open office, answered in one place.
+[[panes]]
+id = "approvals"
+title = "Approvals"
+placement = "popup"
+width = 110
+height = "70%"
+command = ["./bin/sb", "popup", "approvals"]
 
 # Office: go to an agent (Alt+J): every agent, type to filter.
 [[panes]]

@@ -74,9 +74,9 @@ func notifyAsk(c *herdr.Client, h *hive.Hive, r PermAskReq) {
 	if c == nil {
 		return
 	}
-	_ = c.Call("notification.show", map[string]any{
-		"title": "Approval: " + AvatarOf(h, r.Agent).Prefix() + hive.Clean(r.Agent, 32) + " asks",
-		"body":  r.Summary(120) + " · Office: manage, Hires (6): l allow · d deny, or in its pane", "sound": "request"}, nil)
+	Announce(c, NoticeApproval, "Approval: "+AvatarOf(h, r.Agent).Prefix()+hive.Clean(r.Agent, 32)+" asks",
+		r.Summary(120)+" · Alt+Y (Office: approvals), or in its pane")
+	ScheduleAttend(c, HireBin)
 }
 
 // CrashPath is the mark a supervisor leaves while its CLI keeps crashing
@@ -133,7 +133,7 @@ func NotifyCrashed(c *herdr.Client, h *hive.Hive, name string, exits int, window
 	if c == nil {
 		return
 	}
-	_ = c.Call("notification.show", map[string]any{
-		"title": AvatarOf(h, name).Prefix() + hive.Clean(name, 32) + " keeps crashing",
-		"body":  "exited " + strconv.Itoa(exits) + " times in " + window.String() + ": it waits. Enter in its pane, r in Office: manage or sb restart " + name + " starts it again.", "sound": "request"}, nil)
+	Announce(c, NoticeCrash, AvatarOf(h, name).Prefix()+hive.Clean(name, 32)+" keeps crashing",
+		"exited "+strconv.Itoa(exits)+" times in "+window.String()+": it waits. Enter in its pane, Alt+Y, r in Office: manage or sb restart "+name+" starts it again.")
+	ScheduleAttend(c, HireBin)
 }

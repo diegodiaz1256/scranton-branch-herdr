@@ -64,6 +64,7 @@ On the office's workspace:
 | `sb_approvals` | both together |
 | `sb_agents`, `sb_live`, `sb_working`, `sb_blocked` | members; running; working; blocked |
 | `sb_human_unread` | your unread hive mail |
+| `sb_waiting` | what waits for you in every open office: `⚑ 2 approvals, oldest 12 min`; not set while nothing waits |
 | `sb_offices` | every office of the session, JSON: `[{"name","open","workspace","agents"}]`, the open ones first; in parts (above). Past 960 characters the offices used longest ago are left out: `sb office list --json` has them all |
 
 On each running agent's pane (besides the sidebar's `sb_role`, `sb_line`,
@@ -225,7 +226,54 @@ What herdr shows natively:
 - The sidebar line says `⚑ waits for your approval` on a worker with a
   permission request, `⚑ N approval(s) waiting` on the orchestrator, and
   `✖ crashed` on an agent whose CLI keeps exiting.
+- What waits for you, always in sight (see Approvals and notices).
 - herdr's own agent states (idle, working, blocked, done) and notifications.
+
+## Approvals and notices
+
+Permission prompts, git, SSH and Docker questions, runs, hire requests and
+agents that keep crashing wait for you in one list, whatever office they
+come from.
+
+**In sight from anywhere.** While something waits, the right end of herdr's
+tab bar says `🔴 2 approvals, oldest 12 min`, each workspace in the sidebar
+has the same line in red, and so does the header of the dashboard. `sb keys
+install` writes the first two into herdr's config (run it again after an
+update); if you have a `tab_bar_right` or a `[ui.sidebar.spaces]` of your
+own, it leaves them alone and prints what to add. A narrow tab bar gives way
+to the tabs: the sidebar still shows it.
+
+**One popup.** Alt+Y (Office: approvals; `!` in the dashboard) lists them
+all, the oldest first, with the agent, its office, the command, its reason
+when it gave one, and how long it has waited: `l` allow, `a` always, `d`
+deny (with a note), `v` the whole request, `g` go to the agent. In a shell:
+`sb waiting` (`--json` for scripts).
+
+**Until you answer.** An approval is told again after 2, 5 and 15 minutes,
+then every 15; several that are due share one notice.
+
+```sh
+sb notify                    # what is set
+sb notify remind 1,5,10      # or off
+sb notify desktop on         # also a Windows toast (WSL), notify-send or macOS notification
+sb notify dnd 45m            # do not disturb: on, off, 45m, 18:00
+sb notify set mail off       # a kind's level
+sb notify test               # one of each, and what went wrong
+```
+
+| Level | What you get | Default for |
+|---|---|---|
+| insist | sound, desktop, again until answered | `approval`, `crash` |
+| notify | a toast with a sound, once | `limit` (usage limits, the breaker, a stalled office) |
+| quiet | a toast without a sound | `mail`, `done` |
+| off | nothing | |
+
+Do not disturb silences all of it; the indicator stays, and what is due is
+told when it ends. The choice is yours, for every office (`notify.json` in
+sb's state folder). herdr's own toasts are off until its config says
+`[ui.toast] delivery = "herdr"`; `sb doctor` checks it. With `delivery =
+"system"` herdr already sends desktop notifications: leave `sb notify
+desktop` off then.
 
 ## New, seen, in progress
 
@@ -297,6 +345,7 @@ program in the pane (e.g. readline's Alt+D).
 | Alt+1..9 | go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed) |
 | Alt+j | go to any agent: type part of its name |
 | Alt+n | go to the next agent that needs you (approval, question, crash, mail for you, idle with mail) |
+| Alt+y | approvals: everything that waits for you, in every open office (allow, always, deny) |
 | Alt+m | message the focused agent |
 | Alt+g | message the orchestrator (god) |
 | Alt+s | steer the focused agent mid-turn |

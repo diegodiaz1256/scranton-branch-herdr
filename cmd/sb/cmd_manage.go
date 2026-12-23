@@ -26,6 +26,7 @@ import (
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/memory"
 	"scranton-branch-herdr/internal/office"
 )
 
@@ -678,6 +679,10 @@ func cmdManage(args []string) error {
 			v.Now, v.Feed = loadNow(h, h.Members(), msgs, 300)
 			pushDoing(c, rows, v.Now, doingSent)
 			v.Icons = office.IconMode(h)
+			v.Alert = office.WaitLine(office.WaitingAll(c), time.Now())
+			if memory.FailingLine(h.Root) != "" {
+				v.Alert = strings.TrimPrefix(v.Alert+", memory index failing", ", ")
+			}
 			loaded = time.Now()
 		}
 		if hiresMode && len(hires) == 0 && inflight.Load() == 0 {

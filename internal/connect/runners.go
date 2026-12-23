@@ -308,7 +308,7 @@ func RunnerRun(h *hive.Hive, agent, name string) (string, error) {
 			return "", err
 		}
 		h.Log(map[string]any{"kind": "runner-asked", "agent": agent, "runner": r.Name, "id": ask.ID})
-		notifyHuman(h, "sb: "+agent+" wants to run "+r.Name, "Approve or decline in the dashboard's Secrets view (V), or sb runner approve "+ask.ID)
+		notifyHuman(h, "sb: "+agent+" wants to run "+r.Name, "Alt+Y answers (Office: approvals), or sb runner approve "+ask.ID)
 		ans, ok := office.WaitRunnerAnswer(h, ask.ID, RunnerAskWait)
 		switch {
 		case !ok:

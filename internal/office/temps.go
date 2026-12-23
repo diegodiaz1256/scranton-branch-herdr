@@ -463,8 +463,7 @@ func queuePending(c *herdr.Client, h *hive.Hive, p PendingHire, title string) er
 	}
 	h.Log(map[string]any{"kind": "hire-requested", "agent": p.Name, "from": p.From, "engine": p.Kind, "role": p.Role, "temp": p.Temp != nil, "archive": p.Archive})
 	if c != nil {
-		_ = c.Call("notification.show", map[string]any{"title": title, "sound": "request",
-			"body": "from " + hive.Clean(p.From, 32) + ": " + hive.Clean(p.Role, 120) + " · prefix+d to review (Office: manage)"}, nil)
+		Announce(c, NoticeApproval, title, "from "+hive.Clean(p.From, 32)+": "+hive.Clean(p.Role, 120)+" · Alt+Y to review (Office: approvals)")
 	}
 	return nil
 }

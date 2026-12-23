@@ -63,6 +63,7 @@ type dashView struct {
 	Reader    *reader
 	Dashboard bool        // a tab of its own: Enter focuses and stays open
 	Icons     avatar.Mode // the avatar icon set
+	Alert     string      // what waits for the human anywhere, a failing index
 }
 
 // tabHelp: each view's keys, full and short.
@@ -167,6 +168,9 @@ func dashTitle(v dashView, extra string) string {
 	mode := ""
 	if v.Dashboard {
 		mode = " · live"
+	}
+	if v.Alert != "" {
+		extra = v.Alert + " · " + extra
 	}
 	return "\x1b[1m" + cutWidth(fmt.Sprintf("Scranton Branch · Office %s%s · %s · your inbox %d", hive.Clean(v.Session, 24), mode, extra, v.HumanUnread), v.Width-1) + "\x1b[0m"
 }

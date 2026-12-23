@@ -26,7 +26,7 @@ import (
 func init() {
 	register("cost", "spend per agent, from the Claude, Codex and Gemini session files: sb cost [--today] [--office] [--json]", cmdCost)
 	register("limits", "breaker and usage limits: list | reset <agent>|--all | clear [agent|--provider P|--all] | set <key> <value> | wake", cmdLimits)
-	cost.Notify = func(title, body string) { _ = herdr.New().Notify(title, body) }
+	cost.Notify = func(title, body string) { office.Announce(herdr.New(), office.NoticeLimit, title, body) }
 }
 
 func cmdCost(args []string) error {

@@ -89,7 +89,7 @@ func HoldAuto(c *herdr.Client, h *hive.Hive, name string, a herdr.Agent, now tim
 
 func notifyResumed(c *herdr.Client, name string) {
 	if c != nil {
-		_ = c.Notify(name+": usage limit over", "Office nudges to it resume.")
+		Announce(c, NoticeDone, name+": usage limit over", "Office nudges to it resume.")
 	}
 }
 

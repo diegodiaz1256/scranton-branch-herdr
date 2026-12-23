@@ -16,11 +16,12 @@ import (
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/office"
 	"scranton-branch-herdr/internal/policy"
 )
 
 func init() {
-	policy.Notify = func(h *hive.Hive, title, body string) { _ = herdr.New().Notify(title, body) }
+	policy.Notify = func(h *hive.Hive, title, body string) { office.Announce(herdr.New(), office.NoticeMail, title, body) }
 }
 
 // kindTag marks the items that are not mail going down a level.

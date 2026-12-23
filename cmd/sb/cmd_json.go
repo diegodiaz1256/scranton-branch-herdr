@@ -16,6 +16,7 @@ import (
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/memory"
 	"scranton-branch-herdr/internal/office"
 )
 
@@ -93,6 +94,30 @@ type statusJSON struct {
 	HumanUnread int           `json:"human_unread"`
 	Agents      []agentJSON   `json:"agents"`
 	Approvals   approvalsJSON `json:"approvals"`
+	Memory      memoryJSON    `json:"memory"`
+}
+
+// memoryJSON is the shared memory's index.
+type memoryJSON struct {
+	LastIndexed  *time.Time `json:"last_indexed"`  // null: never
+	FailingSince *time.Time `json:"failing_since"` // null: it works
+	Waiting      int        `json:"waiting"`       // notes not indexed yet
+	Error        string     `json:"error"`
+}
+
+func memoryStatus(h *hive.Hive) memoryJSON {
+	s := memory.LoadState(h.Root)
+	at := func(t time.Time) *time.Time {
+		if t.IsZero() {
+			return nil
+		}
+		return &t
+	}
+	m := memoryJSON{LastIndexed: at(s.LastIndexed), FailingSince: at(s.FailingSince), Waiting: s.Waiting}
+	if m.FailingSince != nil {
+		m.Error = hive.Clean(s.LastError, 300)
+	}
+	return m
 }
 
 func hiresJSON(h *hive.Hive) []hireJSON {
@@ -119,7 +144,7 @@ func officeStatusJSON(c *herdr.Client, h *hive.Hive) statusJSON {
 	order := office.Order(h)
 	mode := office.IconMode(h)
 	st := statusJSON{V: jsonVersion, Session: herdr.SessionName(c.Socket), Office: h.Name(), Hive: h.Root,
-		Project: o.Project, Workspace: o.Workspace, HumanUnread: len(h.Pending("human")), Agents: []agentJSON{}, Approvals: approvals(h)}
+		Project: o.Project, Workspace: o.Workspace, HumanUnread: len(h.Pending("human")), Agents: []agentJSON{}, Approvals: approvals(h), Memory: memoryStatus(h)}
 	for _, r := range manageRows(c, h) {
 		av := avatar.For(r.Name, r.Role, r.Engine, r.God, mode)
 		a := agentJSON{Name: r.Name, Display: office.DisplayName(h, r.Name), Role: r.Role, Engine: r.Engine,

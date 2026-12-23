@@ -100,7 +100,7 @@ func NewDockerProxy(h *hive.Hive, agent string, upstream func() string) *DockerP
 			return false, "could not ask the human: " + err.Error()
 		}
 		h.Log(map[string]any{"kind": "docker-asked", "agent": agent, "op": op, "object": obj, "id": a.ID})
-		notifyHuman(h, "sb: "+agent+" wants to docker "+op+" "+obj, "Approve or decline in the dashboard's Secrets view (V), or sb runner approve "+a.ID)
+		notifyHuman(h, "sb: "+agent+" wants to docker "+op+" "+obj, "Alt+Y answers (Office: approvals), or sb runner approve "+a.ID)
 		ans, ok := office.WaitRunnerAnswer(h, a.ID, DockerAskWait)
 		switch {
 		case !ok:

@@ -24,10 +24,10 @@ import (
 )
 
 // soloModes: one dialog alone; anything else start knows is a view.
-var soloModes = map[string]bool{"send": true, "steer": true, "fire": true, "stop-all": true, "office-close": true, "hire": true, "edit": true, "office": true, "keys": true, "launcher": true, "quick": true, "jump": true}
+var soloModes = map[string]bool{"send": true, "steer": true, "fire": true, "stop-all": true, "office-close": true, "hire": true, "edit": true, "office": true, "keys": true, "launcher": true, "quick": true, "jump": true, "approvals": true}
 
 // noOfficeModes work without an open office.
-var noOfficeModes = map[string]bool{"office": true, "keys": true, "launcher": true, "quick": true}
+var noOfficeModes = map[string]bool{"office": true, "keys": true, "launcher": true, "quick": true, "approvals": true}
 
 // tuiMode: the popup modes the TUI answers.
 func tuiMode(mode string) bool {
@@ -65,10 +65,10 @@ func popupTUI(mode, target, then string) error {
 	if mode == "keys" || mode == "launcher" {
 		return runOfficeTUI(herdr.New(), nil, envCtx(), tuiOpts{mode: mode})
 	}
-	if mode == "quick" {
+	if mode == "quick" || mode == "approvals" {
 		c, h, err := openHive()
 		if err != nil {
-			h = nil // no office here: the global actions
+			h = nil // no office here: the global actions, every office's approvals
 		}
 		return runOfficeTUI(c, h, envCtx(), tuiOpts{mode: mode, target: target})
 	}
@@ -157,6 +157,8 @@ func (m *tuiModel) start(mode, target string) tea.Cmd {
 		return m.openOffices("")
 	case "jump": // cmd_jump.go
 		m.openJump()
+	case "approvals": // otui_waiting.go
+		return m.openWaiting()
 	case "keys":
 		m.modal = newText("Shortcuts", keysLines())
 	case "launcher":

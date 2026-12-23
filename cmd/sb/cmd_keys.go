@@ -41,6 +41,7 @@ var keyTable = []keyBind{
 	{"alt+1..9", "agent-", "go to agent 1..9 (the number in the sidebar; a stopped one starts, resumed)"},
 	{"alt+j", "jump", "go to any agent: type part of its name"},
 	{"alt+n", "next", "go to the next agent that needs you (approval, question, crash, mail for you, idle with mail)"},
+	{"alt+y", "approvals", "approvals: everything that waits for you, in every open office (allow, always, deny)"},
 	{"alt+m", "message-agent", "message the focused agent"},
 	{"alt+g", "message-god", "message the orchestrator (god)"},
 	{"alt+s", "steer", "steer the focused agent mid-turn"},
@@ -109,7 +110,28 @@ func keysText() string {
 // window_title of the user's own is left alone.
 const titleLine = `window_title = "🐐 {workspace}" # scranton-branch`
 
+// barLine shows what waits for the human at the right of herdr's tab bar,
+// from any workspace (sb waiting --line). Marked like titleLine; a
+// tab_bar_right of the user's own is left alone (keysHint says what to add).
+func barLine() string { return "tab_bar_right = [" + barEntry() + "] # scranton-branch" }
+
+func barEntry() string {
+	return fmt.Sprintf("{ type = \"command\", command = %q, interval_seconds = 5, timeout_seconds = 4 }", shQuote(sbBin())+" waiting --line")
+}
+
+// spacesTable adds a red line with it to every workspace in the sidebar
+// (herdr hides the row while nothing waits), unless the user has a layout
+// of their own.
+const spacesTable = `[ui.sidebar.spaces]
+rows = [["state_icon", "workspace"], ["branch", "git_status"], [{ token = "$sb_waiting", fg = "#ff5f5f", bold = true }]]
+`
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 var (
+	barRe      = regexp.MustCompile(`(?m)^[ \t]*(ui\.)?tab_bar_right[ \t]*=`)
+	ourBarRe   = regexp.MustCompile(`(?m)^tab_bar_right = .*# scranton-branch\n?`)
+	spacesRe   = regexp.MustCompile(`(?m)^[ \t]*(\[ui\.sidebar\.spaces|\[ui\.sidebar\][ \t]*$|(ui\.)?sidebar\.spaces)`)
 	uiRe       = regexp.MustCompile(`(?m)^[ \t]*\[ui\][ \t]*$`)
 	titleRe    = regexp.MustCompile(`(?m)^[ \t]*window_title[ \t]*=`)
 	ourTitleRe = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(titleLine) + `\n?`)
@@ -118,7 +140,7 @@ var (
 // stripKeysBlock removes our block (and the blank line before it) and our
 // window title.
 func stripKeysBlock(s string) string {
-	s = ourTitleRe.ReplaceAllString(s, "")
+	s = ourBarRe.ReplaceAllString(ourTitleRe.ReplaceAllString(s, ""), "")
 	re := regexp.MustCompile(`(?s)\n*` + regexp.QuoteMeta(keysBegin) + `.*?` + regexp.QuoteMeta(keysEnd) + `\n?`)
 	out := re.ReplaceAllString(s, "\n")
 	if strings.TrimSpace(out) == "" {
@@ -135,17 +157,39 @@ var indexedRe = regexp.MustCompile(`(?m)^\s*\[keys\.indexed\]`)
 func withKeys(s string) string {
 	base := stripKeysBlock(s)
 	block := keysBlock(!indexedRe.MatchString(base))
+	ours := ""
 	if !titleRe.MatchString(base) {
+		ours += "\n" + titleLine
+	}
+	if !barRe.MatchString(base) {
+		ours += "\n" + barLine()
+	}
+	if ours != "" {
 		if loc := uiRe.FindStringIndex(base); loc != nil {
-			base = base[:loc[1]] + "\n" + titleLine + base[loc[1]:]
+			base = base[:loc[1]] + ours + base[loc[1]:]
 		} else {
-			block = strings.Replace(block, keysEnd, "[ui]\n"+titleLine+"\n"+keysEnd, 1)
+			block = strings.Replace(block, keysEnd, "[ui]"+ours+"\n"+keysEnd, 1)
 		}
+	}
+	if !spacesRe.MatchString(base) {
+		block = strings.Replace(block, keysEnd, spacesTable+keysEnd, 1)
 	}
 	if base == "" {
 		return block
 	}
 	return base + "\n" + block
+}
+
+// keysHint is what the user's own layout keeps install from adding.
+func keysHint(cfg string) string {
+	base, out := stripKeysBlock(cfg), ""
+	if barRe.MatchString(base) {
+		out += "your tab_bar_right stays as it is. To see what waits for you there, add this entry to it:\n  " + barEntry() + "\n"
+	}
+	if spacesRe.MatchString(base) {
+		out += "your sidebar layout stays as it is. To see it there, add this row to [ui.sidebar.spaces]:\n  [{ token = \"$sb_waiting\", fg = \"#ff5f5f\", bold = true }]\n"
+	}
+	return out
 }
 
 func herdrConfigPath(args []string) string {
@@ -247,6 +291,9 @@ func cmdKeys(args []string) error {
 		backup, changed, err := editConfig(path, edit)
 		if err != nil {
 			return err
+		}
+		if b, err := os.ReadFile(path); err == nil && sub == "install" {
+			defer fmt.Print(keysHint(string(b)))
 		}
 		if !changed {
 			fmt.Println("nothing to change in " + path)

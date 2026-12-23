@@ -111,7 +111,7 @@ func NewSSHRelay(h *hive.Hive, agent, upstream string) *SSHRelay {
 				return false, false
 			}
 			h.Log(map[string]any{"kind": "ssh-asked", "agent": agent, "host": host, "key": fp, "id": a.ID})
-			notifyHuman(h, "sb: "+agent+" wants to sign in to "+host+" over SSH", "Approve or decline in the dashboard's Secrets view (V), or sb runner approve "+a.ID)
+			notifyHuman(h, "sb: "+agent+" wants to sign in to "+host+" over SSH", "Alt+Y answers (Office: approvals), or sb runner approve "+a.ID)
 			ans, ok := office.WaitRunnerAnswer(h, a.ID, SSHAskWait)
 			if !ok {
 				return false, false

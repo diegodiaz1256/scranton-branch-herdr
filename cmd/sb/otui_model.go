@@ -194,6 +194,7 @@ type tuiModel struct {
 	then, after  string
 	last         *modal // the form that was sent, for a retry
 	off          officesView
+	wv           waitView // otui_waiting.go
 
 	jobs jobs
 
@@ -465,11 +466,21 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	if m.changesMsg(msg) {
 		return nil
 	}
+	if cmd, ok := m.waitUpdate(msg); ok {
+		return cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.ht = msg.Width, msg.Height
 	case tickMsg:
 		m.clock = time.Time(msg)
+		if m.waitingOpen() {
+			if cmd := m.loadWaiting(); m.solo {
+				return tea.Batch(cmd, tick())
+			} else {
+				return tea.Batch(cmd, m.reload(), tick())
+			}
+		}
 		if m.solo { // one dialog: what it needs was read at the start
 			return tick()
 		}
@@ -741,6 +752,8 @@ func (j *jobs) track(fn func() tea.Msg) tea.Cmd {
 				}
 			case officeMsg:
 				j.late = msg.outcome()
+			case waitDoneMsg:
+				j.late = msg.text
 			}
 		}
 		return msg
@@ -910,6 +923,8 @@ func (m *tuiModel) globalKey(k string) tea.Cmd {
 		return m.openOffices("")
 	case "Y":
 		return m.approveAll()
+	case "!":
+		return m.openWaiting()
 	case "P":
 		return m.toggleOfficePause()
 	}
@@ -1607,6 +1622,7 @@ func helpText() []string {
 		"  1-9 0, Tab        views; S for Schedules, C for Changes (or click the sidebar)",
 		"  ↑↓ jk g G PgUp PgDn  select or scroll (or click, and the wheel)",
 		"  :                 every action, type to filter",
+		"  !                 approvals: everything that waits for you, in every open office",
 		"  a                 hire an agent",
 		"  i                 your next unread message",
 		"  N                 new conversation",

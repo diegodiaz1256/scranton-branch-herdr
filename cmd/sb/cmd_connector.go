@@ -24,7 +24,11 @@ func init() {
 			fmt.Fprintln(os.Stderr, "warning: MCP gateway:", err)
 		}
 	}
-	connect.RunnerNotify = func(h *hive.Hive, title, body string) { _ = herdr.New().Notify(title, body) }
+	connect.RunnerNotify = func(h *hive.Hive, title, body string) {
+		c := herdr.New()
+		office.Announce(c, office.NoticeApproval, title, body)
+		office.ScheduleAttend(c, sbBin())
+	}
 	connect.WakeGateway = func(h *hive.Hive) {
 		if h.CanRoute() { // outside a sandbox: start it here
 			office.GatewayStarter(h, sbBin())

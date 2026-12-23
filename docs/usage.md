@@ -570,6 +570,11 @@ sb hires list --json    # hire requests waiting for you
 sb avatars --json god jim:"qa tester"   # portraits as 14x14 "#rrggbb" pixels
 ```
 
+`memory` in `sb status --json` is the shared memory's index: `last_indexed`,
+`failing_since` (null while it works), `waiting` (notes not indexed yet) and
+`error`. `sb waiting --json` is what waits for you in every open office:
+`line` ("2 approvals, oldest 12 min") and `items`.
+
 `sb status --json` gives, per agent: `name` (what sb commands take),
 `herdr_name` (herdr's, `<office>_<name>`), `display`, `number` (its Alt+N,
 0 past 9), `role`, `engine`, `state` (the dashboard's: `offline`, `crashed`,

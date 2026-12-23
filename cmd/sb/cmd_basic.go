@@ -21,6 +21,7 @@ func registerAll() {
 	registerRunCmds()
 	registerManageCmds()
 	registerKeysCmds()
+	registerNotifyCmds()
 	registerEditCmds()
 	registerOfficeCmds()
 	registerJobCmd()

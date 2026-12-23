@@ -156,6 +156,10 @@ func (m *tuiModel) click(id string, double bool) tea.Cmd {
 				return m.setNav(navConvs)
 			}
 			return m.nextUnread()
+		case "waiting":
+			return m.openWaiting()
+		case "memory":
+			return m.setNav(navMemory)
 		case "approveall":
 			return m.approveAll()
 		}
