@@ -95,3 +95,18 @@ Where things are: [Architecture](docs/architecture.md) for the pieces,
 
 By contributing you agree that your contribution is licensed under the
 [Apache License 2.0](LICENSE), as the rest of the project.
+
+## Trying a build next to the installed one
+
+A build of a branch can run beside the `sb` you use, with its own offices:
+
+```sh
+go build -o /tmp/sb-try/sb ./cmd/sb
+export SB_HOME=/tmp/sb-try/state SB_BIN=/tmp/sb-try/sb
+$SB_BIN office new try --project /tmp/sb-try/project
+```
+
+Without `SB_BIN` the agents' hooks run `~/.local/bin/sb`, the installed one.
+The panes and tabs that herdr opens for the plugin (popups, the dashboard tab,
+a file in a tab or a split) run the installed plugin's `sb` too: to try those,
+run the command in a pane (`$SB_BIN manage`, `$SB_BIN view FILE`).

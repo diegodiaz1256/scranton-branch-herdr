@@ -284,7 +284,10 @@ func (m *tuiModel) toggleSource(d deliverable) {
 	if m.dv.ok && m.prevOpen {
 		at = m.dv.cur
 	}
+	here := viewPos{m.dv.cur, m.prevTop}
 	m.dv.wantSrc, m.dv.wantOff = srcAt(m.dv.src, at), at-m.prevTop
+	m.dv.restore = here == m.dv.at
+	m.dv.at, m.dv.was = m.dv.was, here
 	m.dv.raw, m.dv.marked = !m.dv.raw, false
 	m.status = map[bool]string{true: "the source · r the formatted view", false: "formatted · r the source"}[m.dv.raw]
 }
@@ -490,7 +493,7 @@ func (m *tuiModel) openAs(d deliverable, how string) tea.Cmd {
 	case how == howFull && m.rd.on:
 		m.status = "this is the full screen"
 		return nil
-	case how == howFull && m.dash:
+	case how == howFull && (m.dash || os.Getenv("SB_CWD") == ""): // a popup is too small: a tab
 		m.openReader(d)
 		return nil
 	}

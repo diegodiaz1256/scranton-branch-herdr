@@ -147,6 +147,7 @@ type tuiModel struct {
 	// Deliverables: the preview (focused: the arrows scroll it).
 	prevOpen         bool
 	prevTop, prevMax int
+	prevRoom         int        // its lines on screen
 	dv               delivState // line cursor, comments, searched contents
 	// Memory: the search box and the results.
 	memIn      textinput.Model
@@ -913,10 +914,10 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		m.moveSel(map[string]int{"up": -1, "k": -1, "down": 1, "j": 1}[k])
 		return nil
 	case "pgup":
-		m.moveSel(-10)
+		m.moveSel(-m.pageStep())
 		return nil
 	case "pgdown":
-		m.moveSel(10)
+		m.moveSel(m.pageStep())
 		return nil
 	case "home", "g":
 		if k == "g" && m.nav == navConns {
@@ -932,6 +933,15 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		return cmd
 	}
 	return m.globalKey(k)
+}
+
+// pageStep is what PgUp and PgDn move: a screen of the document that is
+// read (two lines stay), else ten rows.
+func (m *tuiModel) pageStep() int {
+	if m.nav == navDelivs && m.prevOpen && !m.histOpen() && m.prevRoom > 3 {
+		return m.prevRoom - 2
+	}
+	return 10
 }
 
 // globalKey: the office-wide actions, from any view.

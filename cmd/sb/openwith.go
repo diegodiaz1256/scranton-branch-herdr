@@ -108,8 +108,8 @@ func openWith(c *herdr.Client, h *hive.Hive, p, how string, ctx pluginCtx) (stri
 	inTab := func() error {
 		params["placement"] = "tab"
 		delete(params, "direction")
-		if ctx.WorkspaceID != "" {
-			params["workspace_id"] = ctx.WorkspaceID
+		if ws := tabWorkspace(c, h, ctx); ws != "" {
+			params["workspace_id"] = ws
 		}
 		return openPluginTab(c, params, name)
 	}
@@ -142,6 +142,34 @@ func openWith(c *herdr.Client, h *hive.Hive, p, how string, ctx pluginCtx) (stri
 		return openSystem(p), nil
 	}
 	return "", fmt.Errorf("unknown way to open %q", how)
+}
+
+// tabWorkspace is where a file's tab opens: the workspace the human asked
+// from, this pane's, or the office's. Left to herdr it is the focused one,
+// which can be another office's.
+func tabWorkspace(c *herdr.Client, h *hive.Hive, ctx pluginCtx) string {
+	if ctx.WorkspaceID != "" {
+		return ctx.WorkspaceID
+	}
+	labels, err := c.WorkspaceLabels()
+	if err != nil {
+		return ""
+	}
+	own := ""
+	if h != nil {
+		own = h.Office().Workspace
+	}
+	return firstOpen(labels, os.Getenv("HERDR_WORKSPACE_ID"), own)
+}
+
+// firstOpen is the first of ids that herdr still has ("": none).
+func firstOpen(labels map[string]string, ids ...string) string {
+	for _, id := range ids {
+		if id != "" && hasKey(labels, id) {
+			return id
+		}
+	}
+	return ""
 }
 
 // browserCmds: the browsers to try with a file, as commands that take its

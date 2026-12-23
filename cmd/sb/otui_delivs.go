@@ -49,6 +49,9 @@ type mentionState struct {
 
 // delivState is the Deliverables view's own state (line cursor, pending
 // comments, searched contents).
+// viewPos is a cursor line and the first line shown.
+type viewPos struct{ cur, top int }
+
 type delivState struct {
 	cur, mark int
 	marked    bool
@@ -70,8 +73,12 @@ type delivState struct {
 
 	raw              bool // the source instead of the formatted text
 	wantSrc, wantOff int  // after r: the source line to show, and how far down
-	synced           *string
-	syncedN          int
+	// Where r left the view, and where the other view was: r again without
+	// moving goes back to exactly there.
+	at, was viewPos
+	restore bool
+	synced  *string
+	syncedN int
 }
 
 // ---- Author ----
@@ -158,7 +165,7 @@ func (m *tuiModel) delivCommentable(d deliverable) bool {
 func (m *tuiModel) delivSync(d deliverable, lines []string) {
 	dv := &m.dv
 	if dv.path != d.Path {
-		dv.cur, dv.marked = 0, false
+		dv.cur, dv.marked, dv.at, dv.was, dv.restore = 0, false, viewPos{-1, -1}, viewPos{}, false
 	}
 	dv.path = d.Path
 	dv.ok = m.delivCommentable(d)
@@ -172,7 +179,10 @@ func (m *tuiModel) delivSync(d deliverable, lines []string) {
 		if dv.wantSrc > 0 { // r: the same place in the other view
 			dv.cur = lineOf(dv.src, dv.wantSrc)
 			m.prevTop = max(dv.cur-dv.wantOff, 0)
-			dv.wantSrc = 0
+			if dv.restore {
+				dv.cur, m.prevTop, dv.restore = clampInt(dv.at.cur, 0, max(len(lines)-1, 0)), dv.at.top, false
+			}
+			dv.at, dv.wantSrc = viewPos{dv.cur, m.prevTop}, 0
 		}
 	}()
 	if len(lines) > 0 && dv.synced == &lines[0] && dv.syncedN == len(lines) {
@@ -211,9 +221,12 @@ func (dv *delivState) rangeLines() (int, int) {
 	return min(dv.cur, dv.mark), max(dv.cur, dv.mark)
 }
 
-// delivMove: the cursor goes d lines (the preview follows it).
+// delivMove: the text scrolls d lines and the cursor with it, so that every
+// key moves what is read; at the top and the end the cursor goes on alone.
 func (m *tuiModel) delivMove(d int) {
-	m.dv.cur = clampInt(m.dv.cur+d, 0, max(m.dv.n-1, 0))
+	was := m.dv.cur
+	m.dv.cur = clampInt(was+d, 0, max(m.dv.n-1, 0))
+	m.prevTop = clampInt(clampInt(m.prevTop, 0, m.prevMax)+m.dv.cur-was, 0, m.prevMax)
 	m.dv.follow = true
 }
 

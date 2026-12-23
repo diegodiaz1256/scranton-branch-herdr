@@ -274,3 +274,49 @@ func TestReaderForOfficeFilesOnly(t *testing.T) {
 		t.Fatal("a file outside, or a folder, in the reader")
 	}
 }
+
+// Field report: the arrows and j did not seem to move a document (only its
+// cursor went down), and r moved the text by a line each time.
+func TestReaderScrolls(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("# Report\n\n")
+	for i := range 120 {
+		b.WriteString("Line **" + itoa(i) + "** of it.\n\n")
+	}
+	m, h := linksModel(t, [2]string{"research/r.md", b.String()})
+	if !m.showDeliv(filepath.Join(h.Root, "research", "r.md")) {
+		t.Fatal(m.status)
+	}
+	hit(m, "z")
+	checkFits(t, m, "start")
+	hit(m, "down", "j", "j")
+	if out := checkFits(t, m, "3 down"); m.prevTop != 3 || strings.Contains(out, "Report\n") || !strings.Contains(out, "▸ Line 0 of it.") {
+		t.Fatalf("top %d:\n%s", m.prevTop, out)
+	}
+	hit(m, "pgdown")
+	checkFits(t, m, "page")
+	if m.prevTop != 3+m.prevRoom-2 {
+		t.Fatalf("a page: top %d, %d lines on screen", m.prevTop, m.prevRoom)
+	}
+	was := viewPos{m.dv.cur, m.prevTop}
+	for range 3 {
+		hit(m, "r")
+		checkFits(t, m, "source")
+		hit(m, "r")
+		checkFits(t, m, "formatted")
+	}
+	if now := (viewPos{m.dv.cur, m.prevTop}); now != was {
+		t.Fatalf("r and back: %v, was %v", now, was)
+	}
+	// Every line can be reached, for a comment.
+	hit(m, "end")
+	checkFits(t, m, "end")
+	if m.dv.cur != m.dv.n-1 || m.prevTop != m.prevMax {
+		t.Fatalf("end: %d of %d, top %d of %d", m.dv.cur, m.dv.n, m.prevTop, m.prevMax)
+	}
+	hit(m, "home")
+	checkFits(t, m, "home")
+	if m.dv.cur != 0 || m.prevTop != 0 {
+		t.Fatal(m.dv.cur, m.prevTop)
+	}
+}

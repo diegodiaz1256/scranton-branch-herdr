@@ -1219,6 +1219,7 @@ func (m *tuiModel) previewPanel(x0, y0, w, h int) []string {
 		}
 	}
 	room := max(h-2-len(btns)-1-len(body), 1)
+	m.prevRoom = room
 	gut := 0
 	if m.delivCommentable(d) {
 		gut = 2 // the cursor and comment marks
