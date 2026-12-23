@@ -192,6 +192,26 @@ func keysHint(cfg string) string {
 	return out
 }
 
+// The Alt shortcuts in a herdr config (keysState).
+const (
+	keysNone      = "not installed"
+	keysOld       = "from an older sb"
+	keysInstalled = "installed"
+)
+
+// keysState says whether cfg has our block as this sb writes it. withKeys
+// adds tables inside the block that depend on the rest of the config, so it
+// is compared with what an install would write, never with keysBlock alone.
+func keysState(cfg string) string {
+	switch {
+	case !strings.Contains(cfg, keysBegin):
+		return keysNone
+	case withKeys(cfg) != cfg:
+		return keysOld
+	}
+	return keysInstalled
+}
+
 func herdrConfigPath(args []string) string {
 	for i, a := range args {
 		if a == "--config" && i+1 < len(args) {

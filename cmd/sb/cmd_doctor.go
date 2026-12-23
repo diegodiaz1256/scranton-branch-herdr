@@ -244,13 +244,10 @@ func runDoctor(e doctorEnv) []docCheck {
 
 	// The Alt shortcuts in herdr's config.
 	cfg, _ := os.ReadFile(filepath.Join(e.configDir, "config.toml"))
-	switch {
-	case !strings.Contains(string(cfg), keysBegin):
-		add("shortcuts", docWarn, "the Alt shortcuts are not installed", "sb keys install")
-	case withKeys(string(cfg)) != string(cfg):
-		add("shortcuts", docWarn, "the Alt shortcuts are from an older sb", "sb keys install")
-	default:
-		add("shortcuts", docOK, "installed", "")
+	if st := keysState(string(cfg)); st == keysInstalled {
+		add("shortcuts", docOK, st, "")
+	} else {
+		add("shortcuts", docWarn, "the Alt shortcuts are "+st, "sb keys install")
 	}
 
 	// herdr's toasts are off unless its config turns them on: approvals would

@@ -98,11 +98,9 @@ func checkMachine(hiveRoot string) []setupItem {
 	add(mp)
 
 	cfg, _ := os.ReadFile(herdrConfigPath(nil))
-	keys := setupItem{name: "Alt shortcuts", value: "installed", state: "ok", help: "Alt+1..9 goes to an agent, Alt+d here, Alt+e edits the agent in front of you. Kept in herdr's config.toml, with a backup of it."}
-	if !strings.Contains(string(cfg), keysBegin) {
-		keys.value, keys.state, keys.cmd = "not installed", "optional", shellSB()+" keys install"
-	} else if !strings.Contains(string(cfg), strings.TrimSpace(keysBlock(true))) && !strings.Contains(string(cfg), strings.TrimSpace(keysBlock(false))) {
-		keys.value, keys.state, keys.cmd = "from an older sb", "optional", shellSB()+" keys install"
+	keys := setupItem{name: "Alt shortcuts", value: keysState(string(cfg)), state: "ok", help: "Alt+1..9 goes to an agent, Alt+d here, Alt+e edits the agent in front of you. Kept in herdr's config.toml, with a backup of it."}
+	if keys.value != keysInstalled {
+		keys.state, keys.cmd = "optional", shellSB()+" keys install"
 	}
 	add(keys)
 

@@ -125,3 +125,39 @@ func TestLauncherFilter(t *testing.T) {
 		t.Fatalf("all: %d", n)
 	}
 }
+
+// Setup and the doctor read the shortcuts the same way: installed right
+// after an install, whatever tables the config had before (the block then
+// carries [ui.sidebar.spaces], and [ui] too).
+func TestSetupSaysKeysInstalled(t *testing.T) {
+	old := configCheck
+	configCheck = func(string) error { return nil }
+	defer func() { configCheck = old }()
+	state := func() string {
+		for _, it := range checkMachine(t.TempDir()) {
+			if it.name == "Alt shortcuts" {
+				return it.value
+			}
+		}
+		return "?"
+	}
+	for _, user := range []string{"", "onboarding = false\n", "[ui]\nstatus_indicators = true\n", "[ui.sidebar.spaces]\nrows = [[\"workspace\"]]\n"} {
+		p := filepath.Join(t.TempDir(), "config.toml")
+		t.Setenv("HERDR_CONFIG_PATH", p)
+		_ = os.WriteFile(p, []byte(user), 0o644)
+		if got := state(); got != keysNone {
+			t.Fatalf("%q before: %s", user, got)
+		}
+		if _, _, err := editConfig(p, withKeys); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(); got != keysInstalled {
+			t.Fatalf("%q installed: Setup says %q", user, got)
+		}
+		b, _ := os.ReadFile(p)
+		_ = os.WriteFile(p, []byte(strings.Replace(string(b), `"alt+d"`, `"alt+x"`, 1)), 0o644)
+		if got := state(); got != keysOld {
+			t.Fatalf("%q changed block: %s", user, got)
+		}
+	}
+}
