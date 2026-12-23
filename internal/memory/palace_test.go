@@ -220,8 +220,10 @@ func TestStageNeverFollowsLinks(t *testing.T) {
 	_ = os.Link(secret, filepath.Join(dir, "hard.md"))
 	_ = os.MkdirAll(filepath.Join(dir, ".codex"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, ".codex", "s.md"), []byte("codex"), 0o644)
-	st, err := stageWing(h.Root, "jim", dir, map[string]string{rememberedFile: "remembered"})
-	if err != nil {
+	all := func(string) bool { return true }
+	extra := map[string]note{rememberedFile: {b: []byte("remembered"), from: "memory.db"}}
+	st := collectWing(h.Root, "jim", dir, extra)
+	if err := st.stage(h.Root, all); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -242,14 +244,13 @@ func TestStageNeverFollowsLinks(t *testing.T) {
 		t.Fatal(st.manifest)
 	}
 	// Same content, same hash.
-	st2, _ := stageWing(h.Root, "jim", dir, map[string]string{rememberedFile: "remembered"})
-	if st2.hash != st.hash {
+	if st2 := collectWing(h.Root, "jim", dir, extra); st2.notes["memory.md"].hash != st.notes["memory.md"].hash {
 		t.Fatal("hash not stable")
 	}
 	// A link planted in place of the stage folder is replaced, not followed.
 	_ = os.RemoveAll(filepath.Join(stageRoot(h.Root), "jim"))
 	_ = os.Symlink(outside, filepath.Join(stageRoot(h.Root), "jim"))
-	if _, err := stageWing(h.Root, "jim", dir, nil); err != nil {
+	if err := collectWing(h.Root, "jim", dir, nil).stage(h.Root, all); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "memory.md")); err == nil {

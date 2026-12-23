@@ -5,6 +5,7 @@ package memory
 // mode it used.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,6 +43,40 @@ type Status struct {
 	LastMine     time.Time `json:"last_mine,omitzero"`
 	NextMine     time.Time `json:"next_mine,omitzero"`
 	LastError    string    `json:"last_error,omitempty"`
+	LastIndexed  time.Time `json:"last_indexed,omitzero"`
+	FailingSince time.Time `json:"failing_since,omitzero"`
+	Waiting      int       `json:"waiting"`             // notes not indexed yet
+	Truncated    []string  `json:"truncated,omitempty"` // folders with more notes than sb indexes
+}
+
+// Failing: indexing fails, pass after pass.
+func (s Status) Failing() bool { return s.Bin != "" && !s.FailingSince.IsZero() }
+
+// IndexLine is the index's state in one line; "" without MemPalace.
+func (s Status) IndexLine() string {
+	if s.Bin == "" || !s.ModelReady {
+		return ""
+	}
+	at := func(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
+	l := "last indexed "
+	switch {
+	case !s.LastIndexed.IsZero():
+		l += at(s.LastIndexed)
+	case s.LastMine.IsZero():
+		l += "never"
+	default:
+		l += "unknown"
+	}
+	if s.Waiting > 0 {
+		l += fmt.Sprintf(", %d note(s) waiting", s.Waiting)
+	}
+	if s.Failing() {
+		l += ", failing since " + at(s.FailingSince) + ": " + hive.Clean(s.LastError, 200)
+	}
+	if len(s.Truncated) > 0 {
+		l += fmt.Sprintf(", only the first %d notes of %s", stageMaxFiles, hive.Clean(strings.Join(s.Truncated, ", "), 100))
+	}
+	return l
 }
 
 // GetStatus reports the mode the next search would use, and why.
@@ -60,6 +95,7 @@ func GetStatus(root string) Status {
 	}
 	ms := LoadState(root)
 	st.LastMine, st.NextMine, st.LastError = ms.LastMine, ms.NextAt, ms.LastError
+	st.LastIndexed, st.FailingSince, st.Waiting, st.Truncated = ms.LastIndexed, ms.FailingSince, ms.Waiting, ms.Truncated
 	st.Mode, st.Label = mode(p, st.PalaceExists)
 	return st
 }

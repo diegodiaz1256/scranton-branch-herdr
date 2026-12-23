@@ -16,16 +16,17 @@ package memory
 // or lists gets a wing of its own (wingOf).
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -50,7 +51,7 @@ var mineExt = map[string]bool{".md": true, ".markdown": true, ".txt": true, ".rs
 // Staging bounds: a runaway folder must not make a pass endless.
 const (
 	stageMaxDepth = 6
-	stageMaxFiles = 400
+	stageMaxFiles = 3000
 	stageMaxFile  = 1 << 20
 )
 
@@ -85,13 +86,25 @@ var (
 
 // State is hive/palace-state.json: what was mined, and when to mine next.
 type State struct {
-	Hashes         map[string]string            `json:"hashes,omitempty"`
+	Files          map[string]map[string]string `json:"files,omitempty"`    // wing → staged rel → hash, once mined
+	Bad            map[string]badFile           `json:"bad,omitempty"`      // wing/rel that could not be mined alone
 	Manifest       map[string]map[string]string `json:"manifest,omitempty"` // wing → staged rel → hive rel
+	Batch          int                          `json:"batch,omitempty"`    // files per mine, lowered by failures
 	LastMine       time.Time                    `json:"last_mine,omitzero"`
+	LastIndexed    time.Time                    `json:"last_indexed,omitzero"`  // when notes last went in (or none were waiting)
+	FailingSince   time.Time                    `json:"failing_since,omitzero"` // the first of the failed passes in a row
+	Waiting        int                          `json:"waiting,omitempty"`      // notes not indexed yet
+	Truncated      []string                     `json:"truncated,omitempty"`    // wings with more notes than sb reads
 	NextAt         time.Time                    `json:"next_at,omitzero"`
 	DelaySec       int                          `json:"delay_s,omitempty"`
 	LastQuarantine time.Time                    `json:"last_quarantine,omitzero"`
 	LastError      string                       `json:"last_error,omitempty"`
+}
+
+type badFile struct {
+	Hash    string    `json:"hash"`
+	At      time.Time `json:"at"`
+	Timeout bool      `json:"timeout,omitempty"`
 }
 
 func statePath(root string) string { return filepath.Join(root, "palace-state.json") }
@@ -108,59 +121,109 @@ func LoadState(root string) State {
 
 func saveState(root string, s State) error { return hive.WriteJSONAtomic(statePath(root), s) }
 
-// staged is one wing ready to mine.
-type staged struct {
-	wing     string
-	dir      string
-	hash     string
-	manifest map[string]string
-	files    int
+// note is one file of a wing.
+type note struct {
+	b     []byte
+	hash  string
+	from  string // the hive file it is a copy of, or memory.db
+	mtime time.Time
 }
 
-// stageWing copies a wing's notes into hive/palace-stage/<wing>/: the
-// regular text files below src (no link followed, ignore rules applied)
-// and extra in-memory files (rel → content).
-func stageWing(root, wing, src string, extra map[string]string) (*staged, error) {
-	dst := filepath.Join(stageRoot(root), wing)
-	if err := os.RemoveAll(dst); err != nil { // RemoveAll never follows a link
-		return nil, err
-	}
-	st := &staged{wing: wing, dir: dst, manifest: map[string]string{}}
-	files := map[string][]byte{}
-	srcRel := map[string]string{}
+// staged is one wing ready to mine.
+type staged struct {
+	wing      string
+	dir       string
+	manifest  map[string]string
+	notes     map[string]note
+	truncated bool
+}
+
+// collectWing reads a wing's notes: the regular text files below src (no
+// link followed, ignore rules applied) and extra in-memory files.
+func collectWing(root, wing, src string, extra map[string]note) *staged {
+	st := &staged{wing: wing, dir: filepath.Join(stageRoot(root), wing), manifest: map[string]string{}, notes: map[string]note{}}
 	if src != "" {
 		walkNotes(root, src, "", 0, func(rel string, b []byte) bool {
-			files[rel] = b
-			if r, err := filepath.Rel(root, filepath.Join(src, rel)); err == nil {
-				srcRel[rel] = filepath.ToSlash(r)
+			if len(st.notes) >= stageMaxFiles {
+				st.truncated = true
+				return false
 			}
-			return len(files) < stageMaxFiles
+			n := note{b: b}
+			full := filepath.Join(src, filepath.FromSlash(rel))
+			if r, err := filepath.Rel(root, full); err == nil {
+				n.from = filepath.ToSlash(r)
+			}
+			if fi, err := os.Lstat(full); err == nil {
+				n.mtime = fi.ModTime()
+			}
+			st.notes[rel] = n
+			return true
 		})
 	}
-	for rel, s := range extra {
-		files[rel] = []byte(s)
-		srcRel[rel] = "memory.db"
+	for rel, n := range extra {
+		st.notes[rel] = n
 	}
-	if len(files) == 0 {
-		return st, nil
+	for rel, n := range st.notes {
+		sum := sha256.Sum256(n.b)
+		n.hash = hex.EncodeToString(sum[:16])
+		st.notes[rel] = n
+		st.manifest[rel] = n.from
 	}
-	rels := make([]string, 0, len(files))
-	for r := range files {
-		rels = append(rels, r)
-	}
-	sort.Strings(rels)
-	h := sha256.New()
-	for _, r := range rels {
-		fmt.Fprintf(h, "%s\x00%d\x00", r, len(files[r]))
-		h.Write(files[r])
-		if err := hive.WriteNoFollow(root, filepath.Join(dst, filepath.FromSlash(r)), files[r], 0o644); err != nil {
-			return nil, err
+	return st
+}
+
+// stage makes hive/palace-stage/<wing>/ hold exactly the notes keep picks.
+// MemPalace skips a file whose modification time it has seen, so a copy that
+// is already right is left alone: rewriting it would index it all again.
+func (st *staged) stage(root string, keep func(rel string) bool) error {
+	if fi, err := os.Lstat(st.dir); err == nil && !fi.IsDir() {
+		if err := os.Remove(st.dir); err != nil { // a planted link: drop the link itself
+			return err
 		}
-		st.manifest[r] = srcRel[r]
 	}
-	st.hash = hex.EncodeToString(h.Sum(nil))
-	st.files = len(files)
-	return st, nil
+	there := map[string]bool{}
+	err := filepath.WalkDir(st.dir, func(p string, d os.DirEntry, err error) error { // enters no link
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		r, _ := filepath.Rel(st.dir, p)
+		r = filepath.ToSlash(r)
+		n, ok := st.notes[r]
+		if ok && keep(r) && d.Type().IsRegular() {
+			if b, err := hive.ReadNoFollow(root, p); err == nil && bytes.Equal(b, n.b) {
+				there[r] = true
+				return nil
+			}
+		}
+		return os.Remove(p)
+	})
+	if err != nil {
+		return err
+	}
+	for r, n := range st.notes {
+		if there[r] || !keep(r) {
+			continue
+		}
+		p := filepath.Join(st.dir, filepath.FromSlash(r))
+		if fi, err := os.Lstat(p); err == nil && fi.IsDir() { // a note took the place of an old folder
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+		}
+		if err := hive.WriteNoFollow(root, p, n.b, 0o644); err != nil {
+			return err
+		}
+		if !n.mtime.IsZero() {
+			_ = os.Chtimes(p, n.mtime, n.mtime) // the note's own date; the same copy later is no change
+		}
+	}
+	return nil
 }
 
 // walkNotes visits the minable files below dir/rel. Directory entries come
@@ -279,7 +342,7 @@ type MineReport struct {
 // ErrBusy: another pass holds the palace (it allows a single writer).
 var ErrBusy = errors.New("another mine pass is running")
 
-// MinePass mines every wing whose notes changed since the last pass, one
+// MinePass mines the notes that changed since the last pass, a small batch
 // at a time (the palace allows a single writer), then sweeps quarantined
 // copies and schedules the next pass.
 func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
@@ -295,12 +358,15 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 		return rep, err
 	}
 	defer unlock()
-	st := LoadState(h.Root)
-	if st.Hashes == nil {
-		st.Hashes = map[string]string{}
+	if p.Busy() {
+		return rep, ErrBusy
 	}
+	st := LoadState(h.Root)
 	if st.Manifest == nil {
 		st.Manifest = map[string]map[string]string{}
+	}
+	if st.Bad == nil {
+		st.Bad = map[string]badFile{}
 	}
 	// Seed the quarantine stamp before mining, so a palace that arrives
 	// with a backlog does not read as "just quarantined".
@@ -311,6 +377,76 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 	}
 	before := st.LastQuarantine
 
+	wings := loadWings(h)
+	m := &miner{h: h, p: p, st: &st, rep: &rep, end: time.Now().Add(MineBudget)}
+	busy := false
+	st.Waiting, st.Truncated = 0, nil
+	files := map[string]map[string]string{}
+	for _, w := range wings {
+		files[w.wing] = map[string]string{}
+		for rel := range w.notes { // a note that is gone, or changed, is not mined
+			if st.Files[w.wing][rel] == w.notes[rel].hash {
+				files[w.wing][rel] = w.notes[rel].hash
+			}
+		}
+		if w.truncated {
+			st.Truncated = append(st.Truncated, wingLabel(w.wing))
+		}
+	}
+	st.Files = files
+	for _, w := range wings {
+		if !busy {
+			busy = m.wing(w)
+		}
+		st.Waiting += len(w.notes) - len(st.Files[w.wing])
+	}
+	lastErr := m.lastErr
+	newest, n = Reap(p.Path, time.Now())
+	rep.Reaped += n
+	rep.Quarantined = !before.IsZero() && newest.After(before)
+	if newest.After(st.LastQuarantine) {
+		st.LastQuarantine = newest
+	}
+	cur := time.Duration(st.DelaySec) * time.Second
+	delay := NextMineDelay(cur, MineInterval, MineBackoffMax, rep.Quarantined)
+	st.DelaySec = int(delay / time.Second)
+	st.LastMine = time.Now().UTC()
+	st.NextAt = st.LastMine.Add(delay)
+	switch {
+	case busy:
+		// Nothing failed: its writer finishes first. LastError stays.
+	case lastErr != "":
+		if st.FailingSince.IsZero() {
+			st.FailingSince = st.LastMine
+		}
+		st.LastError = lastErr
+	default:
+		st.FailingSince, st.LastError = time.Time{}, ""
+		if st.Waiting == 0 {
+			st.LastIndexed = st.LastMine
+		}
+		if m.more {
+			st.NextAt = st.LastMine.Add(time.Minute) // went well, ran out of time: go on soon
+		}
+	}
+	rep.Next = st.NextAt
+	if len(rep.Errors) == 0 {
+		rep.Errors = nil
+	}
+	if rep.Reaped > 0 || len(rep.Mined) > 0 || lastErr != "" {
+		h.Log(map[string]any{"kind": "palace-mine", "mined": rep.Mined, "reaped": rep.Reaped, "error": lastErr})
+	}
+	if err := saveState(h.Root, st); err != nil {
+		return rep, err
+	}
+	if busy {
+		return rep, ErrBusy
+	}
+	return rep, nil
+}
+
+// loadWings reads every wing, by name.
+func loadWings(h *hive.Hive) []*staged {
 	remembered := map[string][]Item{}
 	if db, err := Open(Path(h.Root)); err == nil {
 		if items, err := db.Recent(5000); err == nil {
@@ -324,62 +460,137 @@ func MinePass(h *hive.Hive, p *Palace) (MineReport, error) {
 		db.Close()
 	}
 	sources := wingSources(h)
-	wings := map[string]bool{}
+	names := map[string]bool{}
 	for w := range sources {
-		wings[w] = true
+		names[w] = true
 	}
 	for w := range remembered {
-		wings[w] = true
+		names[w] = true
 	}
-	names := make([]string, 0, len(wings))
-	for w := range wings {
-		names = append(names, w)
-	}
-	sort.Strings(names)
-	var lastErr string
-	for _, w := range names {
-		var extra map[string]string
+	var out []*staged
+	for _, w := range slices.Sorted(maps.Keys(names)) {
+		var extra map[string]note
 		if its := remembered[w]; len(its) > 0 {
-			extra = map[string]string{rememberedFile: renderRemembered(wingLabel(w), its)}
+			n := note{b: []byte(renderRemembered(wingLabel(w), its)), from: "memory.db"}
+			n.mtime, _ = time.Parse(time.RFC3339, its[0].Created) // the newest
+			extra = map[string]note{rememberedFile: n}
 		}
-		sw, err := stageWing(h.Root, w, sources[w], extra)
-		if err != nil {
-			rep.Errors[w] = err.Error()
+		out = append(out, collectWing(h.Root, w, sources[w], extra))
+	}
+	return out
+}
+
+// Batches: a mine of a few notes ends well inside MineTimeout, and what it
+// filed stays filed. A failed one is tried again in halves, down to the note
+// that fails, which then does not hold up the others.
+const (
+	mineBatch      = 16
+	mineBatchBytes = 256 << 10
+	badRetry       = 24 * time.Hour // a note that timed out alone
+	badInARow      = 3              // notes failing alone, one after another: it is not the notes
+)
+
+// MineBudget bounds one pass: no new batch starts after it.
+var MineBudget = 25 * time.Minute
+
+type miner struct {
+	h       *hive.Hive
+	p       *Palace
+	st      *State
+	rep     *MineReport
+	end     time.Time
+	lastErr string
+	bad     int
+	more    bool // stopped with notes left
+}
+
+// wing mines what is new or changed in w, batch by batch, saving the state
+// after each. busy: another process writes the palace.
+func (m *miner) wing(w *staged) (busy bool) {
+	done, now := m.st.Files[w.wing], time.Now()
+	var todo, again []string
+	for _, r := range slices.Sorted(maps.Keys(w.notes)) {
+		n, key := w.notes[r], w.wing+"/"+r
+		if done[r] == n.hash {
 			continue
 		}
-		if sw.files == 0 || st.Hashes[w] == sw.hash {
-			rep.Unchanged = append(rep.Unchanged, w)
-			continue
+		b, failed := m.st.Bad[key]
+		switch {
+		case failed && b.Hash == n.hash && b.Timeout && now.Sub(b.At) < badRetry:
+			m.fail(w.wing, r+": MemPalace timed out on this note; tried again a day later")
+		case failed && b.Hash == n.hash:
+			again = append(again, r)
+		default:
+			todo = append(todo, r)
 		}
-		if err := p.Mine(sw.dir, w); err != nil {
-			rep.Errors[w] = err.Error()
-			lastErr = w + ": " + err.Error()
-			continue // retried next pass (its hash is not stored)
+	}
+	todo = append(todo, again...) // the ones that failed go last
+	if len(todo) == 0 {
+		if m.rep.Errors[w.wing] == "" {
+			m.rep.Unchanged = append(m.rep.Unchanged, w.wing)
 		}
-		st.Hashes[w] = sw.hash
-		st.Manifest[w] = sw.manifest
-		rep.Mined = append(rep.Mined, w)
+		return false
 	}
-	newest, n = Reap(p.Path, time.Now())
-	rep.Reaped += n
-	rep.Quarantined = !before.IsZero() && newest.After(before)
-	if newest.After(st.LastQuarantine) {
-		st.LastQuarantine = newest
+	mined := false
+	for len(todo) > 0 {
+		if m.bad >= badInARow {
+			return false
+		}
+		if time.Now().After(m.end) {
+			m.more = true
+			return false
+		}
+		size := m.st.Batch
+		if size <= 0 || size > mineBatch {
+			size = mineBatch
+		}
+		n, bytes := 0, 0
+		for n < len(todo) && n < size && (n == 0 || bytes+len(w.notes[todo[n]].b) <= mineBatchBytes) {
+			bytes += len(w.notes[todo[n]].b)
+			n++
+		}
+		batch := todo[:n]
+		err := w.stage(m.h.Root, func(r string) bool { return done[r] != "" || slices.Contains(batch, r) })
+		if err == nil {
+			_ = os.Chtimes(filepath.Join(m.h.Root, "palace.lock"), time.Now(), time.Now()) // alive (lockAlive)
+			err = m.p.Mine(w.dir, w.wing)
+		}
+		switch {
+		case err == nil:
+			if m.st.Manifest[w.wing] == nil {
+				m.st.Manifest[w.wing] = map[string]string{}
+			}
+			for _, r := range batch {
+				done[r] = w.notes[r].hash
+				m.st.Manifest[w.wing][r] = w.manifest[r]
+				delete(m.st.Bad, w.wing+"/"+r)
+			}
+			todo = todo[n:]
+			m.st.Batch, m.bad = min(size*2, mineBatch), 0
+			m.st.LastIndexed = time.Now().UTC()
+			if !mined {
+				mined = true
+				m.rep.Mined = append(m.rep.Mined, w.wing)
+			}
+		case errors.Is(err, ErrBusy):
+			return true
+		case n > 1:
+			m.st.Batch = n / 2
+		default:
+			r := batch[0]
+			m.st.Bad[w.wing+"/"+r] = badFile{Hash: w.notes[r].hash, At: time.Now().UTC(), Timeout: errors.Is(err, errTimedOut)}
+			m.fail(w.wing, r+": "+err.Error())
+			m.bad++
+			todo = todo[1:]
+		}
+		_ = saveState(m.h.Root, *m.st)
 	}
-	cur := time.Duration(st.DelaySec) * time.Second
-	delay := NextMineDelay(cur, MineInterval, MineBackoffMax, rep.Quarantined)
-	st.DelaySec = int(delay / time.Second)
-	st.LastMine = time.Now().UTC()
-	st.NextAt = st.LastMine.Add(delay)
-	st.LastError = lastErr
-	rep.Next = st.NextAt
-	if len(rep.Errors) == 0 {
-		rep.Errors = nil
-	}
-	if rep.Reaped > 0 || len(rep.Mined) > 0 || lastErr != "" {
-		h.Log(map[string]any{"kind": "palace-mine", "mined": rep.Mined, "reaped": rep.Reaped, "error": lastErr})
-	}
-	return rep, saveState(h.Root, st)
+	return false
+}
+
+func (m *miner) fail(wing, msg string) {
+	m.rep.Errors[wing] = msg
+	m.lastErr = wing + ": " + msg
 }
 
 // lockPalace takes hive/palace.lock (pid, created exclusively). A lock
@@ -431,7 +642,7 @@ func MaybeMine(h *hive.Hive, sbBin string) bool {
 	}
 	st := LoadState(h.Root)
 	now := time.Now()
-	if now.Before(st.NextAt) || lockAlive(filepath.Join(h.Root, "palace.lock")) {
+	if now.Before(st.NextAt) || lockAlive(filepath.Join(h.Root, "palace.lock")) || p.Busy() {
 		return false
 	}
 	// Claim the slot before starting, so a burst of router passes starts one.

@@ -112,6 +112,12 @@ func cmdStatus(args []string) error {
 	}
 	st := memory.GetStatus(h.Root)
 	fmt.Printf("\nshared memory: %d item(s), %s\n", st.Items, st.Label)
+	if l := st.IndexLine(); l != "" {
+		if st.Failing() {
+			l = "\x1b[1;31m" + l + "\x1b[0m"
+		}
+		printf("memory: %s\n", l)
+	}
 	if len(args) > 0 && args[0] == "--wait" {
 		fmt.Print("\npress Enter to close")
 		bufio.NewReader(os.Stdin).ReadString('\n')

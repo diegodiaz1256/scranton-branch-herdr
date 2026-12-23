@@ -62,8 +62,14 @@ in uv's and pipx's tool folders, or in `/opt/homebrew/bin` and
   text notes (`.md`, `.txt`, ...) pass the ignore rules (`settings.json`,
   `cursor.json`, `inbox/`, `outbox/`, `.codex/` and every dot folder,
   `mcp.json`, `guard.json`, `role.json`, `identity.md`, `hires/`,
-  `memory-outbox/`). MemPalace only reads that copy. A wing whose notes did
-  not change is not mined again.
+  `memory-outbox/`). MemPalace only reads that copy. Only new and changed
+  notes are mined, 16 at a time, and what went in stays in: a pass that
+  stops goes on where it was. When a batch fails or times out (10 minutes),
+  sb halves it down to the note at fault, indexes the others, and tries that
+  one again later. No mine starts while another process writes the palace.
+- **Is it working?** `sb status` and `sb memory status` say when notes were
+  last indexed, how many wait, and since when and why it fails, if it does.
+  The dashboard says so while it fails.
 - **What gets mined**: each agent's folder (its `memory.md` and notes),
   what it saved with `memory_remember`, `research/` and `lists/`.
 - **Search** (`memory_search`, `sb memory search`, the Memory view) asks

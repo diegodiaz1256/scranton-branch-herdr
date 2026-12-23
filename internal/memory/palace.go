@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -178,10 +179,13 @@ func (p *Palace) run(ctx context.Context, offline bool, args ...string) (string,
 	cmd.Stdin = nil
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	cmd.WaitDelay = 5 * time.Second
+	// SIGINT first: a mine then ends at a note it finished, and lets go of
+	// its lock; killed after WaitDelay.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 10 * time.Second
 	err := cmd.Run()
 	if ctx.Err() != nil {
-		return out.String(), fmt.Errorf("mempalace %s timed out", args[0])
+		return out.String(), fmt.Errorf("mempalace %s %w", args[0], errTimedOut)
 	}
 	if err != nil {
 		msg := lastLines(errb.String(), 3)
@@ -252,7 +256,24 @@ func (p *Palace) Mine(dir, wing string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), MineTimeout)
 	defer cancel()
 	_, err := p.run(ctx, true, "mine", dir, "--wing", wing, "--agent", wing)
+	if err != nil && (p.Busy() || strings.Contains(err.Error(), "is held by") || strings.Contains(err.Error(), "already running")) {
+		return ErrBusy
+	}
 	return err
+}
+
+var errTimedOut = errors.New("timed out")
+
+// Busy reports whether another process writes the palace: MemPalace holds a
+// flock beside it (.<name>.mempalace.lock) for as long as it does.
+func (p *Palace) Busy() bool {
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(p.Path), "."+filepath.Base(p.Path)+".mempalace.lock"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	return errors.Is(err, syscall.EWOULDBLOCK)
 }
 
 // DownloadModel is the one time mempalace may go online: it mines one note

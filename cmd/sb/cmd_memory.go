@@ -177,9 +177,7 @@ func printMemoryStatus(st memory.Status) {
 	if !st.LastMine.IsZero() {
 		fmt.Printf("mined:   %s; next pass after %s\n", st.LastMine.Local().Format("2006-01-02 15:04"), st.NextMine.Local().Format("15:04"))
 	}
-	if st.LastError != "" {
-		fmt.Printf("last error: %s\n", hive.Clean(st.LastError, 300))
-	}
+	fmt.Println("index:  ", st.IndexLine())
 }
 
 // showMemory prints a search (newest items for an empty query), cleaned:
