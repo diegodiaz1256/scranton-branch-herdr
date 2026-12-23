@@ -286,7 +286,7 @@ func (g *checker) checkCode(code, base, program string) *Verdict {
 		if g.isControl(cp.path, base) {
 			return deny(ControlReason(g.shown(cp.path)))
 		}
-		if g.p.Contained && g.outside(cp.path, base) {
+		if g.p.Contained && !cp.route() && g.outside(cp.path, base) {
 			if cp.built {
 				return deny(g.builtReason(cp.path))
 			}
