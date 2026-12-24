@@ -35,6 +35,7 @@ const (
 // changesView is the view's own state.
 type changesView struct {
 	level   int
+	tree    bool   // the branches as a tree, instead of the list
 	agent   string // the row whose files or diff are open (BranchStatus.Key)
 	file    int    // the selected file (level files)
 	path    string // the file whose diff is open
@@ -89,18 +90,25 @@ func (m *tuiModel) changesMsg(msg tea.Msg) bool {
 	return true
 }
 
+// changeRows is what the list or the tree has, in its order.
+func (m *tuiModel) changeRows() []office.BranchStatus {
+	if m.ch.tree {
+		return m.d.Rev.TreeRows
+	}
+	return m.d.Rev.Changes
+}
+
 // selChange is the selected agent's status in the list.
 func (m *tuiModel) selChange() *office.BranchStatus {
+	rows := m.changeRows()
 	if m.ch.level != chAgents && m.ch.agent != "" {
-		for i := range m.d.Rev.Changes {
-			if m.d.Rev.Changes[i].Key() == m.ch.agent {
-				return &m.d.Rev.Changes[i]
-			}
+		if i := rowIndex(rows, m.ch.agent); i >= 0 {
+			return &rows[i]
 		}
 		return nil
 	}
-	if i := m.sel[navChanges]; i >= 0 && i < len(m.d.Rev.Changes) {
-		return &m.d.Rev.Changes[i]
+	if i := m.sel[navChanges]; i >= 0 && i < len(rows) {
+		return &rows[i]
 	}
 	return nil
 }
@@ -212,7 +220,7 @@ func (m *tuiModel) changesBack() bool {
 func (m *tuiModel) changesMove(d int) {
 	switch m.ch.level {
 	case chAgents:
-		m.sel[navChanges] = clampInt(m.sel[navChanges]+d, 0, max(len(m.d.Rev.Changes)-1, 0))
+		m.sel[navChanges] = clampInt(m.sel[navChanges]+d, 0, max(len(m.changeRows())-1, 0))
 	case chFiles:
 		m.ch.file = clampInt(m.ch.file+d, 0, max(len(m.changeFiles())-1, 0))
 	case chDiff:
@@ -384,6 +392,8 @@ func (m *tuiModel) changesKey(k string) (tea.Cmd, bool) {
 			}
 			m.ch.level, m.ch.agent, m.ch.file = chFiles, s.Key(), 0
 			return nil, true
+		case "v":
+			return m.toggleTree(), true
 		case "R":
 			if s != nil {
 				return m.sendComments(s), true
@@ -641,7 +651,7 @@ func (m *tuiModel) changesBindings() []key.Binding {
 	case chDiff:
 		return []key.Binding{kb("↑↓", "line"), kb("space", "mark range"), kb("c", "comment"), kb("R", "send review"), kb("s", "split/unified"), kb("n N", "next/prev file"), kb("[ ]", "hunk"), kb("←", "back")}
 	}
-	return append([]key.Binding{kb("⏎", "files"), kb("R", "send review"), kb("r", "refresh")}, m.changesActionKeys()...)
+	return append([]key.Binding{kb("⏎", "files"), kb("v", map[bool]string{true: "list", false: "branch tree"}[m.ch.tree]), kb("R", "send review"), kb("r", "refresh")}, m.changesActionKeys()...)
 }
 
 // changesActionKeys: the per-agent actions' keys (changesAction).
@@ -653,6 +663,8 @@ func (m *tuiModel) changesActionKeys() []key.Binding {
 type reviewData struct {
 	Changes  []office.BranchStatus          // every row, the repositories one after another
 	Repos    []office.RepoGroup             // their headings (Changes[i].Group is the Key)
+	Trees    []office.BranchTree            // the repositories' branches as trees (read while the tree is shown)
+	TreeRows []office.BranchStatus          // the trees' nodes, one after another
 	Unlisted []string                       // agents and projects in no repository, and why
 	Read     bool                           // the repositories were read (a moment after the view opens)
 	Requests []office.MergeRequest          // the orchestrator's merge requests
@@ -724,7 +736,7 @@ func readMRs(h *hive.Hive, gs []office.RepoGroup) {
 // changesEvery), the merge requests waiting always (the badge); the forges
 // are asked in the background.
 func (l *loader) loadChanges(d *tuiData) {
-	if l.changes.Load() && (time.Since(l.changesAt) >= changesEvery || mrAt.Load() == 0) {
+	if l.changes.Load() && (time.Since(l.changesAt) >= changesEvery || mrAt.Load() == 0 || l.tree.Load() && l.last.Rev.Trees == nil) {
 		var sets map[string]office.MRSet
 		if p := lastMRs.Load(); p != nil && p.root == l.h.Root {
 			sets = p.sets
@@ -741,6 +753,15 @@ func (l *loader) loadChanges(d *tuiData) {
 			}
 		}
 		l.last.Rev.Changes, l.last.Rev.Ckpts, l.last.Rev.Repos, l.last.Rev.Unlisted, l.last.Rev.Read, l.changesAt = list, ck, rs.Groups, rs.Unlisted, true, time.Now()
+		l.last.Rev.Trees, l.last.Rev.TreeRows = nil, nil
+		if l.tree.Load() {
+			l.last.Rev.Trees = append([]office.BranchTree{}, office.BranchTrees(l.h, rs)...)
+			for _, t := range l.last.Rev.Trees {
+				for _, n := range t.Nodes {
+					l.last.Rev.TreeRows = append(l.last.Rev.TreeRows, n.BranchStatus)
+				}
+			}
+		}
 		if (sets == nil || time.Since(time.Unix(mrAt.Load(), 0)) >= mrEvery) && mrReading.CompareAndSwap(false, true) {
 			mrAt.Store(time.Now().Unix())
 			h := l.h
@@ -751,7 +772,7 @@ func (l *loader) loadChanges(d *tuiData) {
 		}
 	}
 	d.Rev.Repos, d.Rev.Unlisted, d.Rev.Read = l.last.Rev.Repos, l.last.Rev.Unlisted, l.last.Rev.Read
-	d.Rev.Changes = l.last.Rev.Changes
+	d.Rev.Changes, d.Rev.Trees, d.Rev.TreeRows = l.last.Rev.Changes, l.last.Rev.Trees, l.last.Rev.TreeRows
 	d.Rev.Ckpts = l.last.Rev.Ckpts
 	if agents := office.AgentBranches(l.h); len(agents) > 1 && time.Since(time.Unix(overlapAt.Load(), 0)) >= overlapEvery && overlapRunning.CompareAndSwap(false, true) {
 		overlapAt.Store(time.Now().Unix())
@@ -782,8 +803,15 @@ func (m *tuiModel) viewChanges(x0, y0, w, h int) []string {
 		return m.viewDiff(x0, y0, w, h)
 	}
 	cw := w - 4
-	list := m.d.Rev.Changes
-	body := []string{stDim.Render(clip("Every repository of the office: its branches against their base, who works on them, their merge requests. ⏎ files and diffs.", cw)), ""}
+	list := m.changeRows()
+	about, title := "Every repository of the office: its branches against their base, who works on them, their merge requests. ⏎ files and diffs, v the branch tree.", "Changes"
+	if m.ch.tree {
+		about, title = "Each branch under the one it was cut from; ● an agent that has it checked out now. ⏎ files and diffs, v the list.", "Changes · branch tree"
+	}
+	body := []string{stDim.Render(clip(about, cw)), ""}
+	if m.ch.tree && m.d.Rev.Trees == nil {
+		return panel(title, w, h, append(body, stDim.Render("reading the branches…")), true, 1)
+	}
 	if len(list) == 0 {
 		return panel("Changes", w, h, append(body, m.changesEmpty(cw)...), true, 1)
 	}
@@ -796,7 +824,26 @@ func (m *tuiModel) viewChanges(x0, y0, w, h int) []string {
 	}
 	var lines []line
 	group, at := "", 0
+	if m.ch.tree {
+		i := 0
+		for _, t := range m.d.Rev.Trees {
+			lines = append(lines, line{m.repoLine(t.Group, cw), -1})
+			for _, n := range t.Nodes {
+				if i == sel {
+					at = len(lines)
+				}
+				lines = append(lines, line{"  " + m.treeLine(n, t, cw-2), i})
+				i++
+			}
+			if rest := treeRest(t); rest != "" {
+				lines = append(lines, line{stFaint.Render(clip("  "+rest, cw)), -1})
+			}
+		}
+	}
 	for i, s := range list {
+		if m.ch.tree {
+			break
+		}
 		if s.Group != group {
 			group = s.Group
 			lines = append(lines, line{m.repoLine(group, cw), -1})
@@ -830,7 +877,7 @@ func (m *tuiModel) viewChanges(x0, y0, w, h int) []string {
 	}
 	m.z.add(x0, y0+3, w, room, "scroll:list")
 	body = append(body, stFaint.Render(strings.Repeat("─", cw)))
-	return panel(fmt.Sprintf("Changes · %d", len(list)), w, h, append(body, detail...), true, 1)
+	return panel(fmt.Sprintf("%s · %d", title, len(list)), w, h, append(body, detail...), true, 1)
 }
 
 // changesEmpty says why nothing is listed.
@@ -891,6 +938,21 @@ func (m *tuiModel) changeLine(s office.BranchStatus, w int) string {
 	if s.Err != "" {
 		return name + " " + fg(colBlocked).Render(clip(hive.Clean(s.Err, 200), w-bw-15))
 	}
+	flags := m.changeFlags(s)
+	if s.Head == "" {
+		return name + " " + stDim.Render(fit("pushed, not fetched here", 25)) + strings.Join(flags, stFaint.Render(" · "))
+	}
+	l, d := s.Totals()
+	stats := fit(fmt.Sprintf("↑%d ↓%d", s.Ahead, s.Behind), 9)
+	if w >= 90 {
+		stats += " " + fit(fg(colSuccess).Render(fmt.Sprintf("+%d", l))+" "+fg(colBlocked).Render(fmt.Sprintf("-%d", d)), 12) + stDim.Render(fit(fmt.Sprintf("%d file(s)", len(s.Committed)), 11))
+	}
+	return name + " " + stats + " " + strings.Join(flags, stFaint.Render(" · "))
+}
+
+// changeFlags: what waits on a branch: not committed, to push, its merge
+// request, conflicts, comments.
+func (m *tuiModel) changeFlags(s office.BranchStatus) []string {
 	var flags []string
 	add := func(st string) { flags = append(flags, st) }
 	if len(s.Dirty) > 0 {
@@ -911,18 +973,10 @@ func (m *tuiModel) changeLine(s office.BranchStatus, w int) string {
 	if n := len(m.ch.comments[s.Key()]); n > 0 {
 		add(stGold.Render(fmt.Sprintf("✎%d", n)))
 	}
-	if s.Head == "" {
-		return name + " " + stDim.Render(fit("pushed, not fetched here", 25)) + strings.Join(flags, stFaint.Render(" · "))
-	}
 	if s.Unpushed > 0 {
 		add(fg(colWorking).Render(fmt.Sprintf("%d to push", s.Unpushed)))
 	}
-	l, d := s.Totals()
-	stats := fit(fmt.Sprintf("↑%d ↓%d", s.Ahead, s.Behind), 9)
-	if w >= 90 {
-		stats += " " + fit(fg(colSuccess).Render(fmt.Sprintf("+%d", l))+" "+fg(colBlocked).Render(fmt.Sprintf("-%d", d)), 12) + stDim.Render(fit(fmt.Sprintf("%d file(s)", len(s.Committed)), 11))
-	}
-	return name + " " + stats + " " + strings.Join(flags, stFaint.Render(" · "))
+	return flags
 }
 
 // changeDetail: the selected branch in full.

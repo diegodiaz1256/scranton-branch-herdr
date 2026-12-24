@@ -204,6 +204,16 @@ remote on any other host is never asked, since an agent in the checkout can edit
 its remotes; the repository's heading says so. They are read every minute while
 the view is open, or with `r`; `o` opens the one selected in the browser.
 
+`v` shows the **branch tree** instead of the list: every local branch of each
+repository under the one it was cut from, with the agents that have it checked
+out now and their state (`● ann working`), the commits it adds to its parent
+(`+3`), its merge request and its last commit. Git does not record what a branch
+was cut from; sb works it out from the history, the worktree's record, the merge
+request's target and the reflog. When none says (two branches share commits and
+both went on) it hangs from the main branch with a note, `2 commit(s) also in
+X`. Branches already merged that nobody is on, those past the 40 last touched,
+and those only on the remote are counted below the tree.
+
 Enter opens its files,
 Enter again a file's diff (side by side when the window is 140 columns or
 wider; `s` switches). `m`, `p`, `t`, `u`, `K` and `X` are for an agent's own sb

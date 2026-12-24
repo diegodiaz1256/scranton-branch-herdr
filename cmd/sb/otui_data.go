@@ -100,6 +100,7 @@ type loader struct {
 
 	// The Changes view is open: its branches are read every changesEvery.
 	changes   atomic.Bool
+	tree      atomic.Bool // with its branch trees
 	changesAt time.Time
 }
 

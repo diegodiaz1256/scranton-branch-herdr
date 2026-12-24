@@ -41,6 +41,8 @@ type RepoGroup struct {
 	Local   []string       `json:"-"`                // every local branch
 	MRErr   string         `json:"mr_err,omitempty"` // why its merge requests are not shown
 	Rows    []BranchStatus `json:"rows"`
+
+	clones []*clone // of it, for the tree
 }
 
 // OfficeRepos is every repository, and why an agent or a project is in none.
@@ -368,12 +370,15 @@ func ReadRepos(h *hive.Hive, mrs map[string]MRSet) OfficeRepos {
 		if sp.worktree != "" {
 			s := BranchStatusOf(h, sp.worktree, "")
 			s.Agents = sp.agents
+			if s.Branch == b {
+				s.Here = sp.agents
+			}
 			add(c, s)
 			if s.Branch == b {
 				continue
 			}
 		}
-		s := BranchStatus{Kind: KindCheckout, Repo: sp.top, Worktree: sp.top, Branch: b, Agents: sp.agents}
+		s := BranchStatus{Kind: KindCheckout, Repo: sp.top, Worktree: sp.top, Branch: b, Agents: sp.agents, Here: sp.agents}
 		if len(sp.agents) > 0 {
 			s.Agent = sp.agents[0]
 		}
@@ -469,6 +474,7 @@ func ReadRepos(h *hive.Hive, mrs map[string]MRSet) OfficeRepos {
 				n++
 			}
 		}
+		out.Groups[gi].clones = inGroup(gi)
 		out.Groups[gi].MRErr = mrs[out.Groups[gi].Key].Err
 	}
 	return out

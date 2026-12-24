@@ -564,7 +564,10 @@ abriera. Al final, qué agentes no salen y por qué. GitHub se lee con `gh`;
 GitLab con `glab` o con el token de un conector GitLab. Hace falta tener sesión
 en tu host (`glab auth login --hostname H`): a otros hosts no se pregunta. Se
 leen cada minuto con la vista abierta, o con `r`; `o` abre el elegido en el
-navegador. Enter abre sus archivos y otra
+navegador. `v` cambia a un árbol: cada rama bajo aquella de la que salió, con
+los agentes que la tienen abierta ahora y su estado, los commits que añade y su
+último commit (si no se puede saber de dónde salió, cuelga de la principal y lo
+dice). Enter abre sus archivos y otra
 vez Enter el diff (lado a lado con 140 columnas o más; `s` cambia). En el
 diff: ↑↓ se mueven, espacio marca un rango, `c` escribe un comentario y `R`
 envía todos los comentarios al agente en un solo mensaje (archivo:línea, las

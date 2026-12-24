@@ -55,6 +55,7 @@ type BranchStatus struct {
 	Kind     string    `json:"kind,omitempty"`     // "" an sb worktree, KindCheckout, KindBranch
 	Group    string    `json:"group,omitempty"`    // its RepoGroup's Key
 	Agents   []string  `json:"agents,omitempty"`   // who works there, or pushed it (Agent is the first)
+	Here     []string  `json:"here,omitempty"`     // the agents whose folder has this branch checked out now
 	Remote   string    `json:"remote,omitempty"`   // the remote's copy (origin/x), as last fetched
 	Unpushed int       `json:"unpushed,omitempty"` // commits Remote lacks
 	PushedAt time.Time `json:"pushed_at,omitzero"` // the last push through the office's git access
@@ -112,9 +113,9 @@ func (s BranchStatus) Totals() (add, del int) {
 // dir may be a checkout an agent works in, whose .git/config it can write,
 // and this runs outside its sandbox: nothing that config names is executed
 // (fsmonitor, hooks, diff drivers, clean filters, a transport to fetch what
-// a partial clone lacks).
+// a partial clone lacks, gpg to show a signature).
 func gitOut(dir string, ok []int, args ...string) (string, error) {
-	pre := []string{"-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull}
+	pre := []string{"-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "log.showSignature=false"}
 	if args[0] == "diff" || args[0] == "status" {
 		pre = append(pre, noLocalFilters(dir)...)
 		safe := []string{args[0], "--ignore-submodules=dirty"} // a submodule has a config of its own
@@ -257,15 +258,34 @@ func (s *BranchStatus) compare(repo string) {
 }
 
 // leftRight counts the commits only a has and those only b has.
+// The answer for two commits never changes, and is kept.
 func leftRight(repo, a, b string) (left, right int) {
+	key := repo + "\x00" + a + "\x00" + b
+	counted.Lock()
+	c, ok := counted.m[key]
+	counted.Unlock()
+	if ok {
+		return c[0], c[1]
+	}
 	if out, err := gitOut(repo, nil, "rev-list", "--left-right", "--count", a+"..."+b); err == nil {
 		if f := strings.Fields(out); len(f) == 2 {
 			left, _ = strconv.Atoi(f[0])
 			right, _ = strconv.Atoi(f[1])
+			counted.Lock()
+			if len(counted.m) > 2000 {
+				clear(counted.m)
+			}
+			counted.m[key] = [2]int{left, right}
+			counted.Unlock()
 		}
 	}
 	return
 }
+
+var counted = struct {
+	sync.Mutex
+	m map[string][2]int
+}{m: map[string][2]int{}}
 
 // parseNumstat reads `git diff --numstat -z --no-renames`.
 func parseNumstat(out string) []FileStat {

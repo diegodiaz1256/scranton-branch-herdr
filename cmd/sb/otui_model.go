@@ -293,6 +293,7 @@ func (m *tuiModel) reload() tea.Cmd {
 	m.ld.wall.Store(m.nav == navAgents && m.wall)
 	m.ld.screen.Store(m.nav == navAgents)
 	m.ld.changes.Store(m.nav == navChanges)
+	m.ld.tree.Store(m.ch.tree)
 	return m.ld.loadCmd(m.gen, sel)
 }
 
@@ -340,7 +341,7 @@ func (m *tuiModel) listLen(nav int) int {
 	case navSetup:
 		return len(m.setupItems())
 	case navChanges:
-		return len(m.d.Rev.Changes)
+		return len(m.changeRows())
 	}
 	return 0
 }
