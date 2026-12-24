@@ -106,7 +106,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				}
 				return "Queued in your outbox as " + f + "." + route(), nil
 			}},
-		{Name: "hive_inbox", Description: "Your unread hive messages, oldest first (full bodies). Move handled ones with hive_done.",
+		{Name: "hive_inbox", Description: "Your open hive messages, oldest first (full bodies). Requests stay until you answer them (hive_reply); what needs no answer (inform, done) is filed by itself once you read it here and your turn ends. hive_done files one by hand.",
 			InputSchema: mcp.Obj(nil, map[string]any{}),
 			Handler: func(map[string]any) (string, error) {
 				p := h.Pending(self)
@@ -115,6 +115,7 @@ func mcpServer(c *herdr.Client, h *hive.Hive, self string) *mcp.Server {
 				}
 				if self != "human" {
 					h.MarkShown(self, p)
+					h.MarkRead(self, readWhole(p), p)
 				}
 				b, _ := json.MarshalIndent(p, "", "  ")
 				return string(b), nil
@@ -377,10 +378,10 @@ func rosterText(c *herdr.Client, h *hive.Hive) string {
 		if n == god {
 			mark = " [orchestrator]" + mark
 		}
-		pending := h.Pending(n)
-		inbox := fmt.Sprint(len(pending))
-		if len(pending) > 0 {
-			inbox += " (" + h.CountMail(n, pending).Detail() + ")"
+		mail := h.CountMail(n, h.Pending(n))
+		inbox := fmt.Sprint(mail.Open())
+		if d := mail.Detail(); d != "" {
+			inbox += " (" + d + ")"
 		}
 		fmt.Fprintf(&b, "%-12s %-8s %-7s pane=%-7s inbox=%s sandbox=%s role=%q%s\n", n, state, r.Kind, pane, inbox, r.Sandbox, r.Role, mark)
 	}
@@ -403,6 +404,23 @@ func cmdMCP(args []string) error {
 	h := &hive.Hive{Root: root}
 	office.HireBin = sbBin()
 	return mcpServer(c, h, self).Serve(os.Stdin, os.Stdout)
+}
+
+// inboxWhole is how much of hive_inbox's answer surely reaches the model: a
+// CLI cuts a longer tool result (Codex at about 10k tokens).
+const inboxWhole = 24 << 10
+
+// readWhole is the messages hive_inbox shows in full: those after
+// inboxWhole are not taken as read, and come again next time.
+func readWhole(p []hive.Message) []hive.Message {
+	size := 0
+	for i, m := range p {
+		b, _ := json.MarshalIndent(m, "  ", "  ")
+		if size += len(b) + 4; size > inboxWhole {
+			return p[:i]
+		}
+	}
+	return p
 }
 
 // doneIDs reads hive_done's ids: an array (ids), or one id (id, or ids

@@ -51,6 +51,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 		memory.MaybeMine(h, HireBin)
 		memory.MaybeCondense(h, HireBin)
 	}
+	asOf := time.Now()
 	agents, err := c.Agents()
 	if err != nil {
 		// herdr unreachable: still route the files, wake nobody.
@@ -116,12 +117,13 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 			}
 			continue
 		}
-		pending := h.Pending(name)
+		pending := takeRead(h, name, a.Status, asOf)
+		mail := h.CountMail(name, pending)
 		h.MarkSeen(name, "started", h.Unseen(name, "started", pending)) // read while it ran: no start later
-		tok := map[string]any{"sb_inbox": nil, "sb_mail": nil, "sb_task": nil, "sb_office": h.Name(), "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", len(pending))}
-		if len(pending) > 0 {
-			tok["sb_inbox"] = "✉" + strconv.Itoa(len(pending))
-			tok["sb_mail"] = "✉ " + h.CountMail(name, pending).String()
+		tok := map[string]any{"sb_inbox": nil, "sb_mail": nil, "sb_task": nil, "sb_office": h.Name(), "sb_order": orderToken(h, name), "sb_unread": fmt.Sprintf("%04d", mail.Open())}
+		if n := mail.Open(); n > 0 { // read notices are no badge
+			tok["sb_inbox"] = "✉" + strconv.Itoa(n)
+			tok["sb_mail"] = "✉ " + mail.String()
 		}
 		role, free := "", false
 		r, rerr := h.Role(name)
@@ -262,6 +264,30 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 	return rep, nil
 }
 
+// takeRead is name's open mail, with what it read since its last failed turn
+// or restart taken into account: that is not announced again (an agent inside
+// a sandbox cannot write the router's own marks). An engine without hooks
+// has no Stop to file what it read and need not answer: here, once idle at
+// asOf.
+func takeRead(h *hive.Hive, name, status string, asOf time.Time) []hive.Message {
+	fail, _ := readTurnFail(h, name)
+	if status == "idle" || status == "done" {
+		if r, err := h.Role(name); err == nil && !HookKinds[r.Kind] {
+			h.FileRead(name, fail.At, asOf)
+		}
+	}
+	pending := h.Pending(name)
+	read := h.ReadMail(name)
+	var known []hive.Message
+	for _, m := range h.Unseen(name, "nudged", pending) {
+		if at, ok := read[m.ID]; ok && at.After(fail.At) {
+			known = append(known, m)
+		}
+	}
+	h.MarkSeen(name, "nudged", known)
+	return pending
+}
+
 // currentTasks is each agent's oldest unanswered request (what it is on),
 // cleaned for the sidebar's $sb_task token.
 func currentTasks(h *hive.Hive) map[string]string {
@@ -399,7 +425,7 @@ func wake(c *herdr.Client, h *hive.Hive, name, pane string, pending []hive.Messa
 		return false, nil // the human is writing: its supervisor tries again when the line is free
 	}
 	h.MarkSeen(name, "steered", pending)
-	if err := c.AgentPrompt(pane, hive.NudgeText(h.AgentDir(name), pending), 0); err != nil {
+	if err := c.AgentPrompt(pane, h.MailText(name, fresh, pending), 0); err != nil {
 		return false, err
 	}
 	ClearDraftWait(h, name)

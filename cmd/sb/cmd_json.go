@@ -48,7 +48,7 @@ type agentJSON struct {
 	Live       bool           `json:"live"`
 	Pane       string         `json:"pane"`
 	Workspace  string         `json:"workspace"`
-	Unread     int            `json:"unread"` // all in its inbox; Mail has them by state
+	Unread     int            `json:"unread"` // what needs it: new, and requests not answered; Mail has them by state
 	Mail       hive.MailCount `json:"mail"`
 	Held       string         `json:"held"`   // why its mail waits though it is idle: dialog, halted, paused, breaker, limit, backoff, draft; "" when it does not
 	Asking     int            `json:"asking"` // its permission requests waiting for you

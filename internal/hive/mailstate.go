@@ -3,7 +3,9 @@ package hive
 // The state of each message in an agent's inbox: new (not shown to it yet:
 // the router will announce it), seen (shown by its hook, a wake or
 // hive_inbox), in progress (it said so: hive_start, or an answer that leaves
-// the request open). Done is inbox/.done. And how its last turn ended: with
+// the request open). One that expects no answer needs nothing more once shown
+// (a notice), and is filed after the turn that read it in full. Done is
+// inbox/.done. And how its last turn ended: with
 // work still running in the background, or not.
 
 import (
@@ -68,11 +70,74 @@ func (h *Hive) MarkShown(name string, msgs []Message) {
 	h.MarkSeen(name, "nudged", msgs)
 }
 
-// MailCount is an inbox by state.
+// ExpectsReply: the message stays open until it is answered. The others
+// (inform, done, refuse, agree) only have to be read.
+func ExpectsReply(m Message) bool {
+	return m.RequiresReply || m.Act == "request" || m.Act == "query" || m.Act == "propose"
+}
+
+// readPath is in the agent's own folder: a sandboxed agent writes it.
+func (h *Hive) readPath(name string) string { return filepath.Join(h.AgentDir(name), ".read.json") }
+
+// ReadMail is when name last read each message in full (hive_inbox), by id.
+func (h *Hive) ReadMail(name string) map[string]time.Time {
+	m := map[string]time.Time{}
+	if b, err := ReadNoFollow(h.Root, h.readPath(name)); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// MarkRead records that name was given the full text of these messages of
+// pending, its whole inbox.
+func (h *Hive) MarkRead(name string, msgs, pending []Message) {
+	if len(msgs) == 0 {
+		return
+	}
+	old, now := h.ReadMail(name), map[string]time.Time{}
+	for _, m := range pending { // the filed ones are forgotten
+		if at, ok := old[m.ID]; ok {
+			now[m.ID] = at
+		}
+	}
+	for _, m := range msgs {
+		now[m.ID] = time.Now().UTC()
+	}
+	_ = h.writeJSON(h.readPath(name), now)
+}
+
+// FileRead moves the messages that expect no answer, and that name read in
+// full after since and not after until, to inbox/.done. Call it when the
+// turn that read them is over. One it marked as in progress stays.
+func (h *Hive) FileRead(name string, since, until time.Time) int {
+	read := h.ReadMail(name)
+	if len(read) == 0 || !NameRe.MatchString(name) || name == "human" {
+		return 0
+	}
+	started := h.StartedMail(name)
+	var ids []string
+	for _, m := range h.Pending(name) {
+		at, ok := read[m.ID]
+		_, on := started[m.ID]
+		if ok && !on && !ExpectsReply(m) && at.After(since) && !at.After(until) {
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return 0
+	}
+	n := h.MarkDone(name, ids)
+	h.Log(map[string]any{"kind": "mail-filed", "agent": name, "count": n})
+	return n
+}
+
+// MailCount is an inbox by state. New, Seen and InProgress need something
+// from the agent; Notices do not.
 type MailCount struct {
 	New        int    `json:"new"`
-	Seen       int    `json:"seen"`
+	Seen       int    `json:"seen"` // shown, and still to be answered
 	InProgress int    `json:"in_progress"`
+	Notices    int    `json:"notices"`     // shown, and expect no answer
 	WaitingFor string `json:"waiting_for"` // the newest note, "" for none
 }
 
@@ -82,9 +147,10 @@ func (h *Hive) CountMail(name string, pending []Message) MailCount {
 	if len(pending) == 0 {
 		return c
 	}
-	started, fresh := h.StartedMail(name), map[string]bool{}
+	started, read, fresh := h.StartedMail(name), h.ReadMail(name), map[string]bool{}
 	for _, m := range h.Unseen(name, "nudged", pending) {
-		fresh[m.ID] = true
+		_, was := read[m.ID]
+		fresh[m.ID] = !was // read, and to be announced again: not new
 	}
 	var last time.Time
 	for _, m := range pending {
@@ -97,14 +163,19 @@ func (h *Hive) CountMail(name string, pending []Message) MailCount {
 			}
 		case fresh[m.ID]:
 			c.New++
-		default:
+		case ExpectsReply(m):
 			c.Seen++
+		default:
+			c.Notices++
 		}
 	}
 	return c
 }
 
-// String is "1 new, 1 seen, 1 in progress"; "" for an empty inbox.
+// Open is what needs the agent: new messages and unanswered requests.
+func (c MailCount) Open() int { return c.New + c.Seen + c.InProgress }
+
+// String is "1 new, 1 seen, 1 in progress"; "" when nothing needs it.
 func (c MailCount) String() string {
 	var p []string
 	add := func(n int, what string) {
@@ -118,12 +189,69 @@ func (c MailCount) String() string {
 	return strings.Join(p, ", ")
 }
 
-// Detail is String with what it waits for.
+// Detail is String with what it waits for, and the notices apart:
+// "1 new, 1 in progress, waiting for: the tests; 2 notices".
 func (c MailCount) Detail() string {
-	if c.WaitingFor == "" {
-		return c.String()
+	s := c.String()
+	if c.WaitingFor != "" {
+		s += ", waiting for: " + c.WaitingFor
 	}
-	return c.String() + ", waiting for: " + c.WaitingFor
+	if c.Notices == 0 {
+		return s
+	}
+	if s != "" {
+		s += "; "
+	}
+	if c.Notices == 1 {
+		return s + "1 notice"
+	}
+	return s + fmt.Sprintf("%d notices", c.Notices)
+}
+
+// MailText is the one-line wake/steer text for name: its inbox by state,
+// then the new messages of fresh (what is announced now). With none new
+// (announced again after a failed turn or a restart) it lists those again.
+func (h *Hive) MailText(name string, fresh, pending []Message) string {
+	started, read := h.StartedMail(name), h.ReadMail(name)
+	var list []Message
+	isNew := map[string]bool{}
+	for _, m := range fresh {
+		_, on := started[m.ID]
+		if _, was := read[m.ID]; !on && !was {
+			list, isNew[m.ID] = append(list, m), true
+		}
+	}
+	doing, done, unread := 0, 0, 0
+	for _, m := range pending {
+		_, on := started[m.ID]
+		_, was := read[m.ID]
+		switch {
+		case isNew[m.ID]:
+		case on:
+			doing++
+		case was:
+			done++
+		default:
+			unread++ // announced before by its subject only
+		}
+	}
+	head, label := fmt.Sprintf("%d new", len(list)), "New"
+	if len(list) == 0 {
+		head, label, list = "nothing new", "Still open", fresh
+	}
+	rest := ""
+	for _, p := range []struct {
+		n    int
+		what string
+	}{{doing, "in progress"}, {done, "read"}, {unread, "not read yet"}} {
+		if p.n > 0 {
+			rest += fmt.Sprintf(", %d %s", p.n, p.what)
+		}
+	}
+	if rest != "" || label != "New" {
+		head += rest + ". " + label
+	}
+	return nudgeText(head, list)
 }
 
 // Turn is how an agent's last turn ended.

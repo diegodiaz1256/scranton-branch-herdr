@@ -630,12 +630,12 @@ func (h *Hive) WriteOutbox(name string, partial map[string]any) (string, error) 
 
 const nudgeHead = "[hive mail]"
 
-// NudgeText is the one-line wake/steer text: the new messages oldest
-// first, ids included (hive_reply needs them). The standing rules (order,
-// one step, later wins) are in the agent's system prompt, not here.
-func NudgeText(dir string, msgs []Message) string {
+// nudgeText is head and the messages oldest first, ids included (hive_reply
+// needs them). The standing rules (order, one step, later wins) are in the
+// agent's system prompt, not here.
+func nudgeText(head string, msgs []Message) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s %d new, oldest first:", nudgeHead, len(msgs))
+	fmt.Fprintf(&b, "%s %s, oldest first:", nudgeHead, head)
 	for i, m := range msgs {
 		if i == 8 {
 			fmt.Fprintf(&b, " … +%d more;", len(msgs)-8)
@@ -643,7 +643,7 @@ func NudgeText(dir string, msgs []Message) string {
 		}
 		fmt.Fprintf(&b, " [%s] %s from %s: \"%s\";", Clean(m.ID, 64), Clean(m.Act, 12), Clean(m.From, 40), Clean(m.Subject, 100))
 	}
-	b.WriteString(" Read with hive_inbox, answer each with hive_reply.")
+	b.WriteString(" Read with hive_inbox, answer each request with hive_reply.")
 	return b.String()
 }
 

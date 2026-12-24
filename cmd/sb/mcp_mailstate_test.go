@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
@@ -56,4 +57,25 @@ func TestMailStatesOverMCP(t *testing.T) {
 	}
 	_, _ = call("hive_reply", map[string]any{"in_reply_to": a.ID, "body": "ok"})
 	state("1 in progress")
+	h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "fyi"}, "god", nil)
+	_, _ = call("hive_inbox", nil)
+	state("1 in progress; 1 notice")
+	if s := rosterText(c, h); !strings.Contains(s, "inbox=1 (1 in progress; 1 notice)") {
+		t.Fatal(s)
+	}
+	if h.FileRead("jim", time.Time{}, time.Now()) != 1 {
+		t.Fatal("hive_inbox did not mark it read")
+	}
+	state("1 in progress")
+}
+
+// hive_inbox takes as read only what surely reaches the model.
+func TestReadWhole(t *testing.T) {
+	small, big := hive.Message{ID: "a", Body: "x"}, hive.Message{ID: "b", Body: strings.Repeat("x", inboxWhole)}
+	if n := len(readWhole([]hive.Message{small, small})); n != 2 {
+		t.Fatal(n)
+	}
+	if n := len(readWhole([]hive.Message{small, big, small})); n != 1 {
+		t.Fatal(n)
+	}
 }

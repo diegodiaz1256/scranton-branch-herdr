@@ -68,7 +68,7 @@ func TestNudgeLostEnter(t *testing.T) {
 	f.mu.Unlock()
 	expectNudge(h, "pam", "p-pam")
 	CheckNudge(c, h, "pam")
-	if f.enters("p-pam") != 0 || !strings.HasPrefix(hive.NudgeText(h.AgentDir("pam"), h.Pending("pam")), "[hive mail]") {
+	if f.enters("p-pam") != 0 || !strings.HasPrefix(h.MailText("pam", h.Pending("pam"), h.Pending("pam")), "[hive mail]") {
 		t.Fatal("Enter on the human's draft")
 	}
 }

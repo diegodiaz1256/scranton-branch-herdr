@@ -649,8 +649,8 @@ sb avatars --json god jim:"qa tester"   # portraits as 14x14 "#rrggbb" pixels
 `working`, `blocked`, `done`, `starting`), `reason` (why it does not move:
 `waiting for tests`, `waiting for you`, `waiting for pam`, `usage limit until
 15:00`…; `""` when it works or has nothing to wait for), `herdr_state`, `god`, `live`,
-`pane`, `workspace`, `unread` (all in its inbox), `mail` (the same by state:
-`new`, `seen`, `in_progress`, and `waiting_for`), `held` (why its mail waits though it is idle:
+`pane`, `workspace`, `unread` (new messages and unanswered requests), `mail` (the same by state:
+`new`, `seen`, `in_progress`; and `notices`, shown and needing no answer, and `waiting_for`), `held` (why its mail waits though it is idle:
 `dialog`, `halted`, `paused`, `breaker`, `limit`, `backoff`, `draft`), `asking`, `halted`, `paused`, `crashed`,
 `cost_state`, `sandbox`, `task`, `color` (256-color index), `color_hex` and
 `icon`. `approvals` holds `total`, `permissions` (the workers' permission

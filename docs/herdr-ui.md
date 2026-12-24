@@ -270,8 +270,8 @@ only for agent-to-agent work.
 
 What herdr shows natively:
 
-- Sidebar tokens on each agent's pane: `$sb_role`, `$sb_mail` (its inbox
-  by state: `✉ 1 new, 1 in progress`), `$sb_inbox` (only the count, `✉2`), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
+- Sidebar tokens on each agent's pane: `$sb_role`, `$sb_mail` (what
+  needs it by state: `✉ 1 new, 1 in progress`), `$sb_inbox` (only the count, `✉2`), `$sb_task` (its oldest unanswered request), `$sb_sandbox`,
   `$sb_cost` (its spend today) and `$sb_limit` (`halted`, or
   `limited→15:00`), and `$sb_doing` (what it is doing now, set while the
   dashboard runs). The plugin's agent view groups them by office (see Sidebar order).
@@ -343,10 +343,25 @@ tell the messages in an agent's inbox apart:
 | State | Meaning |
 |---|---|
 | new | not shown to it yet; the office wakes it, or shows it at its next step |
-| seen | shown to it (mid-turn, by a wake, or it read its inbox) |
+| seen | a request shown to it (mid-turn, by a wake, or it read its inbox) and not answered |
 | in progress | it called `hive_start`, or answered without closing the request; `sb status` also shows what it waits for |
+| notice | shown to it, and needs no answer (`inform`, `done`, `refuse`, `agree`) |
 
-Done messages leave the inbox. When an agent's turn ends with a request seen
+The count (`$sb_inbox`, the badges, `unread` in `sb status --json`) is what
+needs the agent: new messages and unanswered requests. Notices are not in it;
+`sb status` and the agent's card show them apart (`1 seen; 2 notices`).
+
+A `request`, `query` or `propose` stays open until it is answered. A notice
+leaves the inbox by itself once the agent read it in full with `hive_inbox`
+and that turn ended well (engines without hooks: once herdr shows them idle);
+one it only saw announced stays. A very long inbox is taken as read up to
+about 24 KB per call, as a CLI may cut the rest.
+
+The text that wakes an agent lists only what is new:
+`[hive mail] 1 new, 2 in progress, 8 read. New, oldest first: …`. After a
+failed turn or a restart, with nothing new, it lists again what is still open.
+
+When an agent's turn ends with a request seen
 but neither started nor answered, the office reminds it once, a minute later
 (`stallSeconds` in the hive's `office.json`), whatever the others do. It does not while the
 agent waits for one that works, has a background job running (Claude Code
@@ -362,7 +377,7 @@ While several offices are open, each agent's name ends in its office
 
 ```sh
 sb sidebar            # what is set
-sb sidebar inbox      # in each office, the most unread mail first (number: back to Alt+N)
+sb sidebar inbox      # in each office, the most open mail first (number: back to Alt+N)
 sb sidebar current    # only the agents in the focused workspace (all: every office)
 ```
 

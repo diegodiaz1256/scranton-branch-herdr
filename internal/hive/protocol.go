@@ -22,7 +22,7 @@ var protocolDocs = []protocolDoc{
 			"- `identity.md`  — who you are (read-only; the harness writes it).\n" +
 			"- `memory.md`    — your long-term memory. Read it at the start of a task; append to it as you learn.\n" +
 			"- `inbox/`       — messages addressed to you. Read them at the start of a task.\n" +
-			"- `inbox/.done/` — move a message here once you've handled it. Re-reading one there is a no-op.\n" +
+			"- `inbox/.done/` — handled messages. An answered request, and one that needs no answer once you read it with hive_inbox, move here by themselves. Re-reading one there is a no-op.\n" +
 			"- `outbox/`      — drop messages here to send them (see `messages.md`). The harness delivers them.\n\n" +
 			"**Never write into another agent's folder**, not even a placeholder file. Write to your own `outbox/`;\n" +
 			"the harness routes it. Every file has a single writer.\n\n" +

@@ -205,6 +205,7 @@ func Run(provider string, env Env, in io.Reader, out io.Writer) (err error) {
 				}
 			}
 			h.EndTurn(env.Agent, len(jobs), what)
+			h.FileRead(env.Agent, time.Time{}, time.Now()) // what it read and needs no answer
 		}
 		if event == "Stop" && TurnEnd != nil {
 			TurnEnd(h, env.Agent, false)
@@ -396,12 +397,12 @@ func Steer(h *hive.Hive, name, event string) string {
 		// No turn runs at session start: the context only waits for the
 		// first prompt. Mark nothing, so the router still wakes the agent
 		// (real-Claude E2E: a fresh hire's mail sat unread).
-		return "<hive-mail>\n" + hive.NudgeText(h.AgentDir(name), pending) + "\n</hive-mail>"
+		return "<hive-mail>\n" + h.MailText(name, fresh, pending) + "\n</hive-mail>"
 	}
 	// The router will not wake an agent for mail it was already shown; if its
 	// turn ends without taking it on, the stall check reminds it (stall.go).
 	h.MarkShown(name, fresh)
-	return "<hive-mail>\n" + hive.NudgeText(h.AgentDir(name), pending) + "\n</hive-mail>"
+	return "<hive-mail>\n" + h.MailText(name, fresh, pending) + "\n</hive-mail>"
 }
 
 // geminiEvents: Gemini CLI's hook events by the common name.

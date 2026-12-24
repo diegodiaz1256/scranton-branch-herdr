@@ -399,8 +399,13 @@ var schedulerSenders = []string{hive.Scheduler, "system", "heartbeat", "breaker"
 // agents (not the office's own).
 func actionableMail(h *hive.Hive) int {
 	n := 0
-	for _, m := range h.Pending(h.Office().Orchestrator) {
-		if !slices.Contains(schedulerSenders, m.From) {
+	god := h.Office().Orchestrator
+	pending := h.Pending(god)
+	fresh := h.Unseen(god, "nudged", pending)
+	for _, m := range pending {
+		// One that needs no answer and that it was shown waits for nothing.
+		open := hive.ExpectsReply(m) || slices.ContainsFunc(fresh, func(f hive.Message) bool { return f.ID == m.ID })
+		if open && !slices.Contains(schedulerSenders, m.From) {
 			n++
 		}
 	}
@@ -462,13 +467,13 @@ func heartbeatDigest(h *hive.Hive, live map[string]herdr.Agent, now time.Time) s
 			continue
 		}
 		names = append(names, n+" ("+orDefault(live[n].Status, "offline")+")")
-		if k := len(h.Pending(n)); k > 0 {
+		if k := h.CountMail(n, h.Pending(n)).Open(); k > 0 {
 			unread = append(unread, fmt.Sprintf("%s %d", n, k))
 		}
 	}
 	fmt.Fprintf(&b, "Agents: %s.\n", orDefault(strings.Join(names, ", "), "none"))
 	if len(unread) > 0 {
-		fmt.Fprintf(&b, "Unread mail: %s.\n", strings.Join(unread, ", "))
+		fmt.Fprintf(&b, "Open mail: %s.\n", strings.Join(unread, ", "))
 	}
 	if open := h.ReadFloor().Open; len(open) > 0 {
 		b.WriteString("\nOpen requests:\n")

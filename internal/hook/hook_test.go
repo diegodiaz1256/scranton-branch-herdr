@@ -417,3 +417,25 @@ func TestStopRecordsBackgroundJobs(t *testing.T) {
 		t.Fatalf("%+v", tn)
 	}
 }
+
+// The end of a turn files what the agent read in it and needs no answer.
+func TestStopFilesReadNotices(t *testing.T) {
+	f := setup(t, true)
+	f.h.Send(map[string]any{"to": "jim", "act": "inform", "subject": "fyi"}, "god", nil)
+	f.h.Send(map[string]any{"to": "jim", "act": "request", "subject": "do it"}, "god", nil)
+	run(t, f.env, map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Read"})
+	run(t, f.env, map[string]any{"hook_event_name": "Stop"})
+	p := f.h.Pending("jim")
+	if len(p) != 2 {
+		t.Fatalf("only announced, and filed: %d left", len(p))
+	}
+	f.h.MarkRead("jim", p, p)
+	run(t, f.env, map[string]any{"hook_event_name": "StopFailure"})
+	if n := len(f.h.Pending("jim")); n != 2 {
+		t.Fatalf("filed after a failed turn: %d left", n)
+	}
+	run(t, f.env, map[string]any{"hook_event_name": "Stop"})
+	if p = f.h.Pending("jim"); len(p) != 1 || p[0].Act != "request" {
+		t.Fatalf("%+v", p)
+	}
+}
