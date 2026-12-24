@@ -99,6 +99,22 @@ func NudgeBackoff(h *hive.Hive, name string, now time.Time) time.Duration {
 	return 0
 }
 
+// startWait: how long after a (re)start sb waits for a prompt to be drawn
+// before it types; past it the screen is taken as one it cannot read.
+const startWait = 2 * time.Minute
+
+// Starting: name's CLI was (re)started a moment ago and ended no turn since,
+// so text may be typed only once its prompt is drawn. Only the engines whose
+// prompt line sb knows.
+func Starting(h *hive.Hive, name string, now time.Time) bool {
+	f, ok := readTurnFail(h, name)
+	if !ok || !f.Restart || now.Sub(f.At) > startWait {
+		return false
+	}
+	r, err := h.Role(name)
+	return err == nil && HookKinds[r.Kind]
+}
+
 // NudgeRetryDue: a failed turn's wait is over and mail waits to be
 // announced again.
 func NudgeRetryDue(h *hive.Hive, name string, now time.Time) bool {

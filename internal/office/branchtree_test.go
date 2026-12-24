@@ -41,6 +41,9 @@ func wantTree(t *testing.T, h *hive.Hive, want string) BranchTree {
 // Every branch under the one it was cut from, and each agent on the branch
 // it has checked out.
 func TestBranchTree(t *testing.T) {
+	// Git dates have seconds: the same for all, so names decide the order.
+	t.Setenv("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z")
 	h, proj := reposOffice(t) // feature/login: 2 commits, ann and god there; jim in his worktree
 	br := func(name, from string, commits ...string) {
 		gitT(t, proj, "worktree", "add", "-q", "-b", name, filepath.Join(t.TempDir(), "w"), from)

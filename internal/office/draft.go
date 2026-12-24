@@ -25,6 +25,9 @@ import (
 // then goes after it; sb never erases what is on the line.
 const DraftStale = 30 * time.Minute
 
+// nudgeAgain: how often LineHeld sends Enter to a nudge nothing checks.
+const nudgeAgain = time.Minute
+
 // draftPoll is how often a supervisor looks again at a held line.
 const draftPoll = 3 * time.Second
 
@@ -38,45 +41,83 @@ func DraftWaiting(h *hive.Hive, name string) bool {
 	return err == nil
 }
 
+// HumanDraft: it waits for the human's own unsent text, and not for a CLI
+// that starts, a screen nobody could read yet or sb's own nudge.
+func HumanDraft(h *hive.Hive, name string) bool {
+	b, err := os.ReadFile(draftWaitPath(h, name))
+	f := strings.Fields(string(b))
+	return err == nil && len(f) > 0 && f[0] != waitUnread && f[0] != waitNudge
+}
+
+// What a wait's note has in place of the draft's hash.
+const (
+	waitUnread = "?"
+	waitNudge  = "nudge"
+)
+
 // DraftPoll is the supervisor's interval for DraftWaiting agents.
 func DraftPoll() time.Duration { return draftPoll }
 
-// LineHeld: the human has unsent text on the agent's prompt line. It keeps
+// LineHeld: nothing may be typed on the agent's prompt line now: the human
+// has unsent text there, its CLI has just started and drew no prompt yet, or
+// a nudge of sb's own sits there without its Enter, which it sends. It keeps
 // a note (draft hash and since when) so a draft left alone past DraftStale
 // stops holding the line; ClearDraftWait drops it once text went in.
 func LineHeld(c *herdr.Client, h *hive.Hive, name, pane string) bool {
-	p := draftWaitPath(h, name)
+	p, now := draftWaitPath(h, name), time.Now()
+	note := func(key string) {
+		_ = os.MkdirAll(launchDir(h), 0o755)
+		_ = os.WriteFile(p, []byte(key+" "+strconv.FormatInt(now.Unix(), 10)+"\n"), 0o644)
+	}
+	since := func(key string) (time.Duration, bool) { // how long the note has said key
+		b, _ := os.ReadFile(p)
+		f := strings.Fields(string(b))
+		if len(f) != 2 || f[0] != key {
+			return 0, false
+		}
+		t, err := strconv.ParseInt(f[1], 10, 64)
+		return now.Sub(time.Unix(t, 0)), err == nil
+	}
 	text, err := c.PaneRead(pane, "visible", "ansi", 60)
 	if herdr.IsCode(err, "forbidden") {
 		// A pass from inside a sandbox (an agent's hook or tool) cannot
 		// see the screen: the agent's supervisor, which can, types it in.
 		if _, e := os.Stat(p); e != nil {
-			_ = os.MkdirAll(launchDir(h), 0o755)
-			_ = os.WriteFile(p, []byte("? "+strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o644)
+			note(waitUnread)
 		}
 		return true
 	}
 	if err != nil {
 		return false // cannot tell: behave as before
 	}
-	d := PromptDraft(text)
+	d, drawn := promptLine(text)
 	if d == "" {
+		if !drawn && Starting(h, name, now) {
+			note(waitUnread) // text typed now could lose its Enter
+			return true
+		}
 		_ = os.Remove(p)
 		return false
 	}
+	if hive.IsNudge(d) {
+		// sb's own words. Its check sends the Enter; without one (it gave
+		// up, or an older sb dropped it) this does, once a minute.
+		if _, checked := readNudgeCheck(h, name); checked {
+			if _, ok := since(waitNudge); !ok {
+				note(waitNudge)
+			}
+		} else if ago, ok := since(waitNudge); !ok || ago >= nudgeAgain {
+			note(waitNudge)
+			sendEnter(c, h, name, pane, 0)
+		}
+		return true
+	}
 	sum := sha256.Sum256([]byte(d))
 	key := hex.EncodeToString(sum[:8])
-	now := time.Now()
-	if b, err := os.ReadFile(p); err == nil {
-		if f := strings.Fields(string(b)); len(f) == 2 && f[0] == key {
-			if t, err := strconv.ParseInt(f[1], 10, 64); err == nil && now.Sub(time.Unix(t, 0)) > DraftStale {
-				return false
-			}
-			return true
-		}
+	if ago, ok := since(key); ok {
+		return ago <= DraftStale
 	}
-	_ = os.MkdirAll(launchDir(h), 0o755)
-	_ = os.WriteFile(p, []byte(key+" "+strconv.FormatInt(now.Unix(), 10)+"\n"), 0o644)
+	note(key)
 	h.Log(map[string]any{"kind": "line-held", "agent": name})
 	return true
 }
@@ -119,13 +160,20 @@ func isPlaceholder(t string) bool {
 // lines between the last two rules (an editor box without a mark, pi). Dim,
 // grey or reverse-video text is a placeholder or the cursor, not a draft.
 func PromptDraft(ansiText string) string {
-	if d := promptDraft(ansiText); !isPlaceholder(d) {
-		return d
-	}
-	return ""
+	d, _ := promptLine(ansiText)
+	return d
 }
 
-func promptDraft(ansiText string) string {
+// promptLine is PromptDraft, and whether there is a prompt line at all.
+func promptLine(ansiText string) (draft string, drawn bool) {
+	d, drawn := promptDraft(ansiText)
+	if isPlaceholder(d) {
+		d = ""
+	}
+	return d, drawn
+}
+
+func promptDraft(ansiText string) (string, bool) {
 	lines := strings.Split(strings.ReplaceAll(ansiText, "\r\n", "\n"), "\n")
 	for len(lines) > 0 && strings.TrimSpace(plain(lines[len(lines)-1])) == "" {
 		lines = lines[:len(lines)-1]
@@ -145,7 +193,7 @@ func promptDraft(ansiText string) string {
 				}
 				t += strings.TrimSpace(strings.Trim(strings.TrimSpace(solid(l)), "│┃|"))
 			}
-			return t
+			return t, true
 		}
 	}
 	var rules []int
@@ -160,9 +208,9 @@ func promptDraft(ansiText string) string {
 		for _, l := range tail[a+1 : b] {
 			t += strings.TrimSpace(strings.Trim(strings.TrimSpace(solid(l)), "│┃|"))
 		}
-		return t
+		return t, true
 	}
-	return ""
+	return "", false
 }
 
 // plain is a line without its escapes.

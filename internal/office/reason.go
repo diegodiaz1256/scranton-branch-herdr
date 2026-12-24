@@ -92,7 +92,7 @@ func StateReason(h *hive.Hive, name, status string, now time.Time) string {
 	if len(on) > 0 {
 		return "waiting for " + strings.Join(on, ", ")
 	}
-	if DraftWaiting(h, name) {
+	if HumanDraft(h, name) {
 		return "your unsent text is on its line"
 	}
 	return ""

@@ -6,7 +6,9 @@ package office
 // the Enter: the nudge sits unsent on the prompt line, the agent idle, its
 // mail counted as announced. So each nudge is checked a few seconds later,
 // by the agent's supervisor (which can read the screen): still idle with
-// the nudge on its prompt line, it gets Enter again.
+// the nudge on its prompt line, it gets Enter again. A CLI that resumes
+// reports "unknown" for some seconds and may draw the text late, so the
+// check goes on until the nudge is seen to have gone in.
 
 import (
 	"encoding/json"
@@ -19,14 +21,20 @@ import (
 )
 
 // nudgeCheckAfter: how long after a nudge it is checked; nudgeEnters: how
-// many times Enter is sent again before sb gives up on it.
+// many times Enter is sent again before sb gives up on it (LineHeld still
+// sends one when more mail comes); nudgeSettle: an empty prompt line this
+// long after the nudge means it went in; nudgeForget: a CLI whose state or
+// prompt line cannot be made out is not looked at for ever.
 const (
 	nudgeCheckAfter = 6 * time.Second
 	nudgeEnters     = 3
+	nudgeSettle     = 30 * time.Second
+	nudgeForget     = 10 * time.Minute
 )
 
 type nudgeCheck struct {
-	At   time.Time `json:"at"`
+	At   time.Time `json:"at"`    // typed, or Enter sent again
+	From time.Time `json:"since"` // typed
 	Pane string    `json:"pane"`
 	N    int       `json:"n"`
 }
@@ -38,7 +46,8 @@ func nudgeCheckPath(h *hive.Hive, name string) string {
 // expectNudge: a nudge was just typed into name's pane.
 func expectNudge(h *hive.Hive, name, pane string) {
 	_ = os.MkdirAll(launchDir(h), 0o755)
-	_ = hive.WriteJSONAtomic(nudgeCheckPath(h, name), nudgeCheck{At: time.Now().UTC(), Pane: pane})
+	now := time.Now().UTC()
+	_ = hive.WriteJSONAtomic(nudgeCheckPath(h, name), nudgeCheck{At: now, From: now, Pane: pane})
 }
 
 func readNudgeCheck(h *hive.Hive, name string) (nudgeCheck, bool) {
@@ -56,30 +65,45 @@ func NudgeCheckDue(h *hive.Hive, name string, now time.Time) bool {
 	return ok && now.Sub(n.At) >= nudgeCheckAfter
 }
 
-// CheckNudge looks at name's last nudge: gone in (the agent works, or its
-// prompt line no longer holds it), it is forgotten; still on an idle
-// agent's prompt line, Enter goes again, up to nudgeEnters times.
-func CheckNudge(c *herdr.Client, h *hive.Hive, name string) {
+// CheckNudge looks at name's last nudge. It is forgotten once the agent
+// works or its pane changed, and once an idle agent's prompt line stays
+// without it; still on that line, Enter goes again, up to nudgeEnters times.
+// While the agent cannot be made out (its CLI starts, no prompt is drawn,
+// a dialog is open), the next poll looks again.
+func CheckNudge(c *herdr.Client, h *hive.Hive, name string, now time.Time) {
 	n, ok := readNudgeCheck(h, name)
 	if !ok {
 		return
 	}
 	done := func() { _ = os.Remove(nudgeCheckPath(h, name)) }
-	a, err := LiveAgent(c, h, name)
-	if err != nil {
-		return // cannot tell: the next poll looks again
+	if n.From.IsZero() {
+		n.From = n.At // written by an sb before this one
 	}
-	if a == nil || a.PaneID != n.Pane || a.Status != "idle" && a.Status != "done" {
+	age := now.Sub(n.From)
+	a, err := LiveAgent(c, h, name)
+	switch {
+	case a != nil && (a.PaneID != n.Pane || a.Status == "working"), h.LastTurn(name).Ended.After(n.From):
+		done() // it went in
+		return
+	case age > nudgeForget:
 		done()
+		return
+	case err != nil || a == nil || a.Status != "idle" && a.Status != "done" || InDialog(h, name):
 		return
 	}
 	text, err := c.PaneRead(n.Pane, "visible", "ansi", 60)
 	if err != nil {
-		done()
 		return
 	}
-	if !hive.IsNudge(PromptDraft(text)) {
+	switch d, drawn := promptLine(text); {
+	case hive.IsNudge(d):
+	case d != "": // the human's words
 		done()
+		return
+	default:
+		if drawn && age >= nudgeSettle {
+			done()
+		}
 		return
 	}
 	if n.N >= nudgeEnters {
@@ -87,11 +111,19 @@ func CheckNudge(c *herdr.Client, h *hive.Hive, name string) {
 		done()
 		return
 	}
-	if err := c.Call("pane.send_keys", map[string]any{"pane_id": n.Pane, "keys": []string{"enter"}}, nil); err != nil {
+	if !sendEnter(c, h, name, n.Pane, n.N+1) {
 		return
 	}
 	n.N++
-	n.At = time.Now().UTC()
+	n.At = now.UTC()
 	_ = hive.WriteJSONAtomic(nudgeCheckPath(h, name), n)
-	h.Log(map[string]any{"kind": "nudge-enter", "agent": name, "n": n.N})
+}
+
+// sendEnter submits sb's own nudge, left on name's prompt line.
+func sendEnter(c *herdr.Client, h *hive.Hive, name, pane string, n int) bool {
+	if err := c.Call("pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{"enter"}}, nil); err != nil {
+		return false
+	}
+	h.Log(map[string]any{"kind": "nudge-enter", "agent": name, "n": n})
+	return true
 }

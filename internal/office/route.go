@@ -160,7 +160,7 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 				tok["sb_line"] = "◷ " + why + " · " + tok["sb_line"].(string)
 			}
 		}
-		if DraftWaiting(h, name) {
+		if HumanDraft(h, name) {
 			// Its mail waits: the human has unsent text on its prompt line.
 			tok["sb_line"] = "✎ mail waits until you send or clear your text · " + tok["sb_line"].(string)
 		}
@@ -235,8 +235,12 @@ func RouteAndWake(c *herdr.Client, h *hive.Hive) (RouteReport, error) {
 				switch { // held at the last moment, or another pass did it
 				case InDialog(h, name):
 					hold(HeldDialog)
-				case DraftWaiting(h, name):
+				case HumanDraft(h, name):
 					hold(HeldDraft)
+				case Starting(h, name, time.Now()):
+					hold(HeldBackoff) // no prompt drawn yet
+				default:
+					clearHeld(h, name)
 				}
 				continue
 			}

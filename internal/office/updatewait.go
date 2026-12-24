@@ -43,7 +43,7 @@ func RestartBlockers(c *herdr.Client, h *hive.Hive, name string, a herdr.Agent) 
 		out = append(out, strconv.Itoa(t.Background)+" background job(s)")
 	}
 	if text, err := c.PaneRead(a.PaneID, "visible", "ansi", 60); err == nil {
-		if d := PromptDraft(text); d != "" {
+		if d := PromptDraft(text); d != "" && !hive.IsNudge(d) { // a nudge is sb's: announced again after the restart
 			out = append(out, "your unsent text: “"+hive.Clean(cutRunes(d, 40), 60)+"”")
 		}
 	}

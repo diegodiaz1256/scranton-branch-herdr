@@ -123,7 +123,7 @@ func cmdRun(args []string) error {
 			}
 			// A nudge whose Enter was lost (a CLI still loading): Enter again.
 			if office.NudgeCheckDue(h, name, time.Now()) {
-				office.CheckNudge(c, h, name)
+				office.CheckNudge(c, h, name, time.Now())
 			}
 		}
 	}()
