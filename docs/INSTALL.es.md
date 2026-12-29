@@ -166,6 +166,17 @@ Diferencias a tener en cuenta:
 - `sandbox-exec` no se puede anidar: si ejecutas `sb` dentro de otro sandbox,
   `sb doctor` falla en `sandbox` y `sb` se niega a arrancar agentes (falla
   cerrado, como en Linux sin bubblewrap).
+- Dentro del sandbox, los agentes no pueden conectarse a los sockets de herdr
+  ni ejecutar `open`, `osascript`, `launchctl` (arrancan programas fuera del
+  sandbox) o `security` (enseña contraseñas del Llavero; se permite si expones
+  al agente la sesión de `gh` o `git`). Por eso el inicio de sesión por
+  navegador de una CLI no se abre desde dentro: inicia sesión antes en una
+  terminal normal.
+- **Atajos con Alt**: en un teclado español, Option escribe `@`, `#`, `|`, `[`
+  y `]`. Haz que solo el Option *izquierdo* sea Alt y usa el derecho para los
+  símbolos. Ghostty: `macos-option-as-alt = left`. iTerm2: Profiles > Keys >
+  Left Option key: Esc+. Terminal.app no distingue los dos: usa otra terminal
+  o los atajos con prefijo.
 - macOS limita la ruta de un socket unix a 104 bytes. `sb` guarda sus sockets
   en `<estado>/run` y, si tu carpeta personal es tan larga que no cabrían,
   usa `~/.sb/run` y después `/tmp/sb-<uid>/run`.

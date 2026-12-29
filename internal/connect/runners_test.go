@@ -66,7 +66,9 @@ func TestRunnerThroughGateway(t *testing.T) {
 	if strings.Contains(out, secret) || strings.Contains(out, base64.StdEncoding.EncodeToString([]byte(secret))) || !strings.Contains(out, "raw=***") {
 		t.Fatalf("not masked: %s", out)
 	}
-	if !strings.Contains(out, proj) || !strings.Contains(out, "exit 0") {
+	// pwd says the real path (macOS: /var is a link to /private/var).
+	real, _ := filepath.EvalSymlinks(proj)
+	if !strings.Contains(out, real) || !strings.Contains(out, "exit 0") {
 		t.Fatalf("runs in jim's folder: %s", out)
 	}
 	if _, err := RunnerCall(h, "jim", RunnerRequest{Op: "run", Name: "rm -rf /"}); err == nil || !strings.Contains(err.Error(), "no runner named") {

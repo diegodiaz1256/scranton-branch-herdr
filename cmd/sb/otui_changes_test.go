@@ -417,7 +417,7 @@ func TestTUIChangesEmptySaysWhy(t *testing.T) {
 	_ = h.EnsureAgent(hive.Role{Name: "bob", Kind: "claude", Cwd: t.TempDir()})
 	_ = h.EnsureAgent(hive.Role{Name: "kim", Kind: "claude"})
 	m := newTUIModel(nil, h, pluginCtx{}, true)
-	m.w, m.ht = 160, 30
+	m.w, m.ht = 260, 30 // room for a long temp folder (macOS)
 	m.Update(tkey("C"))
 	m.ld.changes.Store(true)
 	m.ld.loadChanges(&m.d)

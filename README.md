@@ -33,7 +33,7 @@ herdr lacks.
 
 ## Install
 
-Linux, WSL or macOS (macOS is [frozen](docs/install.md#macos)), herdr 0.9.5
+Linux, WSL or macOS (macOS is [beta](docs/install.md#macos)), herdr 0.9.5
 or later. From a release, without Go:
 
 ```sh

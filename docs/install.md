@@ -13,7 +13,7 @@ to build from source.
 ### From a release (no Go needed)
 
 Each release on GitHub has a ready plugin folder for Linux and WSL (amd64,
-arm64) and macOS (Intel, Apple silicon; frozen, see [macOS](#macos)), with a `SHA256SUMS` file.
+arm64) and macOS (Intel, Apple silicon; beta, see [macOS](#macos)), with a `SHA256SUMS` file.
 `scripts/install.sh` picks the archive for your machine, checks its
 checksum, unpacks it to `~/.local/share/scranton-branch-herdr` and installs
 `~/.local/bin/sb`:
@@ -75,12 +75,8 @@ sandbox, the tool guard or the hive tools. sb resumes its agents itself.
 
 ### macOS
 
-**macOS is frozen for now.** Releases still ship darwin binaries
-(cross-compiled and vetted on Linux) and the code below is there, but the
-macOS tests no longer run in CI by default, a few known macOS test failures
-are not being worked on, and nobody runs a full office on a Mac every day:
-treat it as unsupported until it is unfrozen. Nothing macOS-specific blocks
-CI or a release.
+macOS is beta: it builds, its tests run on a Mac in CI, but nobody has run a
+full office on one for long. Start with `sb doctor`.
 
 ```sh
 brew install go git                         # Go 1.26 or later (or https://go.dev/dl)
@@ -103,6 +99,17 @@ What differs from Linux:
   cannot nest: if sb itself runs inside another sandbox, the probe fails and
   sb refuses to start agents (fail closed). Apple marks `sandbox-exec`
   deprecated, but it still works and is what Claude Code and Codex use too.
+  Agents in it cannot connect to herdr's sockets, nor run `open`,
+  `osascript`, `launchctl` (they start programs outside the sandbox) or
+  `security` (it prints Keychain passwords; allowed when the `gh` or `git`
+  login is exposed to the agent). So a CLI's browser login does not open from
+  inside: sign in once in a normal terminal first.
+- **Alt shortcuts**: a Mac terminal types symbols with Option unless told
+  otherwise. Make only the *left* Option act as Alt, so the right one still
+  types `@`, `#`, `|`, `[`, `]` (needed on Spanish and other layouts).
+  Ghostty: `macos-option-as-alt = left`. iTerm2: Profiles > Keys > Left
+  Option key: Esc+. Terminal.app has one switch for both keys, so prefer
+  another terminal on such a layout, or use the prefix keys.
 - **Claude's login** is in the macOS Keychain, not in a file: `sb doctor`
   does not look for it (it says so). Run `claude` once in a terminal and sign
   in.
@@ -121,12 +128,10 @@ What differs from Linux:
 - Everything else (herdr, offices, the hive, schedules, triggers, cost) is
   the same code.
 
-CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and the whole `go test`
-suite on ubuntu-latest, and cross-builds and vets for darwin on Linux. The
-macOS job is frozen: it runs only when started by hand (Actions → CI → Run
-workflow → *macos*) and never fails the workflow. When it ran, it covered the
-seatbelt profile (exercised by the real `sandbox-exec`) and the `ps`-based
-process code. **Not tested live on macOS**: a real
+CI (`.github/workflows/ci.yml`) runs the whole `go test` suite on
+ubuntu-latest and macos-latest (Apple silicon), the seatbelt profile under
+the real `sandbox-exec` included, and cross-builds for darwin on Linux. The
+macOS job does not fail the workflow yet. **Not tested live on macOS**: a real
 herdr server and plugin link, agents running inside seatbelt end to end,
 Docker Desktop/Colima proxying, the SSH relay's peer check, voice/phone
 bridging, the `scripts/e2e*.sh` suites (they use bubblewrap and `setsid`),

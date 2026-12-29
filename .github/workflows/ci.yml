@@ -2,14 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, macos-port]
   pull_request:
   workflow_dispatch:
-    inputs:
-      macos:
-        description: "Also run the frozen macOS job (informational, never blocks)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -32,20 +27,17 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
-      - name: "cross-build and vet for darwin (macOS frozen, a warning, not a failure)"
-        continue-on-error: true
+      - name: cross-build and vet for darwin
         run: |
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/sb
           GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/sb
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
 
-  # macOS is frozen: no runner is reliably available and its known test
-  # failures are not being worked on. It runs only when asked (Actions > CI >
-  # Run workflow > macos) and never fails the workflow. Darwin binaries are
-  # still cross-built and vetted above, and shipped by release.yml.
+  # A real Mac (Apple silicon): the seatbelt profile under the real
+  # sandbox-exec, ps, sockets and linked temp folders. It runs every time but
+  # does not fail the workflow yet: remove continue-on-error once it is green.
   test-macos:
-    name: test (macos-latest, frozen)
-    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    name: test (macos-latest)
     runs-on: macos-latest
     timeout-minutes: 30
     continue-on-error: true
@@ -54,5 +46,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: seatbelt tests, verbose (a skip here means nothing was checked)
+        run: go test -v -run 'Seatbelt|InsideSandbox|HiddenInSandbox|HidesHerdr' ./internal/sandbox ./internal/office
       - name: go test
+        if: always()
         run: go test ./...

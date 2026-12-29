@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -30,7 +31,9 @@ func TestQuietInitRunsFirst(t *testing.T) {
 			t.Errorf("%s is initialized before quietinit", lib)
 		}
 	}
-	if !strings.Contains(out, "init github.com/charmbracelet/bubbletea ") || !strings.Contains(out, "init github.com/atotto/clipboard ") {
+	// The clipboard library has an init only where it looks for a tool on
+	// PATH: not on macOS (pbcopy is always there).
+	if !strings.Contains(out, "init github.com/charmbracelet/bubbletea ") || runtime.GOOS == "linux" && !strings.Contains(out, "init github.com/atotto/clipboard ") {
 		t.Error("the libraries are not in the trace: check their names here")
 	}
 	if !strings.Contains(out, "env TERM=xterm-test PATH=/usr/bin:/somewhere") {

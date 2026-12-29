@@ -146,11 +146,11 @@ func TestCondensePass(t *testing.T) {
 		t.Fatal("on is the default")
 	}
 	_ = TurnCondense(h, false)
-	if Settings(h).On || MaybeCondense(h, "/bin/true") || len(CondensePass(h)) != 0 {
+	if Settings(h).On || MaybeCondense(h, trueBin(t)) || len(CondensePass(h)) != 0 {
 		t.Fatal("it ran in an office that turned it off")
 	}
 	_ = TurnCondense(h, true)
-	if !MaybeCondense(h, "/bin/true") || MaybeCondense(h, "/bin/true") {
+	if !MaybeCondense(h, trueBin(t)) || MaybeCondense(h, trueBin(t)) {
 		t.Fatal("the router starts one pass per interval")
 	}
 	_, _ = h.SetOfficePaused(true)

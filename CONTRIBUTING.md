@@ -65,8 +65,9 @@ On top of that:
 - **Commits.** Clear messages: a short summary line, then what and why.
   Keep history readable; squash fixups before review.
 
-macOS is frozen: it must still build, but it is not tested in CI and a
-macOS-only fix is welcome but not required.
+macOS is beta: it must build, and its tests run in CI on a Mac without
+failing the workflow yet. Paths there go through links (`/var` is
+`/private/var`), there is no `/proc`, and `true` is in `/usr/bin`.
 
 ## Development
 

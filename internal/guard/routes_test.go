@@ -39,6 +39,7 @@ func TestRoutesAndCommentsAreNotPaths(t *testing.T) {
 
 // What is a file stays checked, however the code names it.
 func TestRealWritesNextToRoutesStillRefused(t *testing.T) {
+	homeExists(t)
 	for _, c := range []string{
 		`node -e "const p='/etc/cron.d/x'; require('fs').writeFileSync(p, '/api/v1')"`,
 		`node -e "require('fs').writeFileSync('/home/u/.bashrc', '/** x */')"`,
@@ -57,4 +58,12 @@ func TestRealWritesNextToRoutesStillRefused(t *testing.T) {
 	} {
 		wantDeny(t, Check("Bash", cmdIn(c), rtPolicy(), "", rtProj), c)
 	}
+}
+
+// homeExists: /home is a folder of the machine, as on Linux (a Mac may not
+// have it, and then a path below it in code is taken for a route).
+func homeExists(t *testing.T) {
+	old := topExists
+	topExists = func(name string) bool { return name == "home" || old(name) }
+	t.Cleanup(func() { topExists = old })
 }

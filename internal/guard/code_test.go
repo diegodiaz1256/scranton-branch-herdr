@@ -36,6 +36,7 @@ func TestCommentTextIsContent(t *testing.T) {
 }
 
 func TestRealPathNextToCommentStillChecked(t *testing.T) {
+	homeExists(t)
 	v := Check("Bash", cmdIn(`node -e "require('fs').writeFileSync('/home/u/escape.js', '// placeholder')"`), clPolicy(), `C:\Users\me`, clProject)
 	wantDeny(t, v, "escape.js")
 	wantMatch(t, v, `/home/u/escape\.js is outside your folders`, "escape.js reason")

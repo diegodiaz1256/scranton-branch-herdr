@@ -129,7 +129,7 @@ func TestMineWaitsForThePalaceLock(t *testing.T) {
 	if _, err := MinePass(h, OpenPalace(h.Root)); !errors.Is(err, ErrBusy) {
 		t.Fatalf("%v", err)
 	}
-	if MaybeMine(h, "/bin/true") {
+	if MaybeMine(h, trueBin(t)) {
 		t.Fatal("started a pass")
 	}
 	if got := lines(t, log); got[0] != "" || GetStatus(h.Root).Failing() {

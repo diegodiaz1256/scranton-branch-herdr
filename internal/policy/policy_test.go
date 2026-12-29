@@ -256,7 +256,7 @@ func TestCheckLaunch(t *testing.T) {
 
 func TestHiddenPathsAndGlobs(t *testing.T) {
 	h, p := setup(t)
-	root := t.TempDir()
+	root, _ := filepath.EvalSymlinks(t.TempDir()) // macOS: under /var, a link
 	for _, d := range []string{"a/finance", "b/finance", "c/open", "x"} {
 		_ = os.MkdirAll(filepath.Join(root, d), 0o755)
 	}

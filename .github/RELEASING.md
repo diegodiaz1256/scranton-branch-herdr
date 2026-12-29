@@ -39,10 +39,10 @@ git push origin v0.2.0
 - The same without *publish* is a dry run: it tests
   and builds, and keeps the archives as a workflow artifact for 14 days;
   nothing is published.
-- macOS is frozen and never blocks a release: the darwin binaries are
+- macOS is beta and never blocks a release: the darwin binaries are
   cross-compiled on Linux, best effort (a darwin build or vet that fails is
   a warning, and that archive is left out), and no macOS runner is used. The
-  frozen macOS tests run only by hand in `ci.yml`.
+  macOS tests run in `ci.yml`.
 - Pushing the same tag again (after deleting the release's assets or not)
   uploads the assets over the old ones.
 

@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   test:
-    # Linux only. macOS is frozen: its archives are cross-compiled below,
+    # Linux only. macOS is beta: its archives are cross-compiled below,
     # best effort, and nothing macOS-specific can stop a release.
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,7 +48,7 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
-      - name: "vet for darwin (macOS frozen, a warning, not a failure)"
+      - name: "vet for darwin (macOS is beta, a warning, not a failure)"
         continue-on-error: true
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
 
@@ -89,11 +89,11 @@ jobs:
           for t in linux/amd64 linux/arm64; do
             ./scripts/release.sh "$TAG" "${t%/*}" "${t#*/}" dist
           done
-          # macOS is frozen: a darwin archive that fails to build is left out
+          # macOS is beta: a darwin archive that fails to build is left out
           # of the release with a warning instead of stopping it.
           for t in darwin/amd64 darwin/arm64; do
             ./scripts/release.sh "$TAG" "${t%/*}" "${t#*/}" dist ||
-              echo "::warning::macOS (frozen): no ${t%/*}_${t#*/} archive in this release"
+              echo "::warning::macOS (beta): no ${t%/*}_${t#*/} archive in this release"
           done
           cp scripts/install.sh dist/install.sh
           cd dist && sha256sum *.tar.gz install.sh >SHA256SUMS && cat SHA256SUMS

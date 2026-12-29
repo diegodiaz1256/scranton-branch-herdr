@@ -4,7 +4,7 @@
 
 | Page | What is in it |
 |---|---|
-| [Install](install.md) | releases, from source, macOS (frozen), `sb doctor` |
+| [Install](install.md) | releases, from source, macOS (beta), `sb doctor` |
 | [Architecture](architecture.md) | the pieces and how they fit; how it works |
 | [Security model](security.md) | sandbox, what agents see, every switch and who may turn it on, approvals, channels, policies |
 | [Using sb](usage.md) | offices, engines, hire requests, temps, schedules, triggers, closing time, pause |
