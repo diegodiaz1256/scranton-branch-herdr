@@ -167,6 +167,10 @@ func WaitingAsks(h *hive.Hive) []PermAskReq {
 		if _, err := os.Stat(askPath(h, r.ID, ".answer")); err == nil {
 			continue
 		}
+		// Its hook took the answer and removed both files since the read: over.
+		if _, err := os.Lstat(f); err != nil {
+			continue
+		}
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })

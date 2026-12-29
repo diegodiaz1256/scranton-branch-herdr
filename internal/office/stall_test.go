@@ -210,7 +210,7 @@ func TestClaimedHireNotTakenAgain(t *testing.T) {
 	claimed := filepath.Join(dir, ".claimed-alice.json")
 	_ = os.WriteFile(claimed, []byte(`{"name":"alice"}`), 0o644)
 	c, _ := startFake(t, map[string]string{"god": "idle"})
-	if got := ProcessHires(c, h, "/bin/true"); len(got) != 0 {
+	if got := ProcessHires(c, h, trueBin(t)); len(got) != 0 {
 		t.Fatalf("hired %v", got)
 	}
 	if _, err := os.Stat(claimed); err != nil {

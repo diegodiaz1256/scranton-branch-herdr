@@ -85,7 +85,7 @@ func wsOffice(t *testing.T) (*herdr.Client, *wsHerdr, *hive.Hive) {
 		}
 	}
 	_ = h.UpdateOffice(func(o *hive.Office) { o.Orchestrator = "god" })
-	HireBin = "/bin/true"
+	HireBin = trueBin(t)
 	t.Cleanup(func() { HireBin = "" })
 	return c, f, h
 }

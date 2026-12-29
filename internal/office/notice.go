@@ -216,7 +216,8 @@ func desktopCmd(title, body string) (*exec.Cmd, error) {
 			return exec.Command(p, "-title", title, "-message", body, "-sound", "default"), nil
 		}
 		return exec.Command("/usr/bin/osascript", "-e", "on run argv", "-e",
-			"display notification (item 2 of argv) with title (item 1 of argv) sound name \"default\"", "-e", "end run", title, body), nil
+			"display notification (item 2 of argv) with title (item 1 of argv) sound name \"default\"", "-e", "end run",
+			"--", title, body), nil // --: a title such as -e… is no option (it would run as a script)
 	case isWSL():
 		p, err := lookPath("powershell.exe")
 		if err != nil {

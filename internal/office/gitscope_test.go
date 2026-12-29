@@ -12,13 +12,14 @@ import (
 )
 
 // A sandboxed agent in its worktree can commit on sb/<name>/work, and cannot
-// write the repository's hooks or config, or another agent's branch (bwrap, as the pane runs it).
-func TestWorktreeCommitInsideBwrap(t *testing.T) {
+// write the repository's hooks or config, or another agent's branch (bwrap or seatbelt, as the pane runs it).
+func TestWorktreeCommitInsideSandbox(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	if k, _ := sandbox.Available(); k != sandbox.Bwrap || sandbox.Probe() != nil {
-		t.Skip("no usable bwrap here")
+	kind, _ := sandbox.Available()
+	if kind == sandbox.None || sandbox.Probe() != nil {
+		t.Skip("no usable OS sandbox here")
 	}
 	h, _ := testHive(t)
 	t.Setenv("SB_HOME", t.TempDir())
@@ -63,7 +64,11 @@ func TestWorktreeCommitInsideBwrap(t *testing.T) {
 	prof := sandbox.Profile{Writable: append([]string{wt}, w...), Controls: ro, Home: home}
 	run := func(script string) error {
 		args := append([]string{"bwrap"}, sandbox.BwrapArgs(prof, sandbox.Exists)...)
-		args = append(args, "--", "sh", "-c", script)
+		args = append(args, "--")
+		if kind == sandbox.Seatbelt {
+			args = []string{"sandbox-exec", "-p", sandbox.SeatbeltProfile(prof)}
+		}
+		args = append(args, "sh", "-c", script)
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = wt
 		out, err := cmd.CombinedOutput()

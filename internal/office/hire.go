@@ -694,11 +694,7 @@ func Prepare(h *hive.Hive, o HireOpts) (*Prepared, error) {
 // the agent's own. Symlinks are resolved first.
 func CheckCwd(h *hive.Hive, cwd, self string) error {
 	real := func(p string) string {
-		p = filepath.Clean(p)
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return p
+		return sandbox.RealPath(p) // also of a folder that is not there yet
 	}
 	under := func(p, dir string) bool {
 		rel, err := filepath.Rel(dir, p)

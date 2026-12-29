@@ -668,7 +668,7 @@ func launch(c *herdr.Client, h *hive.Hive, o HireOpts, resume bool) (*Result, er
 	if errors.Is(werr, ErrPaneGone) {
 		h.Log(map[string]any{"kind": "start-failed", "agent": o.Name, "pane": res.Pane, "sandbox": pr.Mode})
 		reason := ""
-		if pr.Mode == "bwrap" || pr.Mode == "claude-native" {
+		if pr.Mode == "bwrap" || pr.Mode == "seatbelt" || pr.Mode == "claude-native" {
 			if err := sandbox.Probe(); err != nil {
 				reason = ": " + err.Error()
 			}

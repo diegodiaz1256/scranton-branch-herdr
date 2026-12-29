@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -186,6 +187,19 @@ func TestDesktopCommandCarriesTextAsData(t *testing.T) {
 	defer func() { isWSL, lookPath = oldW, oldL }()
 	lookPath = func(s string) (string, error) { return filepath.Join("/x", s), nil }
 	const evil = `'); Remove-Item C:\ -Recurse #`
+	if runtime.GOOS == "darwin" {
+		// terminal-notifier, then osascript: text only as arguments of its own.
+		cmd, err := desktopCmd("t", evil)
+		if err != nil || !slices.Contains(cmd.Args, evil) {
+			t.Fatalf("%v %v", cmd, err)
+		}
+		lookPath = func(string) (string, error) { return "", os.ErrNotExist }
+		cmd, err = desktopCmd("-e x", evil)
+		if n := len(cmd.Args); err != nil || !slices.Equal(cmd.Args[n-3:], []string{"--", "-e x", evil}) {
+			t.Fatalf("%v %v", cmd, err)
+		}
+		return
+	}
 	isWSL = func() bool { return true }
 	cmd, err := desktopCmd("t", evil)
 	if err != nil {

@@ -24,6 +24,7 @@ import (
 	"scranton-branch-herdr/internal/avatar"
 	"scranton-branch-herdr/internal/herdr"
 	"scranton-branch-herdr/internal/hive"
+	"scranton-branch-herdr/internal/sandbox"
 )
 
 // HireRequest is what an agent writes to agents/<self>/hires/<name>.json.
@@ -423,14 +424,8 @@ func agentCwdAllowed(h *hive.Hive, projects []string, cwd, name string) error {
 	if len(projects) == 0 {
 		return nil
 	}
-	real := func(p string) string {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return filepath.Clean(p)
-	}
 	inside := func(dir string) bool {
-		r, err := filepath.Rel(real(dir), real(abs))
+		r, err := filepath.Rel(sandbox.RealPath(dir), sandbox.RealPath(abs))
 		return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 	}
 	// The hive's research/ (deliverables) is fine wherever the project is.

@@ -133,7 +133,13 @@ func TestSandboxHidesHerdr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := strings.Join(pr.Wrap, " "); !strings.Contains(w, dir) {
+	w := strings.Join(pr.Wrap, " ")
+	if pr.Mode == "seatbelt" { // its rules are in the file of -f
+		b, _ := os.ReadFile(pr.Wrap[len(pr.Wrap)-1])
+		w = string(b)
+	}
+	real, _ := filepath.EvalSymlinks(dir)
+	if !strings.Contains(w, real) {
 		t.Fatal("herdr's sockets are reachable inside the sandbox:", w)
 	}
 	if _, err := Prepare(h, HireOpts{Name: "jim", Kind: "claude", Cwd: proj, SbBin: "/opt/sb"}); err != nil {

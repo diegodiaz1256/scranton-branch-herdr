@@ -36,6 +36,14 @@ func TestCheckCwd(t *testing.T) {
 			t.Fatalf("%s allowed", c)
 		}
 	}
+	// Through a link, and not there yet: still inside the hive.
+	link := filepath.Join(t.TempDir(), "lnk")
+	if err := os.Symlink(h.Root, link); err != nil {
+		t.Fatal(err)
+	}
+	if CheckCwd(h, filepath.Join(link, "new", "folder"), "jim") == nil {
+		t.Fatal("a new folder in the hive allowed through a link")
+	}
 	research := filepath.Join(h.Root, "research", "xmas")
 	for _, c := range []string{proj, h.AgentDir("jim"), research} {
 		if err := CheckCwd(h, c, "jim"); err != nil {

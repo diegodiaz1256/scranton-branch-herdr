@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -40,7 +41,12 @@ func TestDockerSocketHidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := strings.Join(pr.Wrap, " "); !strings.Contains(w, "--ro-bind /dev/null "+sock) {
+	w, want := strings.Join(pr.Wrap, " "), "--ro-bind /dev/null "+sock
+	if pr.Mode == "seatbelt" { // its rules are in the file of -f
+		b, _ := os.ReadFile(pr.Wrap[len(pr.Wrap)-1])
+		w, want = string(b), `(deny network-outbound (remote unix-socket (path-literal "`+sock+`")))`
+	}
+	if !strings.Contains(w, want) {
 		t.Fatal("the Docker socket is reachable inside the sandbox:", w)
 	}
 	if _, err := Prepare(h, HireOpts{Name: "jim", Kind: "claude", Cwd: proj, SbBin: "/opt/sb", Docker: DockerManage}); err != nil {
@@ -74,6 +80,9 @@ func TestDockerSocketLateDaemon(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix://"+sock)
 	if !strings.Contains(strings.Join(DeniedDockerSockets(), " "), sock) {
 		t.Fatal("a socket not there yet is not denied by path")
+	}
+	if runtime.GOOS != "linux" {
+		return // denied by path from the start: nothing to restart
 	}
 	opts := HireOpts{Name: "cody", Kind: "opencode", Cwd: proj, SbBin: "/opt/sb"}
 	pr, err := Prepare(h, opts)

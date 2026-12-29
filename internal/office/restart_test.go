@@ -186,7 +186,7 @@ func TestRestartAfterSupervisorQuitsOpensOnePane(t *testing.T) {
 		}
 		return map[string]any{}
 	})
-	HireBin = "/bin/true"
+	HireBin = trueBin(t)
 	t.Cleanup(func() { HireBin = "" })
 	var wg sync.WaitGroup
 	for range 3 {

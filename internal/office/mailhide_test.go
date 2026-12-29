@@ -23,10 +23,10 @@ levels:
 
 // An agent cannot read a folder labelled above it, the mail of an agent
 // cleared above it, nor the human's: a restored mail placeholder there would be readable to it. In the
-// real sandbox (bwrap, as a pane runs it) and in Claude Code's denyRead.
+// real sandbox (bwrap or seatbelt, as a pane runs it) and in Claude Code's denyRead.
 func TestHigherMailHiddenInSandbox(t *testing.T) {
-	if k, _ := sandbox.Available(); k != sandbox.Bwrap || sandbox.Probe() != nil {
-		t.Skip("no usable bwrap here")
+	if k, _ := sandbox.Available(); k == sandbox.None || sandbox.Probe() != nil {
+		t.Skip("no usable OS sandbox here")
 	}
 	// Outside /tmp: the sandbox mounts an empty /tmp of its own.
 	home, _ := os.UserHomeDir()
@@ -78,17 +78,17 @@ func TestHigherMailHiddenInSandbox(t *testing.T) {
 		}
 	}
 
-	// A bwrap-wrapped engine, as its pane runs.
+	// A wrapped engine, as its pane runs.
 	pr, err := Prepare(h, HireOpts{Name: "pub", Kind: "codex", Cwd: proj, SbBin: "/opt/sb"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pr.Wrap) == 0 || pr.Wrap[0] != "bwrap" {
+	if len(pr.Wrap) == 0 || (pr.Wrap[0] != "bwrap" && pr.Wrap[0] != "sandbox-exec") {
 		t.Fatalf("not wrapped: %v", pr.Wrap)
 	}
 	run := func(script string) (string, error) {
 		args := append(append([]string{}, pr.Wrap...), "sh", "-c", script)
-		if args[len(args)-4] != "--" {
+		if pr.Mode == "bwrap" && args[len(args)-4] != "--" {
 			args = append(append(append([]string{}, pr.Wrap...), "--"), "sh", "-c", script)
 		}
 		cmd := exec.Command(args[0], args[1:]...)
